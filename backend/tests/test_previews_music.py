@@ -1,0 +1,126 @@
+"""Previews (iTunes), Apple Music tokens, plans and source-aware feedback."""
+
+from __future__ import annotations
+
+import jwt
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+from fennec import music
+from fennec.config import get_settings
+from fennec.previews import PreviewCandidate, big_artwork, country_for, pick_best
+
+
+def test_country_for_locales():
+    assert country_for("tr-TR") == "tr"
+    assert country_for("en-US") == "us"
+    assert country_for("pt") == "br"
+    assert country_for("tr") == "tr"
+    assert country_for(None) == "us"
+    assert country_for("xx-YY") == "yy"
+
+
+def test_big_artwork():
+    assert big_artwork("https://x/100x100bb.jpg") == "https://x/600x600bb.jpg"
+    assert big_artwork(None) is None
+
+
+def test_pick_best_prefers_the_real_song_and_rejects_covers(catalog):
+    track = catalog.get("t000")  # "Queen anthem" by Queen
+    dur = int(track.duration_ms / 1000)
+    cands = [
+        PreviewCandidate(1, "Queen anthem (Karaoke Version)", "Karaoke Kings", dur, "p1", None, None),
+        PreviewCandidate(2, "Queen anthem", "Queen", dur, "p2", "art", "url"),
+        PreviewCandidate(3, "Radiohead anthem", "Radiohead", dur, "p3", None, None),
+    ]
+    assert pick_best(track, cands).apple_id == 2
+    assert pick_best(track, [cands[0], cands[2]]) is None
+    assert pick_best(track, []) is None
+
+
+def test_apple_developer_token_is_a_valid_es256_jwt(monkeypatch):
+    key = ec.generate_private_key(ec.SECP256R1())
+    pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
+    s = get_settings()
+    monkeypatch.setattr(s, "apple_team_id", "TEAM123456")
+    monkeypatch.setattr(s, "apple_musickit_key_id", "KEY1234567")
+    monkeypatch.setattr(s, "apple_musickit_private_key", pem.replace("\n", "\\n"))  # as it would sit in .env
+    music.reset_token_cache()
+    assert music.apple_music_configured(s)
+    token, exp = music.apple_developer_token(s)
+    public = key.public_key()
+    claims = jwt.decode(token, public, algorithms=["ES256"])
+    assert claims["iss"] == "TEAM123456" and claims["exp"] == exp
+    assert jwt.get_unverified_header(token)["kid"] == "KEY1234567"
+    assert music.apple_developer_token(s)[0] == token  # cached
+    music.reset_token_cache()
+
+
+def test_music_config_and_token_endpoint(app_client):
+    cfg = app_client.get("/music/config").json()
+    assert cfg == {"previews": "itunes", "youtube": True, "apple_music": False, "affiliate_token": None}
+    assert app_client.get("/music/apple/developer-token").status_code == 503
+    assert app_client.get("/health").json()["apple_music"] is False
+
+
+def test_preview_endpoint_resolves_and_caches(app_client, fake_previews):
+    v = app_client.get("/catalog/tracks/t000/preview", params={"country": "tr"})
+    assert v.status_code == 200, v.text
+    body = v.json()
+    assert body["preview_url"].endswith(".m4a") and body["apple_track_id"] == 1001 and body["country"] == "tr"
+    assert body["artwork_url"].endswith("600x600bb.jpg")
+    app_client.get("/catalog/tracks/t000/preview", params={"country": "tr"})
+    assert fake_previews.calls == [("Queen - Queen anthem", "tr")]
+    # a different storefront is a different cache entry
+    app_client.get("/catalog/tracks/t000/preview", params={"country": "us"})
+    assert len(fake_previews.calls) == 2
+    assert app_client.get("/catalog/tracks/nope/preview").status_code == 404
+
+
+def test_free_plan_meters_llm_commands(app_client, monkeypatch):
+    from fennec import deps
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "free_llm_commands_per_day", 2)
+
+    class FakeLLM:
+        name = "fake-llm"
+        calls = 0
+
+        def interpret(self, text):
+            from fennec.interpreter.schema import Intent
+
+            FakeLLM.calls += 1
+            return Intent(kind="chat", reply="from the llm")
+
+    deps.get_interpreter().llm = FakeLLM()
+    try:
+        p = app_client.post("/profiles", json={"name": "Meter"}).json()
+        assert p["plan"] == {"name": "free", "llm_limit_per_day": 2, "llm_remaining_today": 2}
+        replies = []
+        for _ in range(3):
+            r = app_client.post(
+                f"/profiles/{p['id']}/command", json={"message": "something long enough to skip the fast path"}
+            ).json()
+            replies.append((r["intent"]["reply"], r["intent"]["llm_remaining_today"]))
+        assert replies[0] == ("from the llm", 1) and replies[1] == ("from the llm", 0)
+        assert replies[2][1] == 0 and replies[2][0] != "from the llm"  # rules took over
+        assert FakeLLM.calls == 2
+        assert app_client.get(f"/profiles/{p['id']}").json()["plan"]["llm_remaining_today"] == 0
+    finally:
+        deps.get_interpreter().llm = None
+
+
+def test_feedback_source_is_stored_and_preview_completions_are_weak(app_client):
+    from sqlalchemy import select
+
+    from fennec import db as db_mod
+    from fennec.recommender import SIGNAL_WEIGHTS
+
+    p = app_client.post("/profiles", json={"name": "Src"}).json()
+    r = app_client.post(f"/profiles/{p['id']}/feedback", json={"track_id": "t000", "kind": "complete", "source": "preview"})
+    assert r.status_code == 201
+    with db_mod._SessionLocal() as session:
+        row = session.execute(select(db_mod.Feedback).where(db_mod.Feedback.profile_id == p["id"])).scalar_one()
+        assert row.source == "preview"
+    assert SIGNAL_WEIGHTS["preview_complete"] < SIGNAL_WEIGHTS["complete"]

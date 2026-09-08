@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from fennec import catalog as catalog_mod  # noqa: E402
 from fennec import db as db_mod  # noqa: E402
 from fennec import deps  # noqa: E402
+from fennec import previews as pv  # noqa: E402
 from fennec import youtube as yt  # noqa: E402
 from fennec.config import get_settings  # noqa: E402
 from fennec.interpreter import Interpreter  # noqa: E402
@@ -152,8 +153,36 @@ def fake_resolver() -> FakeResolver:
     return FakeResolver()
 
 
+class FakePreviewResolver:
+    name = "fake-itunes"
+
+    def __init__(self):
+        self.calls: list[tuple[str, str]] = []
+
+    def search(self, track, country: str, limit: int = 6):
+        self.calls.append((f"{track.primary_artist} - {track.name}", country))
+        dur = int(track.duration_ms / 1000)
+        return [
+            pv.PreviewCandidate(
+                1001,
+                track.name,
+                track.primary_artist,
+                dur,
+                "https://audio/preview.m4a",
+                "https://img/600x600bb.jpg",
+                "https://music.apple.com/x",
+            ),
+            pv.PreviewCandidate(1002, f"{track.name} (Karaoke)", "Karaoke Kings", dur, "https://audio/k.m4a", None, None),
+        ]
+
+
 @pytest.fixture()
-def app_client(catalog, tmp_path, fake_resolver, monkeypatch):
+def fake_previews() -> FakePreviewResolver:
+    return FakePreviewResolver()
+
+
+@pytest.fixture()
+def app_client(catalog, tmp_path, fake_resolver, fake_previews, monkeypatch):
     from fastapi.testclient import TestClient
 
     settings = get_settings()
@@ -166,6 +195,9 @@ def app_client(catalog, tmp_path, fake_resolver, monkeypatch):
     db_mod.reset_engine_for_tests(f"sqlite:///{tmp_path / 'test.sqlite3'}")
     deps.set_interpreter(Interpreter(settings, families=catalog.families))
     yt.set_video_service(yt.VideoService(settings, resolvers=[fake_resolver], checker=None))
+    pv.set_preview_service(pv.PreviewService(resolver=fake_previews))
+    for key in ("apple_team_id", "apple_musickit_key_id", "apple_musickit_private_key", "apple_musickit_private_key_path"):
+        monkeypatch.setattr(settings, key, None)
 
     from fennec.main import app
 
@@ -173,4 +205,5 @@ def app_client(catalog, tmp_path, fake_resolver, monkeypatch):
         yield client
 
     yt.set_video_service(None)
+    pv.set_preview_service(None)
     deps.set_interpreter(None)

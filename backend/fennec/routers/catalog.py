@@ -6,8 +6,9 @@ from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from fennec.catalog import Catalog
-from fennec.deps import CatalogDep, SessionDep, VideoDep
-from fennec.schemas import FamilyOut, TrackOut, UnplayableIn, VideoOut
+from fennec.deps import CatalogDep, PreviewDep, SessionDep, VideoDep
+from fennec.previews import PreviewService
+from fennec.schemas import FamilyOut, PreviewOut, TrackOut, UnplayableIn, VideoOut
 from fennec.youtube import VideoService
 
 router = APIRouter(prefix="/catalog", tags=["catalog"])
@@ -61,3 +62,30 @@ def unplayable(
     if link is None or not link.video_id:
         raise HTTPException(404, "no alternative video found")
     return VideoOut(track_id=t.id, video_id=link.video_id, title=link.title, source=link.source, duration_s=link.duration_s)
+
+
+@router.get("/tracks/{track_id}/preview", response_model=PreviewOut)
+def preview(
+    track_id: str,
+    country: str = Query(default="us", min_length=2, max_length=2),
+    catalog: Catalog = CatalogDep,
+    previews: PreviewService = PreviewDep,
+    session: Session = SessionDep,
+):
+    """30-second clip, artwork and Apple Music id for the track on the given storefront."""
+    t = catalog.get(track_id)
+    if t is None:
+        raise HTTPException(404, "track not found")
+    link = previews.resolve(t, country.lower(), session)
+    if link is None or not link.preview_url:
+        raise HTTPException(404, "no preview available for this track")
+    return PreviewOut(
+        track_id=t.id,
+        country=link.country,
+        apple_track_id=link.apple_track_id,
+        preview_url=link.preview_url,
+        artwork_url=link.artwork_url,
+        apple_url=link.apple_url,
+        title=link.title,
+        duration_s=link.duration_s,
+    )

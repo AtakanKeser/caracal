@@ -42,6 +42,16 @@ class Settings(BaseSettings):
     youtube_resolver: Literal["auto", "data_api", "ytdlp"] = "auto"
     youtube_verify_embeds: bool = True  # confirm picks with the oEmbed endpoint before handing them out
 
+    # apple music (MusicKit) – optional, enables full-length playback for subscribers
+    apple_team_id: str | None = None
+    apple_musickit_key_id: str | None = None
+    apple_musickit_private_key: str | None = None  # PEM text, newlines may be written as \n
+    apple_musickit_private_key_path: str | None = None
+    apple_affiliate_token: str | None = None  # Apple Services performance partner "at" token
+
+    # plans
+    free_llm_commands_per_day: int = 40  # after this the free plan falls back to the rule interpreter
+
     # recommendation
     queue_size: int = 8
     max_per_artist_in_queue: int = 1

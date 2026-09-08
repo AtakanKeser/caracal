@@ -61,20 +61,28 @@ class Interpreter:
             return OpenAIInterpreter(s.openai_api_key, s.openai_model, self.families)
         return None
 
-    def interpret(self, text: str) -> Intent:
+    def interpret(self, text: str, allow_llm: bool = True) -> Intent:
+        return self.interpret_with_source(text, allow_llm)[0]
+
+    def interpret_with_source(self, text: str, allow_llm: bool = True) -> tuple[Intent, str]:
+        """Returns (intent, "llm" | "rules"); the caller can meter LLM use per plan."""
         text = text.strip()
         if not text:
-            return Intent(kind="chat", reply="Say something like “play some 80s rock” or “skip”.")
+            return Intent(kind="chat", reply="Say something like “play some 80s rock” or “skip”."), "rules"
         quick = self.rules.quick_control(text)
         if quick:
-            return quick
-        if self.llm is not None and time.monotonic() >= self._llm_paused_until:
+            return quick, "rules"
+        if allow_llm and self.llm is not None and time.monotonic() >= self._llm_paused_until:
             try:
                 intent = self.llm.interpret(text)
-                return _sanitise(intent)
+                return _sanitise(intent), "llm"
             except Exception as exc:  # network, auth, schema … fall back, never break playback
                 self._pause_llm(exc)
-        return _sanitise(self.rules.interpret(text))
+        return _sanitise(self.rules.interpret(text)), "rules"
+
+    @property
+    def llm_available(self) -> bool:
+        return self.llm is not None and time.monotonic() >= self._llm_paused_until
 
 
 def _sanitise(intent: Intent) -> Intent:

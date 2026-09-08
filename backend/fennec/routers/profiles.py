@@ -15,6 +15,7 @@ from fennec.schemas import (
     FeedbackIn,
     HistoryItem,
     OnboardingIn,
+    PlanOut,
     PlayIn,
     ProfileCreate,
     ProfileOut,
@@ -27,6 +28,36 @@ from fennec.schemas import (
 )
 
 router = APIRouter(prefix="/profiles", tags=["profiles"])
+
+
+def plan_out(profile: Profile) -> PlanOut:
+    settings = get_settings()
+    if profile.plan == "pro":
+        return PlanOut(name="pro", llm_limit_per_day=None, llm_remaining_today=None)
+    limit = settings.free_llm_commands_per_day
+    used = profile.llm_used if profile.llm_day == _today() else 0
+    return PlanOut(name=profile.plan or "free", llm_limit_per_day=limit, llm_remaining_today=max(0, limit - used))
+
+
+def _today() -> str:
+    from datetime import UTC, datetime
+
+    return datetime.now(UTC).strftime("%Y-%m-%d")
+
+
+def llm_budget_left(profile: Profile) -> int | None:
+    """Commands the profile may still send to the LLM today; None = unlimited."""
+    if profile.plan == "pro":
+        return None
+    used = profile.llm_used if profile.llm_day == _today() else 0
+    return max(0, get_settings().free_llm_commands_per_day - used)
+
+
+def charge_llm_use(profile: Profile) -> None:
+    today = _today()
+    if profile.llm_day != today:
+        profile.llm_day, profile.llm_used = today, 0
+    profile.llm_used = (profile.llm_used or 0) + 1
 
 
 def profile_out(profile: Profile, session: Session) -> ProfileOut:
@@ -42,6 +73,7 @@ def profile_out(profile: Profile, session: Session) -> ProfileOut:
         active_filters=profile.active_filters,
         active_label=profile.active_label,
         stats=ProfileStats(likes=likes, dislikes=dislikes, plays=plays),
+        plan=plan_out(profile),
     )
 
 
@@ -114,7 +146,9 @@ def feedback(body: FeedbackIn, profile: Profile = ProfileDep, session: Session =
         raise HTTPException(400, f"kind must be one of {FEEDBACK_KINDS}")
     if body.track_id not in catalog.id_to_idx:
         raise HTTPException(404, "track not found")
-    session.add(Feedback(profile_id=profile.id, track_id=body.track_id, kind=body.kind, progress=body.fraction()))
+    session.add(
+        Feedback(profile_id=profile.id, track_id=body.track_id, kind=body.kind, progress=body.fraction(), source=body.source)
+    )
     session.commit()
     return {"ok": True, "kind": body.kind}
 
@@ -163,4 +197,4 @@ def clear_filters(profile: Profile = ProfileDep, session: Session = SessionDep):
     return profile_out(profile, session)
 
 
-__all__ = ["router", "make_queue", "profile_out", "describe_filters"]
+__all__ = ["router", "make_queue", "profile_out", "describe_filters", "llm_budget_left", "charge_llm_use"]

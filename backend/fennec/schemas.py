@@ -31,6 +31,29 @@ class VideoOut(BaseModel):
     duration_s: int | None = None
 
 
+class PreviewOut(BaseModel):
+    track_id: str
+    country: str
+    apple_track_id: int | None = None
+    preview_url: str
+    artwork_url: str | None = None
+    apple_url: str | None = None
+    title: str | None = None
+    duration_s: int | None = None
+
+
+class MusicConfigOut(BaseModel):
+    previews: str  # "itunes"
+    youtube: bool
+    apple_music: bool  # MusicKit developer token available → full playback for subscribers
+    affiliate_token: str | None = None
+
+
+class AppleTokenOut(BaseModel):
+    token: str
+    expires_at: int
+
+
 class QueueItemOut(BaseModel):
     track: TrackOut
     reason: str
@@ -52,6 +75,12 @@ class ProfileStats(BaseModel):
     plays: int = 0
 
 
+class PlanOut(BaseModel):
+    name: str  # free | pro
+    llm_limit_per_day: int | None = None  # None = unlimited
+    llm_remaining_today: int | None = None
+
+
 class ProfileOut(BaseModel):
     id: str
     name: str
@@ -61,6 +90,7 @@ class ProfileOut(BaseModel):
     active_filters: list[dict[str, Any]] | None
     active_label: str | None
     stats: ProfileStats
+    plan: PlanOut
 
 
 class ProfileCreate(BaseModel):
@@ -90,6 +120,7 @@ class QueueRequest(BaseModel):
 class FeedbackIn(BaseModel):
     track_id: str
     kind: str  # like | dislike | skip | complete
+    source: str | None = Field(default=None, max_length=16)  # preview | youtube | apple
     # where in the track it happened; either a 0..1 fraction or position + duration in seconds
     progress: float | None = Field(default=None, ge=0.0, le=1.0)
     position_s: float | None = Field(default=None, ge=0.0)
@@ -123,6 +154,7 @@ class IntentOut(BaseModel):
     filters: list[dict[str, Any]]
     query: str | None = None
     provider: str
+    llm_remaining_today: int | None = None  # None = unlimited (pro plan or no LLM configured)
 
 
 class CommandOut(BaseModel):
@@ -146,3 +178,5 @@ class HealthOut(BaseModel):
     catalog_size: int
     interpreter: str
     youtube: str
+    previews: str = "itunes"
+    apple_music: bool = False

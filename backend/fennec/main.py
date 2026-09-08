@@ -12,7 +12,8 @@ from fennec.catalog import get_catalog
 from fennec.config import get_settings
 from fennec.db import get_engine
 from fennec.deps import get_interpreter
-from fennec.routers import catalog, command, profiles
+from fennec.music import apple_music_configured
+from fennec.routers import catalog, command, music, profiles
 from fennec.schemas import HealthOut
 from fennec.youtube import get_video_service
 
@@ -42,6 +43,7 @@ def create_app() -> FastAPI:
     app.include_router(catalog.router)
     app.include_router(profiles.router)
     app.include_router(command.router)
+    app.include_router(music.router)
 
     @app.get("/health", response_model=HealthOut, tags=["meta"])
     def health():
@@ -50,6 +52,8 @@ def create_app() -> FastAPI:
             catalog_size=get_catalog().size,
             interpreter=get_interpreter().provider,
             youtube=get_video_service().active,
+            previews="itunes",
+            apple_music=apple_music_configured(),
         )
 
     return app

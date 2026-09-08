@@ -109,6 +109,7 @@ def test_command_control_play_and_chat(app_client):
         "filters": [],
         "query": None,
         "provider": "rules",
+        "llm_remaining_today": None,
     }
     assert r["queue"] is None
 

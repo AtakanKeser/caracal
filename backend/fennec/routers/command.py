@@ -12,7 +12,7 @@ from fennec.db import Profile
 from fennec.deps import CatalogDep, InterpreterDep, ProfileDep, SessionDep
 from fennec.interpreter import Interpreter
 from fennec.recommender import describe_filters
-from fennec.routers.profiles import make_queue
+from fennec.routers.profiles import charge_llm_use, llm_budget_left, make_queue
 from fennec.schemas import CommandIn, CommandOut, IntentOut, QueueItemOut, QueueOut, TrackOut
 
 router = APIRouter(prefix="/profiles", tags=["command"])
@@ -26,7 +26,12 @@ def command(
     catalog: Catalog = CatalogDep,
     interpreter: Interpreter = InterpreterDep,
 ):
-    intent = interpreter.interpret(body.message)
+    budget = llm_budget_left(profile)
+    intent, source = interpreter.interpret_with_source(body.message, allow_llm=budget is None or budget > 0)
+    if source == "llm" and budget is not None:
+        charge_llm_use(profile)
+        session.commit()
+        budget -= 1
     filters = [f.model_dump() for f in intent.filters]
     out = IntentOut(
         kind=intent.kind,
@@ -34,7 +39,8 @@ def command(
         reply=intent.reply,
         filters=filters,
         query=intent.query,
-        provider=interpreter.provider,
+        provider=interpreter.provider if source == "llm" or not interpreter.llm_available else "rules (daily budget used)",
+        llm_remaining_today=budget if interpreter.llm is not None else None,
     )
     size = get_settings().queue_size
 

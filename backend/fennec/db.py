@@ -41,6 +41,10 @@ class Profile(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     # browser locale such as "tr-TR"; seeds the language / region preference
     locale: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # commercial plan ("free" | "pro") and the free plan's daily LLM command budget
+    plan: Mapped[str] = mapped_column(String(16), default="free")
+    llm_day: Mapped[str | None] = mapped_column(String(10), nullable=True)  # YYYY-MM-DD of the counter below
+    llm_used: Mapped[int] = mapped_column(Integer, default=0)
     # answers from the onboarding screen: {"families": [...], "decades": [...], "moods": [...], "seed_track_ids": [...]}
     onboarding: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # the filter set currently steering the queue (set by chat commands), plus a human label
@@ -61,6 +65,8 @@ class Feedback(Base):
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
     # how far into the track the signal happened (0..1); mainly meaningful for skips
     progress: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # what was playing: preview (30 s clip) | youtube | apple; a preview completion is a weak signal
+    source: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     profile: Mapped[Profile] = relationship(back_populates="feedback")
@@ -92,6 +98,23 @@ class VideoLink(Base):
     resolved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     unavailable: Mapped[bool] = mapped_column(Boolean, default=False)  # nothing found
     bad_video_ids: Mapped[list] = mapped_column(JSON, default=list)  # reported unplayable
+
+
+class PreviewLink(Base):
+    """Cached iTunes / Apple Music match for a track on one storefront (country)."""
+
+    __tablename__ = "preview_links"
+
+    track_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    country: Mapped[str] = mapped_column(String(2), primary_key=True, default="us")
+    apple_track_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # Apple Music catalog id
+    preview_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    artwork_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    apple_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    title: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    duration_s: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    resolved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    unavailable: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 # --------------------------------------------------------------------------- engine
@@ -127,7 +150,11 @@ def get_engine():
 # columns added after the first release; create_all() does not alter existing tables
 _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("profiles", "locale", "VARCHAR(16)"),
+    ("profiles", "plan", "VARCHAR(16) DEFAULT 'free'"),
+    ("profiles", "llm_day", "VARCHAR(10)"),
+    ("profiles", "llm_used", "INTEGER DEFAULT 0"),
     ("feedback", "progress", "FLOAT"),
+    ("feedback", "source", "VARCHAR(16)"),
 ]
 
 

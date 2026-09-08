@@ -23,9 +23,9 @@ from fennec.catalog import Catalog, Track
 from fennec.db import Feedback, Play, Profile
 
 # feedback kind -> weight when building the positive / negative taste vectors
-SIGNAL_WEIGHTS = {"like": 1.0, "complete": 0.5, "skip": -0.35, "dislike": -1.0}
+SIGNAL_WEIGHTS = {"like": 1.0, "complete": 0.5, "preview_complete": 0.2, "skip": -0.35, "dislike": -1.0}
 # same signals on the artist level
-ARTIST_SIGNALS = {"like": 1.0, "complete": 0.4, "skip": -0.3, "dislike": -1.0}
+ARTIST_SIGNALS = {"like": 1.0, "complete": 0.4, "preview_complete": 0.15, "skip": -0.3, "dislike": -1.0}
 
 # onboarding moods -> target raw audio features (missing dims fall back to the catalog mean)
 MOOD_TARGETS: dict[str, dict[str, float]] = {
@@ -183,14 +183,18 @@ def build_profile(catalog: Catalog, session: Session, profile: Profile, recent_w
 
     # explicit + implicit feedback, newest last; the last verdict per track wins
     rows = session.execute(
-        select(Feedback.track_id, Feedback.kind, Feedback.progress).where(Feedback.profile_id == profile.id).order_by(Feedback.id)
+        select(Feedback.track_id, Feedback.kind, Feedback.progress, Feedback.source)
+        .where(Feedback.profile_id == profile.id)
+        .order_by(Feedback.id)
     ).all()
     # an explicit verdict (like / dislike) outranks implicit ones (skip / complete) for the same track;
     # among signals of the same class the newest wins
     explicit: dict[str, tuple[str, float | None]] = {}
     implicit: dict[str, tuple[str, float | None]] = {}
     order: dict[str, int] = {}
-    for pos, (tid, kind, progress) in enumerate(rows):
+    for pos, (tid, kind, progress, source) in enumerate(rows):
+        if kind == "complete" and source == "preview":
+            kind = "preview_complete"  # 30 seconds of not skipping: a nod, not a full listen
         (explicit if kind in ("like", "dislike") else implicit)[tid] = (kind, progress)
         order[tid] = pos
     latest = {tid: explicit.get(tid) or implicit[tid] for tid in order}
@@ -217,7 +221,7 @@ def build_profile(catalog: Catalog, session: Session, profile: Profile, recent_w
         region = catalog.region[i]
         if region and w != 0:
             # a like is a clear vote for a language; a passive completion (tab left open) only a quarter of one
-            vote = 1.0 if kind == "like" else 0.25 if kind == "complete" else -0.7 * abs(w)
+            vote = 1.0 if kind == "like" else 0.25 if kind == "complete" else 0.1 if kind == "preview_complete" else -0.7 * abs(w)
             region_votes[region] = region_votes.get(region, 0.0) + vote
         if kind == "like":
             tp.liked_ids.append(tid)

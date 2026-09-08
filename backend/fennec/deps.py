@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from fennec.catalog import Catalog, get_catalog
 from fennec.db import Profile, get_session
 from fennec.interpreter import Interpreter
+from fennec.previews import PreviewService, get_preview_service
 from fennec.youtube import VideoService, get_video_service
 
 SessionDep = Depends(get_session)
@@ -38,6 +39,10 @@ def interpreter_dep() -> Interpreter:
     return get_interpreter()
 
 
+def preview_dep() -> PreviewService:
+    return get_preview_service()
+
+
 def profile_dep(profile_id: str, session: Session = SessionDep) -> Profile:
     profile = session.get(Profile, profile_id)
     if profile is None:
@@ -48,4 +53,5 @@ def profile_dep(profile_id: str, session: Session = SessionDep) -> Profile:
 CatalogDep = Depends(catalog_dep)
 VideoDep = Depends(video_dep)
 InterpreterDep = Depends(interpreter_dep)
+PreviewDep = Depends(preview_dep)
 ProfileDep = Depends(profile_dep)
