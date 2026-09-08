@@ -66,6 +66,8 @@ FAMILY_ALIASES: dict[str, str] = {
     "heavy metal": "metal",
 }
 
+SEARCH_STOPWORDS = {"by", "from", "the", "a", "an", "feat", "ft", "featuring", "play", "some", "song", "by:"}
+
 NUMERIC_FEATURES = {
     "danceability",
     "energy",
@@ -196,22 +198,28 @@ class Catalog:
 
     # ------------------------------------------------------------------ search
     def search(self, query: str, limit: int = 10) -> list[Track]:
+        """Name / artist search: exact token match first, fuzzy fallbacks for typos."""
         q = query.strip().lower()
         if not q:
             return []
         tokens = [t for t in re.split(r"\s+", q) if t]
+        meaningful = [t for t in tokens if t not in SEARCH_STOPWORDS] or tokens
+        q_clean = " ".join(meaningful)
+
         mask = np.ones(self.size, dtype=bool)
-        for tok in tokens:
+        for tok in meaningful:
             mask &= self._search_series.str.contains(re.escape(tok), regex=True).to_numpy()
         cand = np.flatnonzero(mask)
         if len(cand) == 0:
-            # fuzzy fallback over the whole catalog (typos)
-            hits = process.extract(q, self._search_text, scorer=fuzz.WRatio, limit=limit * 3, score_cutoff=80)
+            # whole-catalog fuzzy match: token-set ratio survives word order / extra words, WRatio typos
+            hits = process.extract(q_clean, self._search_text, scorer=fuzz.token_set_ratio, limit=limit * 3, score_cutoff=70)
+            if not hits:
+                hits = process.extract(q_clean, self._search_text, scorer=fuzz.WRatio, limit=limit * 3, score_cutoff=85)
             cand = np.asarray([h[2] for h in hits], dtype="int64")
             if len(cand) == 0:
                 return []
-        # rank: fuzzy score first, popularity second
-        scores = np.asarray([fuzz.WRatio(q, self._search_text[i]) for i in cand], dtype="float32")
+        # rank: how completely the query is covered, then popularity
+        scores = np.asarray([fuzz.token_set_ratio(q_clean, self._search_text[i]) for i in cand], dtype="float32")
         order = np.lexsort((-self.popularity[cand], -scores))
         return self.tracks_at(cand[order][:limit])
 

@@ -64,6 +64,12 @@ MOODS: dict[str, list[Filter]] = {
     "obscure": [Filter(feature="popularity", op="<", value=35)],
     "deep cuts": [Filter(feature="popularity", op="<", value=40)],
     "clean": [Filter(feature="explicit", op="=", value=False)],
+    "nothing explicit": [Filter(feature="explicit", op="=", value=False)],
+    "no explicit": [Filter(feature="explicit", op="=", value=False)],
+    "not explicit": [Filter(feature="explicit", op="=", value=False)],
+    "non-explicit": [Filter(feature="explicit", op="=", value=False)],
+    "family friendly": [Filter(feature="explicit", op="=", value=False)],
+    "küfürsüz": [Filter(feature="explicit", op="=", value=False)],
     "motivat": [Filter(feature="energy", op=">", value=0.7), Filter(feature="valence", op=">", value=0.55)],
     "romantic": [Filter(feature="valence", op="between", value=[0.35, 0.7]), Filter(feature="energy", op="<", value=0.55)],
     "romantik": [Filter(feature="valence", op="between", value=[0.35, 0.7]), Filter(feature="energy", op="<", value=0.55)],
@@ -133,6 +139,7 @@ class RulesInterpreter:
         if m and not filters:
             q = m.group(1).strip(" .!?")
             if len(q) > 1 and not any(w in q.lower() for w in ("song", "music", "something", "şarkı", "müzik")):
+                q = BY_RE.sub(r"\1 \2", q)  # "bohemian rhapsody by queen" -> "bohemian rhapsody queen"
                 return Intent(kind="play", query=q, reply=f"Looking for “{q}”…")
 
         if not filters:
@@ -144,7 +151,7 @@ class RulesInterpreter:
     def _find_genre(self, low: str) -> str | None:
         for w in self.genre_words:
             if re.search(rf"(?<![\w&]){re.escape(w)}(?![\w&])", low):
-                return w
+                return FAMILY_ALIASES.get(w, w)  # canonical family name when we know it
         return None
 
     @staticmethod

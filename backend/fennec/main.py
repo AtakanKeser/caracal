@@ -1,4 +1,4 @@
-"""FastAPI application. Run with:  uv run uvicorn fennec.main:app --reload --port 8000"""
+"""FastAPI application. Run with:  uv run uvicorn fennec.main:app --reload --port 8010"""
 
 from __future__ import annotations
 

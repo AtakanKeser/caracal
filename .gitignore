@@ -16,11 +16,8 @@ node_modules/
 frontend/dist/
 
 # data (raw inputs and built catalog are large; rebuild with scripts/build_catalog.py)
-data/raw/
-data/catalog.parquet
-data/features.npy
-data/*.sqlite*
-data/*.db
+data/*
+!data/README.md
 
 # legacy heavyweight artifacts
 legacy/**/*.pkl

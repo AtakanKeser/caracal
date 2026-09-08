@@ -53,7 +53,14 @@ def test_alias_and_turkish(rules):
 
 def test_specific_song_request(rules):
     intent = rules.interpret("play bohemian rhapsody by queen")
-    assert intent.kind == "play" and intent.query == "bohemian rhapsody by queen"
+    assert intent.kind == "play" and intent.query == "bohemian rhapsody queen"
+
+
+def test_explicit_negation_and_alias_normalisation(rules):
+    intent = rules.interpret("workout music from the 2000s, nothing explicit")
+    feats = {f.feature: f for f in intent.filters}
+    assert feats["explicit"].value is False and feats["year"].value == [2000.0, 2009.0]
+    assert [f.value for f in rules.interpret("some rap").filters if f.feature == "genre"] == ["hip hop"]
 
 
 def test_reset_and_chat(rules):

@@ -284,16 +284,48 @@ def _reason(catalog: Catalog, tp: TasteProfile, i: int, liked_idx: np.ndarray, f
     return "close to your overall taste"
 
 
+# (feature, direction) -> plain word, so a steering label reads "sad · hip hop · 1990–1999"
+FILTER_WORDS: dict[tuple[str, str], str] = {
+    ("valence", "<"): "sad",
+    ("valence", ">"): "happy",
+    ("energy", "<"): "chill",
+    ("energy", ">"): "energetic",
+    ("tempo", "<"): "slow",
+    ("tempo", ">"): "fast",
+    ("acousticness", ">"): "acoustic",
+    ("acousticness", "<"): "electric",
+    ("instrumentalness", ">"): "instrumental",
+    ("instrumentalness", "<"): "with vocals",
+    ("danceability", ">"): "danceable",
+    ("danceability", "<"): "not for dancing",
+    ("popularity", ">"): "popular",
+    ("popularity", "<"): "underground",
+    ("loudness", ">"): "loud",
+    ("loudness", "<"): "quiet",
+    ("speechiness", ">"): "wordy",
+    ("liveness", ">"): "live",
+    ("duration_ms", "<"): "short",
+    ("duration_ms", ">"): "long",
+}
+
+
 def describe_filters(filters: list[dict[str, Any]]) -> str:
     parts: list[str] = []
     for f in filters:
-        feat, op, val = f.get("feature"), f.get("op"), f.get("value")
+        feat, op, val = str(f.get("feature")), str(f.get("op")), f.get("value")
+        direction = "<" if op in ("<", "<=") else ">" if op in (">", ">=") else op
         if feat in ("genre", "family", "artist"):
             parts.append(str(val))
         elif feat == "year" and op == "between" and isinstance(val, list) and len(val) == 2:
             parts.append(f"{int(val[0])}–{int(val[1])}")
+        elif feat == "year":
+            parts.append(f"{int(float(val))}" if val is not None else "year")
         elif feat == "explicit":
             parts.append("clean" if not val else "explicit")
+        elif (feat, direction) in FILTER_WORDS:
+            parts.append(FILTER_WORDS[(feat, direction)])
+        elif op == "between" and isinstance(val, list) and len(val) == 2:
+            parts.append(f"{feat} {val[0]}–{val[1]}")
         else:
             parts.append(f"{feat} {op} {val}")
     return " · ".join(parts) if parts else "anything"

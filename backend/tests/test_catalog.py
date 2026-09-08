@@ -8,6 +8,11 @@ def test_search_finds_by_name_and_artist(catalog):
     assert hits and all(h.primary_artist == "Sezen Aksu" for h in hits)
 
 
+def test_search_ignores_filler_words(catalog):
+    hits = catalog.search("play the queen anthem by queen")
+    assert hits and hits[0].name == "Queen anthem"
+
+
 def test_search_fuzzy_fallback_handles_typos(catalog):
     hits = catalog.search("radiohaed anthm")
     assert hits and hits[0].primary_artist == "Radiohead"

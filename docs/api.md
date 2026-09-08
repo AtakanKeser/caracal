@@ -1,6 +1,6 @@
 # Fennec AI DJ — HTTP API (v1)
 
-Base URL in development: `http://localhost:8000`. All bodies are JSON. There is no login:
+Base URL in development: `http://localhost:8010` (the frontend reads it from `VITE_API_URL`). All bodies are JSON. There is no login:
 a **profile id** is created once and stored by the client; it is passed in the path.
 
 ## Types

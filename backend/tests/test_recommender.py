@@ -65,6 +65,17 @@ def test_describe_filters():
     )
     assert describe_filters([]) == "anything"
     assert describe_filters([{"feature": "explicit", "op": "=", "value": False}]) == "clean"
+    assert (
+        describe_filters(
+            [
+                {"feature": "valence", "op": "<", "value": 0.35},
+                {"feature": "genre", "op": "=", "value": "hip hop"},
+                {"feature": "tempo", "op": ">=", "value": 120},
+                {"feature": "liveness", "op": "between", "value": [0.1, 0.4]},
+            ]
+        )
+        == "sad · hip hop · fast · liveness 0.1–0.4"
+    )
 
 
 def test_empty_pool_returns_no_items(catalog):

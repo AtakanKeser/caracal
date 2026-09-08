@@ -56,10 +56,17 @@ def command(
         first = hits[0]
         out.reply = f"Playing “{first.name}” by {first.primary_artist}, then similar tracks."
         # follow with the nearest neighbours of the requested track, one per artist
+        # follow-ups: audio similarity, a nudge for popularity, and a strong preference for
+        # tracks that share a genre family (pure audio neighbours cross languages too freely)
         i = catalog.id_to_idx[first.id]
-        sims = catalog.similarity(catalog.X[i])
-        sims[i] = -np.inf
-        order = np.argsort(-sims)[: size * 10]
+        score = catalog.similarity(catalog.X[i]) + 0.15 * catalog.pop_norm
+        if first.families:
+            shared = np.zeros(catalog.size, dtype=bool)
+            for fam in first.families:
+                shared |= catalog.family_masks.get(fam, shared)
+            score = np.where(shared, score + 0.5, score - 0.5)
+        score[i] = -np.inf
+        order = np.argsort(-score)[: size * 10]
         items = [QueueItemOut(track=TrackOut(**first.to_dict()), reason="you asked for it")]
         seen = {int(catalog.artist_codes[i])}
         for j in order:
