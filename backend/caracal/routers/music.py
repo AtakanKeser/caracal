@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 
-from fennec.config import get_settings
-from fennec.music import apple_developer_token, apple_music_configured
-from fennec.schemas import AppleTokenOut, MusicConfigOut
+from caracal.config import get_settings
+from caracal.music import apple_developer_token, apple_music_configured
+from caracal.schemas import AppleTokenOut, MusicConfigOut
 
 router = APIRouter(prefix="/music", tags=["music"])
 

@@ -6,14 +6,14 @@ import numpy as np
 from fastapi import APIRouter
 from sqlalchemy.orm import Session
 
-from fennec.catalog import Catalog
-from fennec.config import get_settings
-from fennec.db import Profile
-from fennec.deps import CatalogDep, InterpreterDep, ProfileDep, SessionDep
-from fennec.interpreter import Interpreter
-from fennec.recommender import describe_filters
-from fennec.routers.profiles import charge_llm_use, llm_budget_left, make_queue
-from fennec.schemas import CommandIn, CommandOut, IntentOut, QueueItemOut, QueueOut, TrackOut
+from caracal.catalog import Catalog
+from caracal.config import get_settings
+from caracal.db import Profile
+from caracal.deps import CatalogDep, InterpreterDep, ProfileDep, SessionDep
+from caracal.interpreter import Interpreter
+from caracal.recommender import describe_filters
+from caracal.routers.profiles import charge_llm_use, llm_budget_left, make_queue
+from caracal.schemas import CommandIn, CommandOut, IntentOut, QueueItemOut, QueueOut, TrackOut
 
 router = APIRouter(prefix="/profiles", tags=["command"])
 

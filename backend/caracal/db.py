@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
-from fennec.config import get_settings
+from caracal.config import get_settings
 
 FEEDBACK_KINDS = ("like", "dislike", "skip", "complete")
 

@@ -1,6 +1,6 @@
 import pytest
 
-from fennec.interpreter.rules import RulesInterpreter
+from caracal.interpreter.rules import RulesInterpreter
 
 FAMILIES = ["pop", "rock", "hip hop", "jazz", "turkish", "electronic", "r&b / soul", "folk / acoustic"]
 

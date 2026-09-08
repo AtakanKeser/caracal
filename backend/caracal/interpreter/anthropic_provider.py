@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import anthropic
 
-from fennec.interpreter.prompt import system_prompt
-from fennec.interpreter.schema import Intent
+from caracal.interpreter.prompt import system_prompt
+from caracal.interpreter.schema import Intent
 
 
 class AnthropicInterpreter:

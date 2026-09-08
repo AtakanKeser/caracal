@@ -6,9 +6,9 @@ import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
-from fennec import music
-from fennec.config import get_settings
-from fennec.previews import PreviewCandidate, big_artwork, country_for, pick_best
+from caracal import music
+from caracal.config import get_settings
+from caracal.previews import PreviewCandidate, big_artwork, country_for, pick_best
 
 
 def test_country_for_locales():
@@ -78,7 +78,7 @@ def test_preview_endpoint_resolves_and_caches(app_client, fake_previews):
 
 
 def test_free_plan_meters_llm_commands(app_client, monkeypatch):
-    from fennec import deps
+    from caracal import deps
 
     settings = get_settings()
     monkeypatch.setattr(settings, "free_llm_commands_per_day", 2)
@@ -88,7 +88,7 @@ def test_free_plan_meters_llm_commands(app_client, monkeypatch):
         calls = 0
 
         def interpret(self, text):
-            from fennec.interpreter.schema import Intent
+            from caracal.interpreter.schema import Intent
 
             FakeLLM.calls += 1
             return Intent(kind="chat", reply="from the llm")
@@ -114,8 +114,8 @@ def test_free_plan_meters_llm_commands(app_client, monkeypatch):
 def test_feedback_source_is_stored_and_preview_completions_are_weak(app_client):
     from sqlalchemy import select
 
-    from fennec import db as db_mod
-    from fennec.recommender import SIGNAL_WEIGHTS
+    from caracal import db as db_mod
+    from caracal.recommender import SIGNAL_WEIGHTS
 
     p = app_client.post("/profiles", json={"name": "Src"}).json()
     r = app_client.post(f"/profiles/{p['id']}/feedback", json={"track_id": "t000", "kind": "complete", "source": "preview"})

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from fennec.interpreter.schema import Intent
+from caracal.interpreter.schema import Intent
 
 EXAMPLES: list[tuple[str, dict]] = [
     (
@@ -68,7 +68,7 @@ EXAMPLES: list[tuple[str, dict]] = [
 def system_prompt(families: list[str]) -> str:
     fams = ", ".join(families) if families else "pop, rock, hip hop, electronic, jazz"
     shots = "\n".join(f"User: {u}\nJSON: {json.dumps(a, ensure_ascii=False)}" for u, a in EXAMPLES)
-    return f"""You are the intent parser for Fennec, a music DJ app. Convert one user message into one JSON object
+    return f"""You are the intent parser for Caracal, a music DJ app. Convert one user message into one JSON object
 matching the Intent schema. Never answer in prose outside the JSON.
 
 Feature cheat-sheet (all in raw units):

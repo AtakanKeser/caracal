@@ -9,11 +9,11 @@ from __future__ import annotations
 import logging
 import time
 
-from fennec.config import Settings, get_settings
-from fennec.interpreter.rules import RulesInterpreter
-from fennec.interpreter.schema import Filter, Intent
+from caracal.config import Settings, get_settings
+from caracal.interpreter.rules import RulesInterpreter
+from caracal.interpreter.schema import Filter, Intent
 
-log = logging.getLogger("fennec.interpreter")
+log = logging.getLogger("caracal.interpreter")
 
 # after a failure the LLM is skipped for a while so every chat message does not wait on a dead API
 QUOTA_BACKOFF_S = 600.0  # auth / billing problems will not fix themselves quickly
@@ -52,11 +52,11 @@ class Interpreter:
         s = self.settings
         choice = s.interpreter
         if choice in ("auto", "anthropic") and s.anthropic_api_key:
-            from fennec.interpreter.anthropic_provider import AnthropicInterpreter
+            from caracal.interpreter.anthropic_provider import AnthropicInterpreter
 
             return AnthropicInterpreter(s.anthropic_api_key, s.anthropic_model, self.families)
         if choice in ("auto", "openai") and s.openai_api_key:
-            from fennec.interpreter.openai_provider import OpenAIInterpreter
+            from caracal.interpreter.openai_provider import OpenAIInterpreter
 
             return OpenAIInterpreter(s.openai_api_key, s.openai_model, self.families)
         return None

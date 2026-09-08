@@ -5,11 +5,11 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy.orm import Session
 
-from fennec.catalog import Catalog
-from fennec.deps import CatalogDep, PreviewDep, SessionDep, VideoDep
-from fennec.previews import PreviewService
-from fennec.schemas import FamilyOut, PreviewOut, TrackOut, UnplayableIn, VideoOut
-from fennec.youtube import VideoService
+from caracal.catalog import Catalog
+from caracal.deps import CatalogDep, PreviewDep, SessionDep, VideoDep
+from caracal.previews import PreviewService
+from caracal.schemas import FamilyOut, PreviewOut, TrackOut, UnplayableIn, VideoOut
+from caracal.youtube import VideoService
 
 router = APIRouter(prefix="/catalog", tags=["catalog"])
 

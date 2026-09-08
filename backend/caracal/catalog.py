@@ -348,7 +348,7 @@ def get_catalog() -> Catalog:
     """Process-wide singleton (FastAPI dependency)."""
     global _catalog
     if _catalog is None:
-        from fennec.config import get_settings
+        from caracal.config import get_settings
 
         _catalog = Catalog(get_settings().data_dir)
     return _catalog

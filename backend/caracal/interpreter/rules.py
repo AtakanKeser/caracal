@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import re
 
-from fennec.catalog import FAMILY_ALIASES
-from fennec.interpreter.schema import Filter, Intent
+from caracal.catalog import FAMILY_ALIASES
+from caracal.interpreter.schema import Filter, Intent
 
 CONTROL_PATTERNS: list[tuple[str, str]] = [
     (r"\b(skip|next|sonraki|geç|atla)\b", "skip"),

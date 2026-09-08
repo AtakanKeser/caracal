@@ -16,11 +16,11 @@ import httpx
 from rapidfuzz import fuzz
 from sqlalchemy.orm import Session
 
-from fennec.catalog import Track
-from fennec.db import PreviewLink, utcnow
-from fennec.youtube import clean_name
+from caracal.catalog import Track
+from caracal.db import PreviewLink, utcnow
+from caracal.youtube import clean_name
 
-log = logging.getLogger("fennec.previews")
+log = logging.getLogger("caracal.previews")
 
 SEARCH_URL = "https://itunes.apple.com/search"
 MIN_SCORE = 1.0
@@ -100,7 +100,7 @@ class ItunesResolver:
     name = "itunes"
 
     def __init__(self):
-        self.http = httpx.Client(timeout=8.0, headers={"User-Agent": "FennecDJ/1.0"})
+        self.http = httpx.Client(timeout=8.0, headers={"User-Agent": "Caracal/1.0"})
 
     def search(self, track: Track, country: str, limit: int = 6) -> list[PreviewCandidate]:
         term = f"{track.primary_artist} {clean_name(track.name)}"

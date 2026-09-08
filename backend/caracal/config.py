@@ -20,7 +20,7 @@ class Settings(BaseSettings):
 
     # storage
     data_dir: Path = ROOT / "data"
-    database_url: str = f"sqlite:///{ROOT / 'data' / 'fennec.sqlite3'}"
+    database_url: str = f"sqlite:///{ROOT / 'data' / 'caracal.sqlite3'}"
 
     # http
     cors_origins: list[str] = [

@@ -4,7 +4,7 @@
     {
       "name": "backend",
       "runtimeExecutable": "uv",
-      "runtimeArgs": ["run", "--directory", "backend", "uvicorn", "fennec.main:app", "--port", "8010"],
+      "runtimeArgs": ["run", "--directory", "backend", "uvicorn", "caracal.main:app", "--port", "8010"],
       "port": 8010
     },
     {

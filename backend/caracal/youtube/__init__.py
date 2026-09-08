@@ -24,11 +24,11 @@ import httpx
 from rapidfuzz import fuzz
 from sqlalchemy.orm import Session
 
-from fennec.catalog import Track
-from fennec.config import Settings, get_settings
-from fennec.db import VideoLink, utcnow
+from caracal.catalog import Track
+from caracal.config import Settings, get_settings
+from caracal.db import VideoLink, utcnow
 
-log = logging.getLogger("fennec.youtube")
+log = logging.getLogger("caracal.youtube")
 
 BAD_WORDS = (
     "karaoke",

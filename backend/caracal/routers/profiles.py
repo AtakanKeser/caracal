@@ -6,12 +6,12 @@ from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from fennec.catalog import Catalog
-from fennec.config import get_settings
-from fennec.db import FEEDBACK_KINDS, Feedback, Play, Profile, as_utc
-from fennec.deps import CatalogDep, ProfileDep, SessionDep
-from fennec.recommender import build_profile, build_queue, describe_filters
-from fennec.schemas import (
+from caracal.catalog import Catalog
+from caracal.config import get_settings
+from caracal.db import FEEDBACK_KINDS, Feedback, Play, Profile, as_utc
+from caracal.deps import CatalogDep, ProfileDep, SessionDep
+from caracal.recommender import build_profile, build_queue, describe_filters
+from caracal.schemas import (
     FeedbackIn,
     HistoryItem,
     OnboardingIn,

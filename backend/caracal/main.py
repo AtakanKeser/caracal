@@ -1,4 +1,4 @@
-"""FastAPI application. Run with:  uv run uvicorn fennec.main:app --reload --port 8010"""
+"""FastAPI application. Run with:  uv run uvicorn caracal.main:app --reload --port 8010"""
 
 from __future__ import annotations
 
@@ -8,16 +8,16 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from fennec.catalog import get_catalog
-from fennec.config import get_settings
-from fennec.db import get_engine
-from fennec.deps import get_interpreter
-from fennec.music import apple_music_configured
-from fennec.routers import catalog, command, music, profiles
-from fennec.schemas import HealthOut
-from fennec.youtube import get_video_service
+from caracal.catalog import get_catalog
+from caracal.config import get_settings
+from caracal.db import get_engine
+from caracal.deps import get_interpreter
+from caracal.music import apple_music_configured
+from caracal.routers import catalog, command, music, profiles
+from caracal.schemas import HealthOut
+from caracal.youtube import get_video_service
 
-log = logging.getLogger("fennec")
+log = logging.getLogger("caracal")
 
 
 @asynccontextmanager
@@ -33,7 +33,7 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    app = FastAPI(title="Fennec AI DJ", version="1.0.0", lifespan=lifespan)
+    app = FastAPI(title="Caracal", version="1.0.0", lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,

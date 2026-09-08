@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from build_catalog import region_for, region_from_text
 
-from fennec.recommender import (
+from caracal.recommender import (
     TasteProfile,
     _locale_regions,
     _region_caps,

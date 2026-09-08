@@ -5,11 +5,11 @@ from __future__ import annotations
 from fastapi import Depends, HTTPException
 from sqlalchemy.orm import Session
 
-from fennec.catalog import Catalog, get_catalog
-from fennec.db import Profile, get_session
-from fennec.interpreter import Interpreter
-from fennec.previews import PreviewService, get_preview_service
-from fennec.youtube import VideoService, get_video_service
+from caracal.catalog import Catalog, get_catalog
+from caracal.db import Profile, get_session
+from caracal.interpreter import Interpreter
+from caracal.previews import PreviewService, get_preview_service
+from caracal.youtube import VideoService, get_video_service
 
 SessionDep = Depends(get_session)
 _interpreter: Interpreter | None = None

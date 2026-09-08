@@ -1,6 +1,6 @@
 import numpy as np
 
-from fennec.recommender import TasteProfile, build_queue, describe_filters
+from caracal.recommender import TasteProfile, build_queue, describe_filters
 
 
 def test_cold_start_queue_is_diverse_and_popular_leaning(catalog):

@@ -11,7 +11,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from fennec.config import Settings, get_settings
+from caracal.config import Settings, get_settings
 
 TOKEN_TTL_S = 60 * 60 * 24 * 150  # Apple allows up to 6 months; refresh well before that
 _cache: dict[str, object] = {}

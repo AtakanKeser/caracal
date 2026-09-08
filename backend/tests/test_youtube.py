@@ -1,4 +1,4 @@
-from fennec.youtube import VideoCandidate, VideoService, _iso8601_seconds, clean_name, pick_best, search_query
+from caracal.youtube import VideoCandidate, VideoService, _iso8601_seconds, clean_name, pick_best, search_query
 
 
 def test_pick_best_prefers_official_audio_with_matching_length(catalog):
@@ -39,8 +39,8 @@ def test_clean_name_strips_release_suffixes():
 
 
 def test_resolver_skips_non_embeddable_picks(catalog, tmp_path):
-    from fennec import db as db_mod
-    from fennec.config import get_settings
+    from caracal import db as db_mod
+    from caracal.config import get_settings
 
     class Checker:
         def __init__(self):

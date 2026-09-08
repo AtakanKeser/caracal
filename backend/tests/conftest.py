@@ -13,13 +13,13 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from fennec import catalog as catalog_mod  # noqa: E402
-from fennec import db as db_mod  # noqa: E402
-from fennec import deps  # noqa: E402
-from fennec import previews as pv  # noqa: E402
-from fennec import youtube as yt  # noqa: E402
-from fennec.config import get_settings  # noqa: E402
-from fennec.interpreter import Interpreter  # noqa: E402
+from caracal import catalog as catalog_mod  # noqa: E402
+from caracal import db as db_mod  # noqa: E402
+from caracal import deps  # noqa: E402
+from caracal import previews as pv  # noqa: E402
+from caracal import youtube as yt  # noqa: E402
+from caracal.config import get_settings  # noqa: E402
+from caracal.interpreter import Interpreter  # noqa: E402
 
 FEATURES = [
     "danceability",
@@ -199,7 +199,7 @@ def app_client(catalog, tmp_path, fake_resolver, fake_previews, monkeypatch):
     for key in ("apple_team_id", "apple_musickit_key_id", "apple_musickit_private_key", "apple_musickit_private_key_path"):
         monkeypatch.setattr(settings, key, None)
 
-    from fennec.main import app
+    from caracal.main import app
 
     with TestClient(app) as client:
         yield client

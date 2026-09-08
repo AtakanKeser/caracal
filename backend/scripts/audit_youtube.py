@@ -17,8 +17,8 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 import numpy as np
 
-from fennec.catalog import get_catalog
-from fennec.youtube import VideoService, pick_best, search_query
+from caracal.catalog import get_catalog
+from caracal.youtube import VideoService, pick_best, search_query
 
 
 def oembed_status(video_id: str) -> int:

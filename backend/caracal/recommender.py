@@ -19,8 +19,8 @@ import numpy as np
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from fennec.catalog import Catalog, Track
-from fennec.db import Feedback, Play, Profile
+from caracal.catalog import Catalog, Track
+from caracal.db import Feedback, Play, Profile
 
 # feedback kind -> weight when building the positive / negative taste vectors
 SIGNAL_WEIGHTS = {"like": 1.0, "complete": 0.5, "preview_complete": 0.2, "skip": -0.35, "dislike": -1.0}

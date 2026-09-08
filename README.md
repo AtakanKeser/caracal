@@ -1,27 +1,35 @@
-# Fennec AI DJ
+# Caracal
 
 A conversational music DJ. Tell it what you feel like ("sad 90s hip hop", "play Bohemian Rhapsody",
 "something energetic for the gym, nothing explicit"), it builds a queue from a 222k-track catalog,
-learns from what you like, skip and finish, and plays everything through the YouTube player.
+learns from what you like, skip and finish, and plays it.
 
-This is a ground-up rebuild of a 2025 prototype that depended on Spotify's recommendation,
-audio-feature and playback APIs. Those were closed to new apps, so the new version owns its
-own catalog, similarity model and taste profile, and uses YouTube only as the sound source.
-The old code is kept in [`legacy/`](legacy/) for reference.
+**Sound sources are tiered.** The free tier plays 30-second previews from Apple's public
+iTunes Search API (artwork, storefront-aware, works in the background on phones) and, on the
+web, can switch to the YouTube embed for full videos. Listeners with an Apple Music
+subscription connect it and get full-length playback through MusicKit; that is also the path
+to the mobile app and CarPlay. The free plan sends a daily budget of chat commands to the
+language model; player controls and the rule-based interpreter are unlimited.
+
+This is a ground-up rebuild of a 2025 prototype ("Fennec") that depended on Spotify's
+recommendation, audio-feature and playback APIs. Those were closed to new apps, so the new
+version owns its own catalog, similarity model and taste profile. The old code is kept in
+[`legacy/`](legacy/) for reference.
 
 ## How it works
 
 ```
 frontend (React + Vite)                     backend (FastAPI, Python 3.12)
 ┌───────────────────────────┐   HTTP/JSON  ┌──────────────────────────────────────┐
-│ YouTube IFrame player     │◄────────────►│ /profiles   taste profile, feedback   │
-│ onboarding · queue · chat │              │ /catalog    search, tracks, videos    │
-└───────────────────────────┘              │ /command    natural language → intent │
+│ preview / YouTube /       │◄────────────►│ /profiles   taste profile, feedback   │
+│ Apple Music player        │              │ /catalog    search, previews, videos  │
+│ onboarding · queue · chat │              │ /command    natural language → intent │
+└───────────────────────────┘              │ /music      MusicKit token, config    │
                                            └──────┬─────────────┬────────────┬────┘
                                                   │             │            │
-                                     catalog.parquet     SQLite (profiles,   YouTube
-                                     + features.npy      feedback, plays,    Data API v3
-                                     222k tracks,        video cache)        or yt-dlp
+                                     catalog.parquet     SQLite (profiles,   iTunes Search API,
+                                     + features.npy      feedback, plays,    YouTube Data API
+                                     222k tracks,        media caches)       or yt-dlp, MusicKit
                                      numpy cosine kNN
 ```
 
@@ -30,7 +38,7 @@ frontend (React + Vite)                     backend (FastAPI, Python 3.12)
   by 1000), de-duplicated, and enriched with artist genres folded into 20 coarse families.
   Nine standardized audio features form a unit vector per track; similarity is a single
   matrix product over the whole catalog (~20 ms).
-- **Taste profile** ([`backend/fennec/recommender.py`](backend/fennec/recommender.py)): likes, completions,
+- **Taste profile** ([`backend/caracal/recommender.py`](backend/caracal/recommender.py)): likes, completions,
   skips (weighed by how far the listener got) and dislikes become positive and negative
   vectors, weighted by recency; explicit verdicts always outrank implicit ones. Onboarding
   (genre families, decades, moods, a few loved songs) and the browser locale seed the cold
@@ -42,11 +50,17 @@ frontend (React + Vite)                     backend (FastAPI, Python 3.12)
   queue is picked with one track per artist, near-duplicate suppression and, once the
   listener is known, one discovery slot outside their core genres. Chat filters narrow the
   pool and are relaxed step by step when they leave too few songs.
-- **Command interpreter** ([`backend/fennec/interpreter/`](backend/fennec/interpreter/)): player controls are
+- **Command interpreter** ([`backend/caracal/interpreter/`](backend/caracal/interpreter/)): player controls are
   matched instantly by rules. Everything else goes to Claude or an OpenAI model with a
   structured-output schema (`recommend | play | control | reset | chat`), with a rule-based
   parser as fallback and a circuit breaker so a dead API key never slows the app down.
-- **Playback** ([`backend/fennec/youtube/`](backend/fennec/youtube/)): each track is matched to a YouTube video
+- **Previews** ([`backend/caracal/previews/`](backend/caracal/previews/)): the iTunes Search API needs no key and
+  returns, per storefront, a 30-second clip, artwork and the Apple Music catalog id that MusicKit
+  later uses for full playback. Matches are scored like the YouTube ones and cached.
+- **Apple Music** ([`backend/caracal/music.py`](backend/caracal/music.py)): with an Apple Developer account's Team ID
+  and MusicKit key the backend signs ES256 developer tokens; the client then plays full songs
+  with the listener's own subscription. Without the keys the feature is simply reported as off.
+- **Playback** ([`backend/caracal/youtube/`](backend/caracal/youtube/)): each track is matched to a YouTube video
   by title similarity and duration, via the Data API when a key is configured and yt-dlp
   otherwise. A pick must clear a minimum score (better no video than the wrong song), shorts,
   live streams and loops are excluded, and the final pick is verified with YouTube's oEmbed
@@ -67,7 +81,7 @@ Requirements: [uv](https://docs.astral.sh/uv/), Node 20+, and the raw data in `d
 cd backend
 uv sync                                     # installs Python 3.12 + dependencies
 uv run python scripts/build_catalog.py      # ~10 s → data/catalog.parquet, features.npy
-uv run uvicorn fennec.main:app --reload --port 8010
+uv run uvicorn caracal.main:app --reload --port 8010
 
 # 2. frontend (second terminal)
 cd frontend
@@ -82,6 +96,9 @@ required: without keys the rule-based interpreter and yt-dlp search are used.
 |---|---|
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | enables the LLM interpreter (Anthropic wins if both are set) |
 | `YOUTUBE_API_KEY` | uses the official Data API (10k units/day ≈ 100 new tracks) before yt-dlp |
+| `APPLE_TEAM_ID`, `APPLE_MUSICKIT_KEY_ID`, `APPLE_MUSICKIT_PRIVATE_KEY_PATH` | enables Apple Music full playback (MusicKit) |
+| `APPLE_AFFILIATE_TOKEN` | appended to Apple Music links |
+| `FREE_LLM_COMMANDS_PER_DAY` | daily language-model chat budget of the free plan |
 | `INTERPRETER`, `YOUTUBE_RESOLVER` | force a provider: `rules`, `anthropic`, `openai` / `data_api`, `ytdlp` |
 | `QUEUE_SIZE`, `MAX_PER_ARTIST_IN_QUEUE`, `RECENT_PLAY_WINDOW` | recommendation knobs |
 
@@ -89,7 +106,7 @@ required: without keys the rule-based interpreter and yt-dlp search are used.
 
 ```bash
 cd backend
-uv run pytest                 # 52 tests over a synthetic catalog, no network
+uv run pytest                 # 61 tests over a synthetic catalog, no network
 uv run ruff check . && uv run ruff format --check .
 uv run python scripts/smoke.py          # end-to-end against a running backend (real catalog + YouTube)
 uv run python scripts/audit_youtube.py  # YouTube match quality on 45 sampled tracks (network)
@@ -98,7 +115,7 @@ uv run python scripts/audit_youtube.py  # YouTube match quality on 45 sampled tr
 ## Layout
 
 ```
-backend/fennec/        FastAPI app: catalog, recommender, interpreter, youtube, routers
+backend/caracal/        FastAPI app: catalog, recommender, interpreter, youtube, routers
 backend/scripts/       build_catalog.py (data pipeline), smoke.py
 backend/tests/         pytest suite
 frontend/src/          React app: hooks (player, profile, queue), components, api client
