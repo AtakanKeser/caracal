@@ -1,0 +1,116 @@
+def _profile(client, name="Ada"):
+    r = client.post("/profiles", json={"name": name})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_health(app_client):
+    r = app_client.get("/health")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["catalog_size"] == 48 and body["interpreter"] == "rules" and body["youtube"] == "fake"
+
+
+def test_profile_lifecycle_and_onboarding(app_client):
+    p = _profile(app_client)
+    assert p["name"] == "Ada" and p["onboarding"] is None
+    r = app_client.put(
+        f"/profiles/{p['id']}/onboarding",
+        json={
+            "families": ["jazz", "nonsense"],
+            "decades": [1960, 1990],
+            "moods": ["Calm"],
+            "seed_track_ids": ["t100", "missing"],
+        },
+    )
+    assert r.status_code == 200
+    ob = r.json()["onboarding"]
+    assert ob == {"families": ["jazz"], "decades": [1960, 1990], "moods": ["calm"], "seed_track_ids": ["t100"]}
+    assert app_client.get("/profiles/nope").status_code == 404
+
+
+def test_queue_feedback_and_history(app_client):
+    p = _profile(app_client)
+    q = app_client.post(f"/profiles/{p['id']}/queue", json={"size": 5}).json()
+    assert len(q["items"]) == 5 and q["cold_start"] is True
+    first = q["items"][0]["track"]["id"]
+
+    assert app_client.post(f"/profiles/{p['id']}/plays", json={"track_id": first, "video_id": "v1"}).status_code == 201
+    assert app_client.post(f"/profiles/{p['id']}/feedback", json={"track_id": first, "kind": "like"}).status_code == 201
+    assert app_client.post(f"/profiles/{p['id']}/feedback", json={"track_id": first, "kind": "meh"}).status_code == 400
+    assert app_client.post(f"/profiles/{p['id']}/feedback", json={"track_id": "zzz", "kind": "like"}).status_code == 404
+
+    hist = app_client.get(f"/profiles/{p['id']}/history").json()
+    assert len(hist) == 1 and hist[0]["track"]["id"] == first and hist[0]["feedback"] == "like"
+
+    stats = app_client.get(f"/profiles/{p['id']}").json()["stats"]
+    assert stats == {"likes": 1, "dislikes": 0, "plays": 1}
+
+    # a liked track is no longer cold-start, and recently played tracks are not queued again
+    q2 = app_client.post(f"/profiles/{p['id']}/queue", json={"size": 10}).json()
+    assert q2["cold_start"] is False
+    assert first not in {it["track"]["id"] for it in q2["items"]}
+
+
+def test_command_recommend_sets_steering_filters(app_client):
+    p = _profile(app_client)
+    r = app_client.post(f"/profiles/{p['id']}/command", json={"message": "play some 90s rock"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["intent"]["kind"] == "recommend" and body["intent"]["provider"] == "rules"
+    assert body["queue"]["label"] == "rock · 1990–1999"
+    assert all(it["track"]["families"] == ["rock"] for it in body["queue"]["items"])
+    prof = app_client.get(f"/profiles/{p['id']}").json()
+    assert prof["active_label"] == "rock · 1990–1999"
+
+    # the steering filters persist for plain queue requests …
+    q = app_client.post(f"/profiles/{p['id']}/queue", json={}).json()
+    assert q["label"] == "rock · 1990–1999"
+    # … until reset
+    r = app_client.post(f"/profiles/{p['id']}/command", json={"message": "surprise me"})
+    assert r.json()["intent"]["kind"] == "reset"
+    assert app_client.get(f"/profiles/{p['id']}").json()["active_label"] is None
+
+
+def test_command_control_play_and_chat(app_client):
+    p = _profile(app_client)
+    r = app_client.post(f"/profiles/{p['id']}/command", json={"message": "skip"}).json()
+    assert r["intent"] == {
+        "kind": "control",
+        "action": "skip",
+        "reply": "Skipping.",
+        "filters": [],
+        "query": None,
+        "provider": "rules",
+    }
+    assert r["queue"] is None
+
+    r = app_client.post(f"/profiles/{p['id']}/command", json={"message": "play tarkan anthem"}).json()
+    assert r["intent"]["kind"] == "play"
+    assert r["queue"]["items"][0]["track"]["primary_artist"] == "Tarkan"
+    assert len({it["track"]["primary_artist"] for it in r["queue"]["items"]}) == len(r["queue"]["items"])
+
+    r = app_client.post(f"/profiles/{p['id']}/command", json={"message": "play zzzz qqqq"}).json()
+    assert r["intent"]["kind"] == "chat" and "couldn't find" in r["intent"]["reply"]
+
+    r = app_client.post(f"/profiles/{p['id']}/command", json={"message": "hello"}).json()
+    assert r["intent"]["kind"] == "chat" and r["queue"] is None
+
+
+def test_catalog_endpoints_and_video_resolution(app_client, fake_resolver):
+    fams = app_client.get("/catalog/families").json()
+    assert fams[0]["count"] == 12 and {f["name"] for f in fams} >= {"pop", "rock"}
+    assert app_client.get("/catalog/search", params={"q": "daft"}).json()[0]["primary_artist"] == "Daft Punk"
+    assert app_client.get("/catalog/tracks/t000").json()["name"] == "Queen anthem"
+    assert app_client.get("/catalog/tracks/nope").status_code == 404
+
+    v = app_client.get("/catalog/tracks/t000/video").json()
+    assert v["video_id"].endswith("_ok") and v["source"] == "fake"
+    # cached: a second call does not hit the resolver
+    app_client.get("/catalog/tracks/t000/video")
+    assert len(fake_resolver.calls) == 1
+
+    # reporting the video unplayable finds a different one and remembers the bad id
+    v2 = app_client.post("/catalog/tracks/t000/video/unplayable", json={"video_id": v["video_id"]}).json()
+    assert v2["video_id"] != v["video_id"]
+    assert len(fake_resolver.calls) == 2

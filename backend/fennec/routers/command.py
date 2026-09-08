@@ -1,0 +1,94 @@
+"""The chat endpoint: interpret a message, update the profile's steering filters, return a queue."""
+
+from __future__ import annotations
+
+import numpy as np
+from fastapi import APIRouter
+from sqlalchemy.orm import Session
+
+from fennec.catalog import Catalog
+from fennec.config import get_settings
+from fennec.db import Profile
+from fennec.deps import CatalogDep, InterpreterDep, ProfileDep, SessionDep
+from fennec.interpreter import Interpreter
+from fennec.recommender import describe_filters
+from fennec.routers.profiles import make_queue
+from fennec.schemas import CommandIn, CommandOut, IntentOut, QueueItemOut, QueueOut, TrackOut
+
+router = APIRouter(prefix="/profiles", tags=["command"])
+
+
+@router.post("/{profile_id}/command", response_model=CommandOut)
+def command(
+    body: CommandIn,
+    profile: Profile = ProfileDep,
+    session: Session = SessionDep,
+    catalog: Catalog = CatalogDep,
+    interpreter: Interpreter = InterpreterDep,
+):
+    intent = interpreter.interpret(body.message)
+    filters = [f.model_dump() for f in intent.filters]
+    out = IntentOut(
+        kind=intent.kind,
+        action=intent.action,
+        reply=intent.reply,
+        filters=filters,
+        query=intent.query,
+        provider=interpreter.provider,
+    )
+    size = get_settings().queue_size
+
+    if intent.kind == "control" or intent.kind == "chat":
+        return CommandOut(intent=out)
+
+    if intent.kind == "reset":
+        profile.active_filters = None
+        profile.active_label = None
+        session.commit()
+        return CommandOut(intent=out, queue=make_queue(catalog, session, profile, size))
+
+    if intent.kind == "play":
+        hits = catalog.search(intent.query or body.message, limit=1)
+        if not hits:
+            out.reply = f"I couldn't find “{intent.query or body.message}” in my catalog."
+            out.kind = "chat"
+            return CommandOut(intent=out)
+        first = hits[0]
+        out.reply = f"Playing “{first.name}” by {first.primary_artist}, then similar tracks."
+        # follow with the nearest neighbours of the requested track, one per artist
+        i = catalog.id_to_idx[first.id]
+        sims = catalog.similarity(catalog.X[i])
+        sims[i] = -np.inf
+        order = np.argsort(-sims)[: size * 10]
+        items = [QueueItemOut(track=TrackOut(**first.to_dict()), reason="you asked for it")]
+        seen = {int(catalog.artist_codes[i])}
+        for j in order:
+            code = int(catalog.artist_codes[j])
+            if code in seen:
+                continue
+            seen.add(code)
+            items.append(QueueItemOut(track=TrackOut(**catalog.track_at(int(j)).to_dict()), reason=f"sounds like “{first.name}”"))
+            if len(items) >= size:
+                break
+        queue = QueueOut(
+            items=items,
+            label=f"{first.name} · {first.primary_artist}",
+            filters=[],
+            relaxed=False,
+            pool_size=len(order),
+            cold_start=False,
+        )
+        return CommandOut(intent=out, queue=queue)
+
+    # recommend
+    profile.active_filters = filters or None
+    profile.active_label = describe_filters(filters) if filters else None
+    session.commit()
+    queue = make_queue(catalog, session, profile, size)
+    if queue.relaxed and queue.filters != filters:
+        profile.active_filters = queue.filters or None
+        profile.active_label = describe_filters(queue.filters) if queue.filters else None
+        session.commit()
+        queue.label = profile.active_label or "Your taste"
+        out.reply = (out.reply + " " if out.reply else "") + f"(I loosened it to {queue.label} to find enough songs.)"
+    return CommandOut(intent=out, queue=queue)

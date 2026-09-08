@@ -1,0 +1,69 @@
+import pytest
+
+from fennec.interpreter.rules import RulesInterpreter
+
+FAMILIES = ["pop", "rock", "hip hop", "jazz", "turkish", "electronic", "r&b / soul", "folk / acoustic"]
+
+
+@pytest.fixture(scope="module")
+def rules():
+    return RulesInterpreter(FAMILIES)
+
+
+@pytest.mark.parametrize(
+    "text,action",
+    [
+        ("skip", "skip"),
+        ("next please", "skip"),
+        ("pause", "pause"),
+        ("turn it up", "volume_up"),
+        ("sesi kıs", "volume_down"),
+        ("devam", "resume"),
+    ],
+)
+def test_quick_controls(rules, text, action):
+    intent = rules.quick_control(text)
+    assert intent and intent.kind == "control" and intent.action == action
+
+
+def test_long_sentences_skip_the_fast_path(rules):
+    assert rules.quick_control("play something that makes me want to skip work") is None
+
+
+def test_mood_genre_and_decade(rules):
+    intent = rules.interpret("play me some sad 90s hip hop")
+    feats = {f.feature: f for f in intent.filters}
+    assert intent.kind == "recommend"
+    assert feats["valence"].op == "<"
+    assert feats["genre"].value == "hip hop"
+    assert feats["year"].value == [1990.0, 1999.0]
+
+
+def test_hip_hop_beats_pop_substring(rules):
+    intent = rules.interpret("hip hop")
+    assert [f.value for f in intent.filters if f.feature == "genre"] == ["hip hop"]
+
+
+def test_alias_and_turkish(rules):
+    intent = rules.interpret("bana enerjik türkçe bir şeyler aç")
+    feats = {f.feature: f for f in intent.filters}
+    assert feats["genre"].value in ("türkçe", "turkish")
+    assert feats["energy"].op == ">"
+
+
+def test_specific_song_request(rules):
+    intent = rules.interpret("play bohemian rhapsody by queen")
+    assert intent.kind == "play" and intent.query == "bohemian rhapsody by queen"
+
+
+def test_reset_and_chat(rules):
+    assert rules.interpret("surprise me").kind == "reset"
+    assert rules.interpret("hello there").kind == "chat"
+
+
+def test_era_variants(rules):
+    assert rules._find_era("some 1980s stuff") == 1980
+    assert rules._find_era("the 2000s") == 2000
+    assert rules._find_era("from 1994") == 1990
+    assert rules._find_era("eighties") == 1980
+    assert rules._find_era("nothing here") is None

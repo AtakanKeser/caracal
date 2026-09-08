@@ -1,0 +1,131 @@
+"""SQLite persistence: listener profiles, feedback events, play history, video links."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Iterator
+from datetime import UTC, datetime
+
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, create_engine, event
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
+
+from fennec.config import get_settings
+
+FEEDBACK_KINDS = ("like", "dislike", "skip", "complete")
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Profile(Base):
+    """A listener. No password: the id acts as a bearer token stored by the client."""
+
+    __tablename__ = "profiles"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
+    name: Mapped[str] = mapped_column(String(80), default="Listener")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # answers from the onboarding screen: {"families": [...], "decades": [...], "moods": [...], "seed_track_ids": [...]}
+    onboarding: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # the filter set currently steering the queue (set by chat commands), plus a human label
+    active_filters: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    active_label: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+    feedback: Mapped[list[Feedback]] = relationship(back_populates="profile", cascade="all, delete-orphan")
+    plays: Mapped[list[Play]] = relationship(back_populates="profile", cascade="all, delete-orphan")
+
+
+class Feedback(Base):
+    __tablename__ = "feedback"
+    __table_args__ = (Index("ix_feedback_profile_track", "profile_id", "track_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    profile_id: Mapped[str] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False)
+    track_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    profile: Mapped[Profile] = relationship(back_populates="feedback")
+
+
+class Play(Base):
+    __tablename__ = "plays"
+    __table_args__ = (Index("ix_plays_profile_time", "profile_id", "started_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    profile_id: Mapped[str] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False)
+    track_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    video_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    profile: Mapped[Profile] = relationship(back_populates="plays")
+
+
+class VideoLink(Base):
+    """Cached mapping from a catalog track to a YouTube video."""
+
+    __tablename__ = "video_links"
+
+    track_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    video_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    title: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    source: Mapped[str | None] = mapped_column(String(16), nullable=True)  # data_api | ytdlp
+    duration_s: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    resolved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    unavailable: Mapped[bool] = mapped_column(Boolean, default=False)  # nothing found
+    bad_video_ids: Mapped[list] = mapped_column(JSON, default=list)  # reported unplayable
+
+
+# --------------------------------------------------------------------------- engine
+
+_engine = None
+_SessionLocal: sessionmaker[Session] | None = None
+
+
+def get_engine():
+    global _engine, _SessionLocal
+    if _engine is None:
+        settings = get_settings()
+        url = settings.database_url
+        connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
+        if url.startswith("sqlite:///"):
+            settings.data_dir.mkdir(parents=True, exist_ok=True)
+        _engine = create_engine(url, connect_args=connect_args)
+        if url.startswith("sqlite"):
+
+            @event.listens_for(_engine, "connect")
+            def _sqlite_pragmas(dbapi_conn, _record):
+                cur = dbapi_conn.cursor()
+                cur.execute("PRAGMA foreign_keys=ON")
+                cur.execute("PRAGMA journal_mode=WAL")
+                cur.close()
+
+        _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
+        Base.metadata.create_all(_engine)
+    return _engine
+
+
+def get_session() -> Iterator[Session]:
+    """FastAPI dependency."""
+    get_engine()
+    assert _SessionLocal is not None
+    with _SessionLocal() as session:
+        yield session
+
+
+def reset_engine_for_tests(url: str) -> None:
+    """Point the module at a fresh database (used by the test-suite)."""
+    global _engine, _SessionLocal
+    get_settings().database_url = url
+    _engine = None
+    _SessionLocal = None
+    get_engine()

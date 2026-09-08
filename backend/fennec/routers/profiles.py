@@ -1,0 +1,150 @@
+"""Listener profiles: onboarding, feedback, play history and queue generation."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException, Query
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from fennec.catalog import Catalog
+from fennec.config import get_settings
+from fennec.db import FEEDBACK_KINDS, Feedback, Play, Profile
+from fennec.deps import CatalogDep, ProfileDep, SessionDep
+from fennec.recommender import build_profile, build_queue, describe_filters
+from fennec.schemas import (
+    FeedbackIn,
+    HistoryItem,
+    OnboardingIn,
+    PlayIn,
+    ProfileCreate,
+    ProfileOut,
+    ProfileStats,
+    QueueItemOut,
+    QueueOut,
+    QueueRequest,
+    TrackOut,
+)
+
+router = APIRouter(prefix="/profiles", tags=["profiles"])
+
+
+def profile_out(profile: Profile, session: Session) -> ProfileOut:
+    likes = session.scalar(select(func.count()).where(Feedback.profile_id == profile.id, Feedback.kind == "like")) or 0
+    dislikes = session.scalar(select(func.count()).where(Feedback.profile_id == profile.id, Feedback.kind == "dislike")) or 0
+    plays = session.scalar(select(func.count()).where(Play.profile_id == profile.id)) or 0
+    return ProfileOut(
+        id=profile.id,
+        name=profile.name,
+        created_at=profile.created_at,
+        onboarding=profile.onboarding,
+        active_filters=profile.active_filters,
+        active_label=profile.active_label,
+        stats=ProfileStats(likes=likes, dislikes=dislikes, plays=plays),
+    )
+
+
+def make_queue(catalog: Catalog, session: Session, profile: Profile, size: int, exclude: set[str] | None = None) -> QueueOut:
+    settings = get_settings()
+    tp = build_profile(catalog, session, profile, settings.recent_play_window)
+    filters = profile.active_filters or []
+    result = build_queue(catalog, tp, filters, size=size, max_per_artist=settings.max_per_artist_in_queue, exclude_ids=exclude)
+    return QueueOut(
+        items=[QueueItemOut(track=TrackOut(**r.track.to_dict()), reason=r.reason) for r in result.items],
+        label=profile.active_label or ("Your taste" if not tp.is_cold else "Getting to know you"),
+        filters=result.applied_filters,
+        relaxed=result.relaxed,
+        pool_size=result.pool_size,
+        cold_start=tp.is_cold,
+    )
+
+
+@router.post("", response_model=ProfileOut, status_code=201)
+def create_profile(body: ProfileCreate, session: Session = SessionDep):
+    p = Profile(name=body.name.strip() or "Listener")
+    session.add(p)
+    session.commit()
+    return profile_out(p, session)
+
+
+@router.get("/{profile_id}", response_model=ProfileOut)
+def get_profile(profile: Profile = ProfileDep, session: Session = SessionDep):
+    return profile_out(profile, session)
+
+
+@router.put("/{profile_id}/onboarding", response_model=ProfileOut)
+def set_onboarding(
+    body: OnboardingIn, profile: Profile = ProfileDep, session: Session = SessionDep, catalog: Catalog = CatalogDep
+):
+    families = [f for f in body.families if f in catalog.family_masks]
+    seeds = [t for t in body.seed_track_ids if t in catalog.id_to_idx]
+    profile.onboarding = {
+        "families": families,
+        "decades": [int(d) for d in body.decades if 1900 <= int(d) <= 2030],
+        "moods": [m.lower() for m in body.moods],
+        "seed_track_ids": seeds,
+    }
+    if body.name:
+        profile.name = body.name.strip()[:80] or profile.name
+    session.commit()
+    return profile_out(profile, session)
+
+
+@router.post("/{profile_id}/queue", response_model=QueueOut)
+def queue(body: QueueRequest, profile: Profile = ProfileDep, session: Session = SessionDep, catalog: Catalog = CatalogDep):
+    return make_queue(catalog, session, profile, body.size, set(body.exclude_ids))
+
+
+@router.post("/{profile_id}/feedback", status_code=201)
+def feedback(body: FeedbackIn, profile: Profile = ProfileDep, session: Session = SessionDep, catalog: Catalog = CatalogDep):
+    if body.kind not in FEEDBACK_KINDS:
+        raise HTTPException(400, f"kind must be one of {FEEDBACK_KINDS}")
+    if body.track_id not in catalog.id_to_idx:
+        raise HTTPException(404, "track not found")
+    session.add(Feedback(profile_id=profile.id, track_id=body.track_id, kind=body.kind))
+    session.commit()
+    return {"ok": True, "kind": body.kind}
+
+
+@router.post("/{profile_id}/plays", status_code=201)
+def play(body: PlayIn, profile: Profile = ProfileDep, session: Session = SessionDep, catalog: Catalog = CatalogDep):
+    if body.track_id not in catalog.id_to_idx:
+        raise HTTPException(404, "track not found")
+    session.add(Play(profile_id=profile.id, track_id=body.track_id, video_id=body.video_id))
+    session.commit()
+    return {"ok": True}
+
+
+@router.get("/{profile_id}/history", response_model=list[HistoryItem])
+def history(
+    limit: int = Query(default=50, ge=1, le=200),
+    profile: Profile = ProfileDep,
+    session: Session = SessionDep,
+    catalog: Catalog = CatalogDep,
+):
+    plays = (
+        session.execute(select(Play).where(Play.profile_id == profile.id).order_by(Play.id.desc()).limit(limit)).scalars().all()
+    )
+    verdict: dict[str, str] = {}
+    for tid, kind in session.execute(
+        select(Feedback.track_id, Feedback.kind)
+        .where(Feedback.profile_id == profile.id, Feedback.kind.in_(("like", "dislike")))
+        .order_by(Feedback.id)
+    ):
+        verdict[tid] = kind
+    out: list[HistoryItem] = []
+    for p in plays:
+        t = catalog.get(p.track_id)
+        if t:
+            out.append(HistoryItem(track=TrackOut(**t.to_dict()), played_at=p.started_at, feedback=verdict.get(p.track_id)))
+    return out
+
+
+@router.delete("/{profile_id}/filters", response_model=ProfileOut)
+def clear_filters(profile: Profile = ProfileDep, session: Session = SessionDep):
+    profile.active_filters = None
+    profile.active_label = None
+    session.commit()
+    return profile_out(profile, session)
+
+
+__all__ = ["router", "make_queue", "profile_out", "describe_filters"]
