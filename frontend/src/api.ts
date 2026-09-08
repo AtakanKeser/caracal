@@ -1,13 +1,18 @@
 import type {
+  AppleDeveloperToken,
   CommandResponse,
   CreateProfileRequest,
   Family,
   FeedbackKind,
+  FeedbackRequest,
   FeedbackResponse,
+  FeedbackSource,
   Health,
   HistoryEntry,
+  MusicConfig,
   OnboardingRequest,
   PlayResponse,
+  Preview,
   Profile,
   Queue,
   QueueRequest,
@@ -34,6 +39,10 @@ export class ApiError extends Error {
 
 export function isNotFound(err: unknown): boolean {
   return err instanceof ApiError && err.status === 404
+}
+
+export function isUnavailable(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 503
 }
 
 export function isAbort(err: unknown): boolean {
@@ -91,7 +100,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     })
   } catch (err) {
     if (isAbort(err)) throw err
-    throw new ApiError(0, 'Cannot reach the Fennec backend', err)
+    throw new ApiError(0, 'Cannot reach the Caracal backend', err)
   }
 
   const text = await response.text()
@@ -152,14 +161,22 @@ export function fetchQueue(id: string, body: QueueRequest = {}): Promise<Queue> 
   return request<Queue>(`/profiles/${enc(id)}/queue`, { method: 'POST', body })
 }
 
-/** `progress` is how far into the track the signal happened (0..1); the backend weighs skips by it. */
+export interface FeedbackOptions {
+  /** Which sound source the listener heard (a preview completion is a weaker signal than a full play). */
+  source?: FeedbackSource
+  /** How far into the track the signal happened (0..1); the backend weighs skips by it. */
+  progress?: number
+}
+
 export function sendFeedback(
   id: string,
   trackId: string,
   kind: FeedbackKind,
-  progress?: number,
+  options: FeedbackOptions = {},
 ): Promise<FeedbackResponse> {
-  const body: { track_id: string; kind: FeedbackKind; progress?: number } = { track_id: trackId, kind }
+  const { source, progress } = options
+  const body: FeedbackRequest = { track_id: trackId, kind }
+  if (source) body.source = source
   if (progress !== undefined && Number.isFinite(progress)) body.progress = Math.max(0, Math.min(1, progress))
   return request<FeedbackResponse>(`/profiles/${enc(id)}/feedback`, { method: 'POST', body })
 }
@@ -205,4 +222,20 @@ export function reportUnplayable(trackId: string, videoId: string): Promise<Vide
     method: 'POST',
     body: { video_id: videoId },
   })
+}
+
+/** 30-second clip + artwork for the storefront `country` (ISO 3166-1 alpha-2, lower case). 404 when nothing matches. */
+export function getPreview(trackId: string, country: string, signal?: AbortSignal): Promise<Preview> {
+  return request<Preview>(`/catalog/tracks/${enc(trackId)}/preview${query({ country })}`, { signal })
+}
+
+/* ---- Music (sound sources) ---- */
+
+export function getMusicConfig(signal?: AbortSignal): Promise<MusicConfig> {
+  return request<MusicConfig>('/music/config', { signal })
+}
+
+/** 503 when the server has no Apple Music keys. */
+export function getAppleDeveloperToken(signal?: AbortSignal): Promise<AppleDeveloperToken> {
+  return request<AppleDeveloperToken>('/music/apple/developer-token', { signal })
 }

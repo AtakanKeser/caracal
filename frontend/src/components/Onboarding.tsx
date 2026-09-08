@@ -6,7 +6,7 @@ import { toggleValue } from '../lib/format'
 import { toast } from '../lib/toast'
 import type { Family, OnboardingRequest, Track } from '../types'
 import { Chip } from './Chip'
-import { FoxMark } from './FoxMark'
+import { CaracalMark } from './CaracalMark'
 import { RefreshIcon } from './Icons'
 import { SeedSearch } from './SeedSearch'
 
@@ -67,10 +67,10 @@ export function Onboarding({ submitting, onSubmit }: OnboardingProps) {
   return (
     <form className="onboarding" onSubmit={submit}>
       <header className="onboarding__hero">
-        <FoxMark size={40} />
+        <CaracalMark size={40} />
         <h1>Meet your DJ</h1>
         <p className="muted">
-          A few quick picks so Fennec knows where to start. Skip anything — it learns as you listen.
+          A few quick picks so Caracal knows where to start. Skip anything — it learns as you listen.
         </p>
       </header>
 

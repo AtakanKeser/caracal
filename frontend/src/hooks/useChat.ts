@@ -18,7 +18,7 @@ export interface ChatState {
   send: (text: string) => Promise<void>
 }
 
-const GREETING = 'Hey, I am Fennec. Tell me what you feel like hearing, or just say “skip”.'
+const GREETING = 'Hey, I am Caracal. Tell me what you feel like hearing, or just say “skip”.'
 
 let nextMessageId = 1
 

@@ -30,3 +30,15 @@ export function pluralize(count: number, singular: string, plural = `${singular}
 export function toggleValue<T>(list: readonly T[], value: T): T[] {
   return list.includes(value) ? list.filter((v) => v !== value) : [...list, value]
 }
+
+/** Adds the affiliate token (`at`) to an Apple Music link; leaves the URL alone when there is none. */
+export function appleMusicLink(url: string, affiliateToken: string | null): string {
+  if (!affiliateToken) return url
+  try {
+    const parsed = new URL(url)
+    parsed.searchParams.set('at', affiliateToken)
+    return parsed.toString()
+  } catch {
+    return url
+  }
+}

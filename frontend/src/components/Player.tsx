@@ -1,13 +1,43 @@
 import type { CSSProperties, RefObject } from 'react'
-import { formatTime } from '../lib/format'
-import type { QueueItem, Video } from '../types'
-import type { PlayerState } from '../youtube'
-import { HeartIcon, NextIcon, PauseIcon, PlayIcon, RefreshIcon, ThumbsDownIcon, VolumeIcon, VolumeMutedIcon } from './Icons'
+import type { AppleMusicStatus } from '../hooks/useAppleMusicPlayer'
+import { appleMusicLink, formatTime } from '../lib/format'
+import type { Media, PlaybackMode, PlayerKind, PlayerState } from '../lib/playback'
+import type { QueueItem } from '../types'
+import { CaracalMark } from './CaracalMark'
+import {
+  ExternalLinkIcon,
+  HeartIcon,
+  MusicNoteIcon,
+  NextIcon,
+  PauseIcon,
+  PlayIcon,
+  RefreshIcon,
+  ThumbsDownIcon,
+  VolumeIcon,
+  VolumeMutedIcon,
+} from './Icons'
+
+export interface SourceAvailability {
+  /** The server resolves YouTube videos ("Full video" mode). */
+  youtube: boolean
+  /** MusicKit is connected and authorised. */
+  apple: boolean
+}
 
 interface PlayerProps {
+  /** Host for the YouTube iframe; only mounted in video mode. */
   containerRef: RefObject<HTMLDivElement | null>
   item: QueueItem | null
-  video: Video | null
+  media: Media | null
+  /** The effective playback mode (drives the segmented control). */
+  mode: PlaybackMode
+  /** Which player carries the sound for this item. */
+  playerKind: PlayerKind
+  sources: SourceAvailability
+  /** The server offers Apple Music: show the connect button until it is connected. */
+  appleConfigured: boolean
+  appleStatus: AppleMusicStatus
+  affiliateToken: string | null
   queueLoaded: boolean
   queueLoading: boolean
   playerError: string | null
@@ -19,6 +49,8 @@ interface PlayerProps {
   volume: number
   muted: boolean
   liked: boolean
+  onModeChange: (mode: PlaybackMode) => void
+  onConnectApple: () => void
   onTogglePlay: () => void
   onPlay: () => void
   onNext: () => void
@@ -32,11 +64,30 @@ interface PlayerProps {
 
 const MAX_GENRE_CHIPS = 5
 
+interface ModeOption {
+  mode: PlaybackMode
+  label: string
+  title: string
+}
+
+function modeOptions(sources: SourceAvailability): ModeOption[] {
+  const options: ModeOption[] = [{ mode: 'preview', label: 'Preview', title: '30-second clips, works everywhere' }]
+  if (sources.youtube) options.push({ mode: 'youtube', label: 'Full video', title: 'The full song as a YouTube video' })
+  if (sources.apple) options.push({ mode: 'apple', label: 'Apple Music', title: 'Full songs with your Apple Music subscription' })
+  return options
+}
+
 export function Player(props: PlayerProps) {
   const {
     containerRef,
     item,
-    video,
+    media,
+    mode,
+    playerKind,
+    sources,
+    appleConfigured,
+    appleStatus,
+    affiliateToken,
     queueLoaded,
     queueLoading,
     playerError,
@@ -47,6 +98,8 @@ export function Player(props: PlayerProps) {
     volume,
     muted,
     liked,
+    onModeChange,
+    onConnectApple,
     onTogglePlay,
     onPlay,
     onNext,
@@ -65,37 +118,118 @@ export function Player(props: PlayerProps) {
   const progressStyle = { '--p': `${progressPct}%` } as CSSProperties
   const volumeStyle = { '--p': `${muted ? 0 : volume}%` } as CSSProperties
   const hasControls = item !== null
+  const videoMode = mode === 'youtube'
+  const preview = media?.kind === 'preview' ? media.preview : null
+  const artwork = preview?.artwork_url ?? null
+  const appleUrl = preview?.apple_url ? appleMusicLink(preview.apple_url, affiliateToken) : null
+  const options = modeOptions(sources)
 
   let overlay: string | null = null
-  if (playerError) overlay = playerError
+  if (videoMode && playerError) overlay = playerError
   else if (!queueLoaded || queueLoading) overlay = 'Warming up the turntable…'
   else if (!item) overlay = 'Nothing queued'
-  else if (!video) overlay = 'Finding a video…'
+  else if (!media) overlay = videoMode ? 'Finding a video…' : 'Finding a preview…'
+
+  const blockedOverlay = !overlay && blocked && (
+    <div className="stage__overlay stage__overlay--blocked">
+      <button type="button" className="btn btn--primary btn--big" onClick={onPlay} aria-label="Start playback">
+        <PlayIcon size={28} />
+        Tap to play
+      </button>
+      <span className="stage__hint">Your browser paused autoplay until you press play once.</span>
+    </div>
+  )
+
+  const messageOverlay = overlay && (
+    <div className="stage__overlay">
+      <span>{overlay}</span>
+      {queueLoaded && !queueLoading && !item && (
+        <button type="button" className="btn btn--sm" onClick={onRefill}>
+          <RefreshIcon />
+          Get more picks
+        </button>
+      )}
+    </div>
+  )
+
+  let sourcePill: string | null = null
+  if (media && !videoMode) sourcePill = playerKind === 'apple' ? 'Apple Music · full song' : '30 s preview'
 
   return (
     <section className="card player" aria-label="Now playing">
-      <div className="video">
-        <div className="video__frame" ref={containerRef} />
-        {!overlay && blocked && (
-          <div className="video__overlay video__overlay--blocked">
-            <button type="button" className="btn btn--primary btn--big" onClick={onPlay} aria-label="Start playback">
-              <PlayIcon size={28} />
-              Tap to play
-            </button>
-            <span className="video__hint">Your browser paused autoplay until you press play once.</span>
-          </div>
-        )}
-        {overlay && (
-          <div className="video__overlay">
-            <span>{overlay}</span>
-            {queueLoaded && !queueLoading && !item && (
-              <button type="button" className="btn btn--sm" onClick={onRefill}>
-                <RefreshIcon />
-                Get more picks
-              </button>
+      {videoMode ? (
+        <div className="stage video">
+          <div className="video__frame" ref={containerRef} />
+          {blockedOverlay}
+          {messageOverlay}
+        </div>
+      ) : (
+        <div className={playing ? 'stage artwork is-playing' : 'stage artwork'}>
+          {artwork && <img className="artwork__backdrop" src={artwork} alt="" aria-hidden="true" />}
+          <div className="artwork__cover">
+            {artwork ? (
+              <img
+                key={artwork}
+                className="artwork__img"
+                src={artwork}
+                width={600}
+                height={600}
+                alt={item ? `Cover of ${item.track.name}` : ''}
+                decoding="async"
+              />
+            ) : (
+              <div className="artwork__placeholder" aria-hidden="true">
+                <CaracalMark size={56} />
+              </div>
             )}
           </div>
+          {sourcePill && <span className="stage__pill">{sourcePill}</span>}
+          {blockedOverlay}
+          {messageOverlay}
+        </div>
+      )}
+
+      <div className="sources">
+        {options.length > 1 ? (
+          <div className="segmented" role="radiogroup" aria-label="Sound source">
+            {options.map((option) => (
+              <button
+                key={option.mode}
+                type="button"
+                role="radio"
+                aria-checked={mode === option.mode}
+                className={mode === option.mode ? 'segmented__btn is-on' : 'segmented__btn'}
+                title={option.title}
+                onClick={() => onModeChange(option.mode)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span className="sources__note">30-second previews</span>
         )}
+        <div className="sources__links">
+          {appleUrl && playerKind !== 'apple' && (
+            <a className="btn btn--sm btn--ghost" href={appleUrl} target="_blank" rel="noopener noreferrer">
+              <MusicNoteIcon />
+              Full song on Apple Music
+              <ExternalLinkIcon />
+            </a>
+          )}
+          {appleConfigured && !sources.apple && (
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={onConnectApple}
+              disabled={appleStatus === 'connecting'}
+              title="Play full songs with your own Apple Music subscription"
+            >
+              <MusicNoteIcon />
+              {appleStatus === 'connecting' ? 'Connecting…' : 'Connect Apple Music'}
+            </button>
+          )}
+        </div>
       </div>
 
       {item ? (
@@ -172,7 +306,7 @@ export function Player(props: PlayerProps) {
             type="button"
             className="btn btn--icon btn--play"
             onClick={onTogglePlay}
-            disabled={!video}
+            disabled={!media}
             aria-label={playing ? 'Pause (Space)' : 'Play (Space)'}
             title={playing ? 'Pause (Space)' : 'Play (Space)'}
           >

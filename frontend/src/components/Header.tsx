@@ -1,4 +1,4 @@
-import { FoxMark } from './FoxMark'
+import { CaracalMark } from './CaracalMark'
 import { CloseIcon, HistoryIcon } from './Icons'
 
 interface HeaderProps {
@@ -14,8 +14,8 @@ export function Header({ label, canClear, relaxed, clearing, onClear, onOpenHist
   return (
     <header className="topbar">
       <div className="brand">
-        <FoxMark />
-        <span className="brand__name">Fennec</span>
+        <CaracalMark />
+        <span className="brand__name">Caracal</span>
         <span className="brand__sub">AI DJ</span>
       </div>
 

@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import type { PlayerControls } from '../lib/playback'
+import { volumeStore } from '../lib/volume'
 import { loadYouTubeApi, toPlayerState, type PlayerState, type YTPlayer } from '../youtube'
+import { useVolume } from './useVolume'
 
 export interface YouTubePlayerOptions {
   /** Create the player only once the container is mounted. */
@@ -10,33 +13,16 @@ export interface YouTubePlayerOptions {
   onStalled?: () => void
 }
 
-export interface YouTubePlayerControls {
+export interface YouTubePlayerControls extends PlayerControls {
   containerRef: RefObject<HTMLDivElement | null>
   ready: boolean
   loadError: string | null
-  state: PlayerState
-  /** The browser refused to autoplay; a user gesture (click on play) is required. */
-  blocked: boolean
-  currentTime: number
-  duration: number
   volume: number
   muted: boolean
   loadVideo: (videoId: string) => void
-  play: () => void
-  pause: () => void
-  toggle: () => void
-  stop: () => void
-  seekTo: (seconds: number) => void
-  setVolume: (volume: number) => void
-  adjustVolume: (delta: number) => void
-  mute: () => void
-  unmute: () => void
-  toggleMute: () => void
 }
 
 const POLL_INTERVAL_MS = 500
-const DEFAULT_VOLUME = 80
-const VOLUME_STORAGE_KEY = 'fennec.volume'
 /** After a load, no playback within this window means autoplay was blocked. */
 const AUTOPLAY_GRACE_MS = 4000
 /** Buffering or "playing" without the clock moving for this long = stuck. */
@@ -49,37 +35,14 @@ const PLAYER_VARS = {
   modestbranding: 1,
 } as const
 
-function clampVolume(value: number): number {
-  return Math.max(0, Math.min(100, Math.round(value)))
-}
-
-function readStoredVolume(): number {
-  try {
-    const raw = window.localStorage.getItem(VOLUME_STORAGE_KEY)
-    if (raw === null) return DEFAULT_VOLUME
-    const value = Number(raw)
-    return Number.isFinite(value) ? clampVolume(value) : DEFAULT_VOLUME
-  } catch {
-    return DEFAULT_VOLUME
-  }
-}
-
-function storeVolume(value: number): void {
-  try {
-    window.localStorage.setItem(VOLUME_STORAGE_KEY, String(value))
-  } catch {
-    // Storage unavailable; the session still works.
-  }
-}
-
 export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerControls {
   const { enabled } = options
   const containerRef = useRef<HTMLDivElement | null>(null)
   const playerRef = useRef<YTPlayer | null>(null)
   const optionsRef = useRef(options)
   const pendingVideoRef = useRef<string | null>(null)
-  const [volume, setVolumeState] = useState(readStoredVolume)
-  const volumeRef = useRef(volume)
+  const { volume, muted } = useVolume()
+  const levelRef = useRef({ volume, muted })
   const stateRef = useRef<PlayerState>('unstarted')
   // Watchdog bookkeeping: when the current video was loaded, and when the clock last advanced.
   const loadedAtRef = useRef<number | null>(null)
@@ -92,10 +55,10 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
   const [blocked, setBlocked] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
-  const [muted, setMuted] = useState(false)
 
   useEffect(() => {
     optionsRef.current = options
+    levelRef.current = { volume, muted }
   })
 
   // Create the player once the container exists; tear it down on unmount.
@@ -124,7 +87,9 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
             onReady: (event) => {
               if (cancelled) return
               playerRef.current = event.target
-              event.target.setVolume(volumeRef.current)
+              event.target.setVolume(levelRef.current.volume)
+              if (levelRef.current.muted) event.target.mute()
+              else event.target.unMute()
               setReady(true)
               const pending = pendingVideoRef.current
               if (pending) {
@@ -174,7 +139,21 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
     }
   }, [enabled])
 
-  // Poll position/duration/mute while the player is live, and run the two watchdogs.
+  // Apply the shared volume/mute level whenever it changes.
+  useEffect(() => {
+    if (!ready) return
+    const player = playerRef.current
+    if (!player) return
+    try {
+      player.setVolume(volume)
+      if (muted) player.mute()
+      else player.unMute()
+    } catch {
+      // Player torn down between renders.
+    }
+  }, [ready, volume, muted])
+
+  // Poll position/duration while the player is live, and run the two watchdogs.
   useEffect(() => {
     if (!ready) return
     const id = window.setInterval(() => {
@@ -187,7 +166,6 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
         total = player.getDuration()
         setCurrentTime(Number.isFinite(time) ? time : 0)
         setDuration(Number.isFinite(total) ? total : 0)
-        setMuted(player.isMuted())
       } catch {
         // Player torn down between ticks.
         return
@@ -265,48 +243,11 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
     setCurrentTime(Math.max(0, seconds))
   }, [])
 
-  const setVolume = useCallback((value: number) => {
-    const next = clampVolume(value)
-    volumeRef.current = next
-    setVolumeState(next)
-    storeVolume(next)
-    const player = playerRef.current
-    if (!player) return
-    player.setVolume(next)
-    if (next > 0 && player.isMuted()) {
-      player.unMute()
-      setMuted(false)
-    }
-  }, [])
-
-  const adjustVolume = useCallback(
-    (delta: number) => {
-      setVolume(volumeRef.current + delta)
-    },
-    [setVolume],
-  )
-
-  const mute = useCallback(() => {
-    playerRef.current?.mute()
-    setMuted(true)
-  }, [])
-
-  const unmute = useCallback(() => {
-    playerRef.current?.unMute()
-    setMuted(false)
-  }, [])
-
-  const toggleMute = useCallback(() => {
-    const player = playerRef.current
-    if (!player) return
-    if (player.isMuted()) {
-      player.unMute()
-      setMuted(false)
-    } else {
-      player.mute()
-      setMuted(true)
-    }
-  }, [])
+  const setVolume = useCallback((value: number) => volumeStore.set(value), [])
+  const adjustVolume = useCallback((delta: number) => volumeStore.adjust(delta), [])
+  const mute = useCallback(() => volumeStore.mute(), [])
+  const unmute = useCallback(() => volumeStore.unmute(), [])
+  const toggleMute = useCallback(() => volumeStore.toggleMute(), [])
 
   return {
     containerRef,

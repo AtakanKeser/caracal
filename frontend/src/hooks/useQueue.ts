@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as api from '../api'
 import { describeError, isNotFound } from '../api'
+import type { Media, MediaKind } from '../lib/playback'
 import { toast } from '../lib/toast'
-import type { FeedbackKind, Filter, Queue, QueueItem, Video } from '../types'
+import type { FeedbackKind, FeedbackSource, Filter, Preview, Queue, QueueItem, Video } from '../types'
 
 export interface QueueMeta {
   label: string
@@ -12,12 +13,21 @@ export interface QueueMeta {
   cold_start: boolean
 }
 
+export interface QueueOptions {
+  /** Which media to resolve for the current item (follows the playback mode). */
+  mediaKind: MediaKind
+  /** iTunes storefront for previews (ISO 3166-1 alpha-2, lower case). */
+  country: string
+  /** Which sound source carries the current item; reported as feedback `source`. */
+  sourceFor: (media: Media | null) => FeedbackSource
+}
+
 interface QueueState {
   current: QueueItem | null
   upcoming: QueueItem[]
   meta: QueueMeta | null
-  /** Resolved video for `current`; null while resolving or when nothing is queued. */
-  video: Video | null
+  /** Resolved media for `current`; null while resolving or when nothing is queued. */
+  media: Media | null
   loaded: boolean
   loading: boolean
   likedCurrent: boolean
@@ -27,7 +37,8 @@ export interface QueueControls {
   current: QueueItem | null
   upcoming: QueueItem[]
   meta: QueueMeta | null
-  video: Video | null
+  /** Media for the current item in the requested kind; null while it resolves. */
+  media: Media | null
   loaded: boolean
   loading: boolean
   likedCurrent: boolean
@@ -44,9 +55,11 @@ export interface QueueControls {
   replaceQueue: (queue: Queue) => void
   /** Fetch a brand-new queue from the backend. */
   reload: () => Promise<void>
-  /** The embed refused the current video: ask for an alternative or advance. */
+  /** The embed refused the current video: ask for an alternative, or advance. */
   reportUnplayable: () => Promise<void>
-  /** Call when the player actually starts playing; logs the play once per video. */
+  /** The current item cannot be played (clip failed, song missing): toast and advance without feedback. */
+  skipUnplayable: (reason?: string) => void
+  /** Call when the player actually starts playing; logs the play once per media. */
   onPlaybackStarted: () => void
 }
 
@@ -58,7 +71,7 @@ const EMPTY: QueueState = {
   current: null,
   upcoming: [],
   meta: null,
-  video: null,
+  media: null,
   loaded: false,
   loading: false,
   likedCurrent: false,
@@ -74,22 +87,36 @@ function metaOf(queue: Queue): QueueMeta {
   }
 }
 
-function noVideoMessage(item: QueueItem): string {
-  return `No playable video for ${item.track.name}, skipping`
+function noMediaMessage(item: QueueItem, kind: MediaKind): string {
+  return kind === 'video'
+    ? `No playable video for ${item.track.name}, skipping`
+    : `No preview for ${item.track.name}, skipping`
 }
 
-export function useQueue(profileId: string | null): QueueControls {
+function previewKey(trackId: string, country: string): string {
+  return `${trackId}:${country}`
+}
+
+export function useQueue(profileId: string | null, options: QueueOptions): QueueControls {
+  const { mediaKind, country } = options
   const [qs, setQs] = useState<QueueState>(EMPTY)
   const qsRef = useRef<QueueState>(EMPTY)
+  const optionsRef = useRef(options)
 
   // Track id → resolved video (null when the backend has none). Rejections are not cached.
   const videoCache = useRef(new Map<string, Promise<Video | null>>())
+  // Track id + storefront → resolved preview (null when nothing matched).
+  const previewCache = useRef(new Map<string, Promise<Preview | null>>())
   // Bumped whenever the queue is replaced so stale async results are ignored.
   const generation = useRef(0)
   const refilling = useRef(false)
   const exhausted = useRef(false)
   const unplayableAttempts = useRef(0)
   const lastLoggedPlay = useRef<string | null>(null)
+
+  useEffect(() => {
+    optionsRef.current = options
+  })
 
   const update = useCallback((fn: (prev: QueueState) => QueueState) => {
     const next = fn(qsRef.current)
@@ -113,10 +140,38 @@ export function useQueue(profileId: string | null): QueueControls {
     return promise
   }, [])
 
+  const resolvePreview = useCallback((trackId: string, storefront: string): Promise<Preview | null> => {
+    const cache = previewCache.current
+    const key = previewKey(trackId, storefront)
+    const cached = cache.get(key)
+    if (cached) return cached
+    const promise = api.getPreview(trackId, storefront).then(
+      (preview) => preview,
+      (err: unknown) => {
+        if (isNotFound(err)) return null
+        cache.delete(key)
+        throw err
+      },
+    )
+    cache.set(key, promise)
+    return promise
+  }, [])
+
+  const resolveMedia = useCallback(
+    (trackId: string, kind: MediaKind, storefront: string): Promise<Media | null> => {
+      if (kind === 'video') {
+        return resolveVideo(trackId).then((video) => (video ? { kind: 'video', video } : null))
+      }
+      return resolvePreview(trackId, storefront).then((preview) => (preview ? { kind: 'preview', preview } : null))
+    },
+    [resolveVideo, resolvePreview],
+  )
+
   const recordFeedback = useCallback(
     (item: QueueItem, kind: FeedbackKind, progress?: number) => {
       if (!profileId) return
-      api.sendFeedback(profileId, item.track.id, kind, progress).catch((err: unknown) => {
+      const source = optionsRef.current.sourceFor(qsRef.current.media)
+      api.sendFeedback(profileId, item.track.id, kind, { source, progress }).catch((err: unknown) => {
         toast.error(describeError(err))
       })
     },
@@ -132,7 +187,7 @@ export function useQueue(profileId: string | null): QueueControls {
         current: queue.items[0] ?? null,
         upcoming: queue.items.slice(1),
         meta: metaOf(queue),
-        video: null,
+        media: null,
         loaded: true,
         loading: false,
         likedCurrent: false,
@@ -150,7 +205,7 @@ export function useQueue(profileId: string | null): QueueControls {
         ...prev,
         current: next ?? null,
         upcoming: prev.upcoming.slice(1),
-        video: null,
+        media: null,
         likedCurrent: false,
       }))
     },
@@ -195,7 +250,7 @@ export function useQueue(profileId: string | null): QueueControls {
             current: fresh[0] ?? null,
             upcoming: [...prev.upcoming, ...fresh.slice(1)],
             meta: metaOf(queue),
-            video: null,
+            media: null,
             likedCurrent: false,
           }
         }
@@ -217,7 +272,8 @@ export function useQueue(profileId: string | null): QueueControls {
     }
   }, [profileId, reload])
 
-  // Resolve the video for the current item; skip items with no playable video.
+  // Resolve the media for the current item in the requested kind; skip items that have none.
+  // Switching kinds (mode) re-resolves the same item; the stale media is hidden meanwhile.
   const currentItem = qs.current
   useEffect(() => {
     if (!currentItem) return
@@ -225,13 +281,13 @@ export function useQueue(profileId: string | null): QueueControls {
     lastLoggedPlay.current = null
     unplayableAttempts.current = 0
 
-    resolveVideo(currentItem.track.id)
-      .then((video) => {
+    resolveMedia(currentItem.track.id, mediaKind, country)
+      .then((media) => {
         if (cancelled) return
-        if (video) {
-          update((prev) => ({ ...prev, video }))
+        if (media) {
+          update((prev) => ({ ...prev, media }))
         } else {
-          toast.info(noVideoMessage(currentItem))
+          toast.info(noMediaMessage(currentItem, mediaKind))
           advance(null)
         }
       })
@@ -244,14 +300,14 @@ export function useQueue(profileId: string | null): QueueControls {
     return () => {
       cancelled = true
     }
-  }, [currentItem, resolveVideo, update, advance])
+  }, [currentItem, mediaKind, country, resolveMedia, update, advance])
 
-  // Prefetch the next item's video so transitions are instant.
+  // Prefetch the next item's media so transitions are instant.
   const nextTrackId = qs.upcoming[0]?.track.id
   useEffect(() => {
     if (!nextTrackId) return
-    resolveVideo(nextTrackId).catch(() => undefined)
-  }, [nextTrackId, resolveVideo])
+    resolveMedia(nextTrackId, mediaKind, country).catch(() => undefined)
+  }, [nextTrackId, mediaKind, country, resolveMedia])
 
   // Refill when the local queue is running low.
   const upcomingCount = qs.upcoming.length
@@ -267,7 +323,8 @@ export function useQueue(profileId: string | null): QueueControls {
     const item = qsRef.current.current
     if (!item || !profileId) return
     update((prev) => ({ ...prev, likedCurrent: true }))
-    api.sendFeedback(profileId, item.track.id, 'like').catch((err: unknown) => {
+    const source = optionsRef.current.sourceFor(qsRef.current.media)
+    api.sendFeedback(profileId, item.track.id, 'like', { source }).catch((err: unknown) => {
       toast.error(describeError(err))
       update((prev) => (prev.current === item ? { ...prev, likedCurrent: false } : prev))
     })
@@ -288,7 +345,7 @@ export function useQueue(profileId: string | null): QueueControls {
         ...prev,
         current: target,
         upcoming: prev.upcoming.slice(index + 1),
-        video: null,
+        media: null,
         likedCurrent: false,
       }))
     },
@@ -302,54 +359,76 @@ export function useQueue(profileId: string | null): QueueControls {
     [applyQueue],
   )
 
+  const skipUnplayable = useCallback(
+    (reason?: string) => {
+      const state = qsRef.current
+      const item = state.current
+      if (!item) return
+      const media = state.media
+      // There is no alternative clip to ask for: forget it and move on.
+      if (media?.kind === 'preview') previewCache.current.delete(previewKey(item.track.id, media.preview.country))
+      toast.info(reason ? `${reason} — skipping ${item.track.name}` : noMediaMessage(item, mediaKind))
+      advance(null)
+    },
+    [advance, mediaKind],
+  )
+
   const reportUnplayable = useCallback(async () => {
     const state = qsRef.current
     const item = state.current
-    const video = state.video
-    if (!item || !video) return
+    const media = state.media
+    if (!item || !media) return
+
+    if (media.kind === 'preview') {
+      skipUnplayable()
+      return
+    }
 
     if (unplayableAttempts.current >= MAX_UNPLAYABLE_ATTEMPTS) {
-      toast.info(noVideoMessage(item))
+      toast.info(noMediaMessage(item, 'video'))
       advance(null)
       return
     }
     unplayableAttempts.current += 1
 
     try {
-      const alternative = await api.reportUnplayable(item.track.id, video.video_id)
+      const alternative = await api.reportUnplayable(item.track.id, media.video.video_id)
       if (qsRef.current.current !== item) return
       videoCache.current.set(item.track.id, Promise.resolve(alternative))
       lastLoggedPlay.current = null
-      update((prev) => ({ ...prev, video: alternative }))
+      update((prev) => ({ ...prev, media: { kind: 'video', video: alternative } }))
     } catch (err) {
       if (qsRef.current.current !== item) return
-      if (isNotFound(err)) toast.info(noVideoMessage(item))
+      if (isNotFound(err)) toast.info(noMediaMessage(item, 'video'))
       else toast.error(describeError(err))
       advance(null)
     }
-  }, [advance, update])
+  }, [advance, update, skipUnplayable])
 
   const onPlaybackStarted = useCallback(() => {
     const state = qsRef.current
     const item = state.current
-    const video = state.video
-    if (!item || !video || !profileId) return
-    const key = `${item.track.id}:${video.video_id}`
+    const media = state.media
+    if (!item || !media || !profileId) return
+    const videoId = media.kind === 'video' ? media.video.video_id : undefined
+    const key = `${item.track.id}:${videoId ?? media.kind}`
     if (lastLoggedPlay.current === key) return
     lastLoggedPlay.current = key
-    api.logPlay(profileId, item.track.id, video.video_id).catch((err: unknown) => {
+    api.logPlay(profileId, item.track.id, videoId).catch((err: unknown) => {
       toast.error(describeError(err))
     })
   }, [profileId])
 
   // Without a profile there is nothing to show, whatever the last state was.
   const visible = profileId ? qs : EMPTY
+  // Media resolved for another kind (before a mode switch) is not the current item's media.
+  const media = visible.media && visible.media.kind === mediaKind ? visible.media : null
 
   return {
     current: visible.current,
     upcoming: visible.upcoming,
     meta: visible.meta,
-    video: visible.video,
+    media,
     loaded: visible.loaded,
     loading: visible.loading,
     likedCurrent: visible.likedCurrent,
@@ -361,6 +440,7 @@ export function useQueue(profileId: string | null): QueueControls {
     replaceQueue,
     reload,
     reportUnplayable,
+    skipUnplayable,
     onPlaybackStarted,
   }
 }

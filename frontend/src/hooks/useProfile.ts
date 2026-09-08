@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import * as api from '../api'
 import { describeError, isNotFound } from '../api'
-import { PROFILE_STORAGE_KEY } from '../lib/constants'
+import { LEGACY_PROFILE_STORAGE_KEY, PROFILE_STORAGE_KEY } from '../lib/constants'
 import { toast } from '../lib/toast'
 import type { OnboardingRequest, Profile } from '../types'
 
@@ -17,9 +17,15 @@ export interface ProfileState {
   retry: () => void
 }
 
+/** Reads the stored id; a profile saved under the pre-rebrand key is carried over once. */
 function readStoredId(): string | null {
   try {
-    return window.localStorage.getItem(PROFILE_STORAGE_KEY)
+    const storage = window.localStorage
+    const current = storage.getItem(PROFILE_STORAGE_KEY)
+    if (current) return current
+    const legacy = storage.getItem(LEGACY_PROFILE_STORAGE_KEY)
+    if (legacy) storage.setItem(PROFILE_STORAGE_KEY, legacy)
+    return legacy
   } catch {
     return null
   }

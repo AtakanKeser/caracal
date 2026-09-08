@@ -1,5 +1,5 @@
 /**
- * Types mirroring docs/api.md (Fennec AI DJ HTTP API v1).
+ * Types mirroring docs/api.md (Caracal HTTP API v1).
  */
 
 export interface TrackFeatures {
@@ -36,6 +36,40 @@ export interface Video {
   title: string | null
   source: string | null
   duration_s: number | null
+}
+
+/** A 30-second clip plus artwork and Apple Music ids from the iTunes Search API for one storefront. */
+export interface Preview {
+  track_id: string
+  country: string
+  apple_track_id: number | null
+  preview_url: string
+  artwork_url: string | null
+  apple_url: string | null
+  title: string | null
+  /** Length of the full song, not of the clip. */
+  duration_s: number | null
+}
+
+/** Which sound sources the server offers. */
+export interface MusicConfig {
+  previews: 'itunes'
+  youtube: boolean
+  apple_music: boolean
+  affiliate_token: string | null
+}
+
+export interface AppleDeveloperToken {
+  token: string
+  expires_at: string
+}
+
+export interface Plan {
+  name: 'free' | 'pro'
+  /** null = unlimited. */
+  llm_limit_per_day: number | null
+  /** null = unlimited / no LLM. */
+  llm_remaining_today: number | null
 }
 
 export interface QueueItem {
@@ -84,6 +118,7 @@ export interface Profile {
   active_filters: Filter[] | null
   active_label: string | null
   stats: ProfileStats
+  plan: Plan
 }
 
 export type IntentKind = 'recommend' | 'play' | 'control' | 'reset' | 'chat'
@@ -106,6 +141,8 @@ export interface Intent {
   filters: Filter[]
   query: string | null
   provider: string
+  /** Free-plan budget after this command; null = unlimited / no LLM involved. */
+  llm_remaining_today: number | null
 }
 
 export interface CommandResponse {
@@ -114,6 +151,9 @@ export interface CommandResponse {
 }
 
 export type FeedbackKind = 'like' | 'dislike' | 'skip' | 'complete'
+
+/** Which sound source the listener heard when the signal was recorded. */
+export type FeedbackSource = 'preview' | 'youtube' | 'apple'
 
 export interface FeedbackResponse {
   ok: boolean
@@ -136,6 +176,8 @@ export interface Health {
   catalog_size: number
   interpreter: string
   youtube: string | boolean
+  previews?: string
+  apple_music?: boolean
 }
 
 export interface Family {
@@ -159,4 +201,11 @@ export interface OnboardingRequest extends Onboarding {
 export interface QueueRequest {
   size?: number
   exclude_ids?: string[]
+}
+
+export interface FeedbackRequest {
+  track_id: string
+  kind: FeedbackKind
+  source?: FeedbackSource
+  progress?: number
 }

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { FoxMark } from './FoxMark'
+import { CaracalMark } from './CaracalMark'
 
 interface SplashProps {
   title: string
@@ -10,7 +10,7 @@ interface SplashProps {
 export function Splash({ title, text, action }: SplashProps) {
   return (
     <div className="splash">
-      <FoxMark size={48} />
+      <CaracalMark size={48} />
       <h1>{title}</h1>
       {text && <p>{text}</p>}
       {action}

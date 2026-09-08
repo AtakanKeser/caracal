@@ -76,7 +76,9 @@ declare global {
   }
 }
 
-export type PlayerState = 'unstarted' | 'playing' | 'paused' | 'buffering' | 'ended'
+import type { PlayerState } from './lib/playback'
+
+export type { PlayerState }
 
 /** Maps the numeric YT.PlayerState to our string union. CUED (5) is reported as `unstarted`. */
 export function toPlayerState(code: number): PlayerState {
