@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import * as api from '../api'
 import { describeError } from '../api'
 import { formatRelative } from '../lib/format'
 import { toast } from '../lib/toast'
 import type { HistoryEntry, ProfileStats } from '../types'
+import { TailSpinner } from './Decor'
 import { CloseIcon, HeartIcon, ThumbsDownIcon } from './Icons'
 
 interface HistoryProps {
@@ -91,17 +92,25 @@ export function History({ profileId, stats, onClose }: HistoryProps) {
         </div>
 
         {loading ? (
-          <p className="muted">Loading…</p>
+          <p className="muted loading-line">
+            <TailSpinner size={16} />
+            Loading…
+          </p>
         ) : failed ? (
           <p className="muted">Could not load your history.</p>
         ) : entries && entries.length > 0 ? (
           <ol className="history">
             {entries.map((entry, index) => (
-              <li key={`${entry.track.id}-${entry.played_at}-${index}`} className="history__row">
+              <li
+                key={`${entry.track.id}-${entry.played_at}-${index}`}
+                className="history__row"
+                style={{ '--i': Math.min(index, 12) } as CSSProperties}
+              >
                 <span className="history__body">
                   <span className="history__name">{entry.track.name}</span>
                   <span className="history__artist">
-                    {entry.track.primary_artist} · {entry.track.year}
+                    {entry.track.primary_artist}
+                    {entry.track.year > 0 ? ` · ${entry.track.year}` : ''}
                   </span>
                 </span>
                 <FeedbackMark feedback={entry.feedback} />

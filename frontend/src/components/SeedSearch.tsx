@@ -4,6 +4,7 @@ import { describeError, isAbort } from '../api'
 import { useDebouncedValue } from '../hooks/useDebouncedValue'
 import { toast } from '../lib/toast'
 import type { Track } from '../types'
+import { TailSpinner } from './Decor'
 import { CloseIcon, SearchIcon } from './Icons'
 
 interface SeedSearchProps {
@@ -101,7 +102,12 @@ export function SeedSearch({ seeds, max, onAdd, onRemove }: SeedSearchProps) {
           aria-label="Search songs you love"
           autoComplete="off"
         />
-        {searching && <span className="seeds__status muted small">searching…</span>}
+        {searching && (
+          <span className="seeds__status muted small loading-line">
+            <TailSpinner size={14} />
+            searching…
+          </span>
+        )}
       </div>
 
       {visible.length > 0 && !full && (
@@ -116,7 +122,8 @@ export function SeedSearch({ seeds, max, onAdd, onRemove }: SeedSearchProps) {
               >
                 <span className="result__name">{track.name}</span>
                 <span className="result__meta">
-                  {track.artists.join(', ')} · {track.year}
+                  {track.artists.join(', ')}
+                  {track.year > 0 ? ` · ${track.year}` : ''}
                 </span>
               </button>
             </li>

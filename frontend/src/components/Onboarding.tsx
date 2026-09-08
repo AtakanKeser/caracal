@@ -1,12 +1,13 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState, type CSSProperties, type FormEvent } from 'react'
 import * as api from '../api'
 import { describeError } from '../api'
 import { DECADES, MAX_SEED_TRACKS, MOODS } from '../lib/constants'
 import { toggleValue } from '../lib/format'
 import { toast } from '../lib/toast'
 import type { Family, OnboardingRequest, Track } from '../types'
+import { CaracalMascot } from './CaracalMascot'
 import { Chip } from './Chip'
-import { CaracalMark } from './CaracalMark'
+import { PawPrint, TailSpinner } from './Decor'
 import { RefreshIcon } from './Icons'
 import { SeedSearch } from './SeedSearch'
 
@@ -18,6 +19,13 @@ interface OnboardingProps {
 interface FamiliesResult {
   attempt: number
   list: Family[] | null
+}
+
+/** Drifting "album card" shapes behind the hero; sizes and positions are set in CSS. */
+const HERO_CARDS = [1, 2, 3, 4, 5, 6] as const
+
+function stepStyle(index: number): CSSProperties {
+  return { '--i': index } as CSSProperties
 }
 
 export function Onboarding({ submitting, onSubmit }: OnboardingProps) {
@@ -66,16 +74,29 @@ export function Onboarding({ submitting, onSubmit }: OnboardingProps) {
 
   return (
     <form className="onboarding" onSubmit={submit}>
-      <header className="onboarding__hero">
-        <CaracalMark size={40} />
-        <h1>Meet your DJ</h1>
-        <p className="muted">
-          A few quick picks so Caracal knows where to start. Skip anything — it learns as you listen.
-        </p>
+      <header className="onboarding__hero hero">
+        <div className="hero__bg" aria-hidden="true">
+          {HERO_CARDS.map((n) => (
+            <span key={n} className={`hero__card hero__card--${n}`} />
+          ))}
+        </div>
+        <div className="hero__paws" aria-hidden="true" />
+        <div className="hero__copy">
+          <p className="hero__eyebrow">Your AI DJ</p>
+          <h1 className="hero__title">Meet Caracal</h1>
+          <p className="hero__sub muted">
+            The desert cat with the tufted ears — and a long memory for what you like. A few quick picks and it
+            starts spinning. Skip anything; it learns as you listen.
+          </p>
+        </div>
+        <div className="hero__mascot">
+          <CaracalMascot size={260} mood="idle" title="Caracal, the DJ" />
+        </div>
       </header>
 
-      <section className="step">
+      <section className="step" style={stepStyle(0)}>
         <label className="step__title" htmlFor="onboarding-name">
+          <PawPrint size={13} className="step__paw" />
           What should the DJ call you?
         </label>
         <input
@@ -90,12 +111,20 @@ export function Onboarding({ submitting, onSubmit }: OnboardingProps) {
         />
       </section>
 
-      <section className="step">
+      <section className="step" style={stepStyle(1)}>
         <div className="step__head">
-          <h2 className="step__title">Genres you like</h2>
+          <h2 className="step__title">
+            <PawPrint size={13} className="step__paw" />
+            Genres you like
+          </h2>
           {selectedFamilies.length > 0 && <span className="muted small">{selectedFamilies.length} picked</span>}
         </div>
-        {familiesLoading && families === null && <p className="muted small">Loading genres…</p>}
+        {familiesLoading && families === null && (
+          <p className="muted small loading-line">
+            <TailSpinner size={16} />
+            Loading genres…
+          </p>
+        )}
         {familiesFailed && (
           <div className="step__error">
             <span className="muted small">Could not load genres.</span>
@@ -111,9 +140,10 @@ export function Onboarding({ submitting, onSubmit }: OnboardingProps) {
         )}
         {families && (
           <div className="chips">
-            {families.map((family) => (
+            {families.map((family, index) => (
               <Chip
                 key={family.name}
+                index={index}
                 selected={selectedFamilies.includes(family.name)}
                 onClick={() => setSelectedFamilies((prev) => toggleValue(prev, family.name))}
                 count={family.count}
@@ -125,15 +155,19 @@ export function Onboarding({ submitting, onSubmit }: OnboardingProps) {
         )}
       </section>
 
-      <section className="step">
+      <section className="step" style={stepStyle(2)}>
         <div className="step__head">
-          <h2 className="step__title">Decades</h2>
+          <h2 className="step__title">
+            <PawPrint size={13} className="step__paw" />
+            Decades
+          </h2>
           {selectedDecades.length > 0 && <span className="muted small">{selectedDecades.length} picked</span>}
         </div>
         <div className="chips">
-          {DECADES.map((decade) => (
+          {DECADES.map((decade, index) => (
             <Chip
               key={decade}
+              index={index}
               selected={selectedDecades.includes(decade)}
               onClick={() => setSelectedDecades((prev) => toggleValue(prev, decade))}
             >
@@ -143,15 +177,19 @@ export function Onboarding({ submitting, onSubmit }: OnboardingProps) {
         </div>
       </section>
 
-      <section className="step">
+      <section className="step" style={stepStyle(3)}>
         <div className="step__head">
-          <h2 className="step__title">Moods</h2>
+          <h2 className="step__title">
+            <PawPrint size={13} className="step__paw" />
+            Moods
+          </h2>
           {selectedMoods.length > 0 && <span className="muted small">{selectedMoods.length} picked</span>}
         </div>
         <div className="chips">
-          {MOODS.map((mood) => (
+          {MOODS.map((mood, index) => (
             <Chip
               key={mood}
+              index={index}
               selected={selectedMoods.includes(mood)}
               onClick={() => setSelectedMoods((prev) => toggleValue(prev, mood))}
             >
@@ -161,9 +199,11 @@ export function Onboarding({ submitting, onSubmit }: OnboardingProps) {
         </div>
       </section>
 
-      <section className="step">
+      <section className="step" style={stepStyle(4)}>
         <div className="step__head">
-          <h2 className="step__title">A few songs you love</h2>
+          <h2 className="step__title">
+            <PawPrint size={13} className="step__paw" />A few songs you love
+          </h2>
           <span className="muted small">up to {MAX_SEED_TRACKS}</span>
         </div>
         <SeedSearch
@@ -174,9 +214,16 @@ export function Onboarding({ submitting, onSubmit }: OnboardingProps) {
         />
       </section>
 
-      <div className="onboarding__actions">
+      <div className="onboarding__actions" style={stepStyle(5)}>
         <button type="submit" className="btn btn--primary btn--lg" disabled={submitting}>
-          {submitting ? 'Setting up…' : 'Start listening'}
+          {submitting ? (
+            <>
+              <TailSpinner size={18} />
+              Setting up…
+            </>
+          ) : (
+            'Start listening'
+          )}
         </button>
         <p className="muted small">You can change all of this later by talking to the DJ.</p>
       </div>

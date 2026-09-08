@@ -14,14 +14,16 @@ export function Header({ label, canClear, relaxed, clearing, onClear, onOpenHist
   return (
     <header className="topbar">
       <div className="brand">
-        <CaracalMark />
+        <span className="brand__mark">
+          <CaracalMark />
+        </span>
         <span className="brand__name">Caracal</span>
         <span className="brand__sub">AI DJ</span>
       </div>
 
       <div className="steer" aria-live="polite">
         {label ? (
-          <span className={canClear ? 'steer__label steer__label--active' : 'steer__label'}>
+          <span key={label} className={canClear ? 'steer__label steer__label--active' : 'steer__label'}>
             <span className="steer__text">{label}</span>
             {canClear && (
               <button

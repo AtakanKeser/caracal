@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import * as api from './api'
 import { describeError } from './api'
+import { Ambience } from './components/Ambience'
 import { Chat, type PlanStatus } from './components/Chat'
 import { Header } from './components/Header'
 import { History } from './components/History'
@@ -52,6 +53,8 @@ export default function App() {
   const [savingOnboarding, setSavingOnboarding] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [commandBudget, setCommandBudget] = useState<CommandBudget | null>(null)
+  // Counts dislikes from every entry point (button, D key, chat) so the player can shake once each.
+  const [dislikeTick, setDislikeTick] = useState(0)
   const chatInputRef = useRef<HTMLInputElement | null>(null)
 
   // Startup health check; the banner offers a retry.
@@ -173,6 +176,10 @@ export default function App() {
 
   const skip = useCallback(() => next(progressRef.current), [next])
   const jumpToItem = useCallback((index: number) => jumpTo(index, progressRef.current), [jumpTo])
+  const dislikeWithShake = useCallback(() => {
+    setDislikeTick((n) => n + 1)
+    dislike()
+  }, [dislike])
 
   // Hand the resolved media to the player for the current mode. Every other player goes quiet
   // at once — also while the next item resolves, and when nothing is queued — so a clip never
@@ -283,13 +290,13 @@ export default function App() {
           like()
           break
         case 'dislike':
-          dislike()
+          dislikeWithShake()
           break
         default:
           break
       }
     },
-    [activePause, activePlay, skip, like, dislike],
+    [activePause, activePlay, skip, like, dislikeWithShake],
   )
 
   const handleCommand = useCallback(
@@ -353,7 +360,7 @@ export default function App() {
   const focusChat = useCallback(() => chatInputRef.current?.focus(), [])
 
   useKeyboardShortcuts(
-    { togglePlay: activeToggle, next: skip, like, dislike, focusChat },
+    { togglePlay: activeToggle, next: skip, like, dislike: dislikeWithShake, focusChat },
     activeProfile !== null && !historyOpen,
   )
 
@@ -407,13 +414,15 @@ export default function App() {
               volume={volume}
               muted={muted}
               liked={queue.likedCurrent}
+              chatBusy={chat.busy}
+              dislikeTick={dislikeTick}
               onModeChange={setMode}
               onConnectApple={handleConnectApple}
               onTogglePlay={activeToggle}
               onPlay={activePlay}
               onNext={skip}
               onLike={like}
-              onDislike={dislike}
+              onDislike={dislikeWithShake}
               onSeek={active.seekTo}
               onVolume={volumeStore.set}
               onToggleMute={volumeStore.toggleMute}
@@ -455,11 +464,12 @@ export default function App() {
   } else if (health === 'offline') {
     content = <Splash title="Waiting for the backend" text="Start the API, then hit retry above." />
   } else {
-    content = <Splash title={APP_NAME} text="Tuning in…" />
+    content = <Splash title={APP_NAME} text="Tuning in…" busy />
   }
 
   return (
     <div className="app">
+      <Ambience />
       {showOfflineBanner && <OfflineBanner checking={health === 'checking'} onRetry={retryHealth} />}
       {content}
       <Toasts />

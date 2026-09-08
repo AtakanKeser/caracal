@@ -1,5 +1,7 @@
+import type { CSSProperties } from 'react'
 import { pluralize } from '../lib/format'
 import type { QueueItem } from '../types'
+import { TailSpinner } from './Decor'
 
 interface QueuePanelProps {
   items: QueueItem[]
@@ -19,11 +21,14 @@ export function QueuePanel({ items, loading, coldStart, onJump }: QueuePanelProp
       {coldStart && <p className="queue__hint">Cold start: picks sharpen as you like, skip and chat.</p>}
 
       {items.length === 0 ? (
-        <p className="muted queue__empty">{loading ? 'Loading picks…' : 'Nothing queued yet.'}</p>
+        <p className="muted queue__empty loading-line">
+          {loading && <TailSpinner size={16} />}
+          {loading ? 'Loading picks…' : 'Nothing queued yet.'}
+        </p>
       ) : (
         <ol className="queue__list">
           {items.map((item, index) => (
-            <li key={`${item.track.id}-${index}`}>
+            <li key={`${item.track.id}-${index}`} style={{ '--i': index } as CSSProperties}>
               <button
                 type="button"
                 className="queue__item"
@@ -43,7 +48,8 @@ export function QueuePanel({ items, loading, coldStart, onJump }: QueuePanelProp
                     )}
                   </span>
                   <span className="queue__artist">
-                    {item.track.primary_artist} · {item.track.year}
+                    {item.track.primary_artist}
+                    {item.track.year > 0 ? ` · ${item.track.year}` : ''}
                   </span>
                   {item.reason && <span className="queue__reason">{item.reason}</span>}
                 </span>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
 import type { ChatMessage } from '../hooks/useChat'
 import type { Plan } from '../types'
+import { PawDots, PawPrint } from './Decor'
 import { SendIcon } from './Icons'
 
 /** What the plan line shows: the profile's plan with the budget from the latest command. */
@@ -66,11 +67,7 @@ export function Chat({ messages, busy, inputRef, plan, onSend }: ChatProps) {
         ))}
         {busy && (
           <div className="msg msg--dj msg--thinking" aria-label="The DJ is thinking">
-            <span className="dots" aria-hidden="true">
-              <i />
-              <i />
-              <i />
-            </span>
+            <PawDots />
             <span>thinking</span>
           </div>
         )}
@@ -103,6 +100,7 @@ export function Chat({ messages, busy, inputRef, plan, onSend }: ChatProps) {
       <div className="chat__foot">
         {budget && (
           <p className={exhausted ? 'chat__plan chat__plan--spent' : 'chat__plan'} aria-live="polite">
+            <PawPrint size={12} className="chat__paw" />
             {budget}
           </p>
         )}
