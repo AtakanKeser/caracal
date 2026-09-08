@@ -1,0 +1,31 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+
+# node
+node_modules/
+frontend/dist/
+
+# data (raw inputs and built catalog are large; rebuild with scripts/build_catalog.py)
+data/raw/
+data/catalog.parquet
+data/features.npy
+data/*.sqlite*
+data/*.db
+
+# legacy heavyweight artifacts
+legacy/**/*.pkl
+
+# os / editors
+.DS_Store
+.vscode/
+.idea/
