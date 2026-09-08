@@ -72,7 +72,9 @@ def test_bad_token_and_foreign_profile_are_rejected(app_client, google):
     assert app_client.post("/auth/google", json={"credential": "bad:nope-nope-nope-nope"}).status_code == 401
     carol = app_client.post("/auth/google", json={"credential": "good:carol-sub-0000000000000000"}).json()["profile"]
     # someone else cannot pass Carol's profile as "their anonymous profile" to merge it
-    r = app_client.post("/auth/google", json={"credential": "good:mallory-sub-0000000000000000", "profile_id": carol["id"]}).json()
+    r = app_client.post(
+        "/auth/google", json={"credential": "good:mallory-sub-0000000000000000", "profile_id": carol["id"]}
+    ).json()
     assert r["profile"]["id"] != carol["id"]
 
 
