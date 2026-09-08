@@ -30,7 +30,7 @@ stay private, production becomes public) or turn it off. The production domain i
 account suffix stays until you attach your own domain.
 
 The first production deployment was pushed through the Vercel connector, which set a custom
-Build Command (`node unpack.mjs && npx vite build`) on the project. Before deploying from the
+Build Command (`node build.mjs`, which unpacks a compressed copy of the sources and runs `vite build`) on the project. Before deploying from the
 CLI, open **Settings → Build and Deployment** and switch the Build Command override off (the
 default `npm run build` runs `tsc -b && vite build`).
 
