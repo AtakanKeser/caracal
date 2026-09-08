@@ -109,15 +109,22 @@ required: without keys the rule-based interpreter and yt-dlp search are used.
 | `YOUTUBE_API_KEY` | uses the official Data API (10k units/day ≈ 100 new tracks) before yt-dlp |
 | `APPLE_TEAM_ID`, `APPLE_MUSICKIT_KEY_ID`, `APPLE_MUSICKIT_PRIVATE_KEY_PATH` | enables Apple Music full playback (MusicKit) |
 | `APPLE_AFFILIATE_TOKEN` | appended to Apple Music links |
+| `GOOGLE_CLIENT_ID`, `SESSION_SECRET` | Sign in with Google and the session tokens it issues |
 | `FREE_LLM_COMMANDS_PER_DAY` | daily language-model chat budget of the free plan |
 | `INTERPRETER`, `YOUTUBE_RESOLVER` | force a provider: `rules`, `anthropic`, `openai` / `data_api`, `ytdlp` |
 | `QUEUE_SIZE`, `MAX_PER_ARTIST_IN_QUEUE`, `RECENT_PLAY_WINDOW` | recommendation knobs |
+
+## Deploying
+
+The frontend is a static Vite build (Vercel project `caracal`); the backend runs as a Docker
+container with the prebuilt catalog (`backend/Dockerfile`, `backend/fly.toml`). Sign in with
+Google needs an OAuth client id. Step by step: [`docs/deploy.md`](docs/deploy.md).
 
 ## Tests
 
 ```bash
 cd backend
-uv run pytest                 # 61 tests over a synthetic catalog, no network
+uv run pytest                 # 69 tests over a synthetic catalog, no network
 uv run ruff check . && uv run ruff format --check .
 uv run python scripts/smoke.py          # end-to-end against a running backend (real catalog + YouTube)
 uv run python scripts/audit_youtube.py  # YouTube match quality on 45 sampled tracks (network)
