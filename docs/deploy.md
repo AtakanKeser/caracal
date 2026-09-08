@@ -22,6 +22,13 @@ Deploy from a machine with the Vercel CLI (`npm i -g vercel`, `vercel login`):
 cd frontend && vercel --prod
 ```
 
+Make the site public: new Vercel projects protect *every* deployment (the production domain
+included) with Vercel Authentication, which redirects visitors to a Vercel login. In the project's
+**Settings → Deployment Protection** set Vercel Authentication to **Standard Protection** (previews
+stay private, production becomes public) or turn it off. The production domain is
+`https://caracal-de-cbb7.vercel.app` — `caracal.vercel.app` belongs to someone else, so the
+account suffix stays until you attach your own domain.
+
 ## Backend on Fly.io (or any Docker host)
 
 Requirements: the built catalog files in `data/` (`uv run --directory backend python scripts/fetch_sources.py`
