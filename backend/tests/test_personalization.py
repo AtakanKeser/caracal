@@ -4,9 +4,9 @@ from collections import Counter
 
 import numpy as np
 import pytest
-from build_catalog import region_for
+from build_catalog import region_for, region_from_text
 
-from fennec.recommender import TasteProfile, _locale_regions, build_queue, score_all, skip_weight
+from fennec.recommender import TasteProfile, _locale_regions, _region_caps, build_queue, score_all, skip_weight
 
 
 def test_region_for_prefers_specific_markers():
@@ -102,3 +102,41 @@ def test_near_duplicates_are_not_queued_together(catalog):
     sims = catalog.X[idx] @ catalog.X[idx].T
     np.fill_diagonal(sims, 0)
     assert sims.max() <= 0.985 + 1e-6
+
+
+def test_region_from_text_reads_scripts_and_vocabulary():
+    assert region_from_text("Kupa Kızı Ve Sinek Valesi", "Teoman") == "turkish"
+    assert region_from_text("Anochece / Manifiesto", "Nach") == ""  # no distinctive words: stays global
+    assert region_from_text("La Vie En Rose", "Édith Piaf") == "french"
+    assert region_from_text("Bir Kadın Çizeceksin", "maNga") == "turkish"
+    assert region_from_text("Corazón sin cara", "Prince Royce") == "latin"
+    assert region_from_text("Não Quero Dinheiro", "Tim Maia") == "brazilian"
+    assert region_from_text("Je t'aime moi non plus", "Serge Gainsbourg") == "french"
+    assert region_from_text("Ich will nicht", "Rammstein") == "german"
+    assert region_from_text("夜に駆ける", "YOASOBI") == "japanese"
+    assert region_from_text("Smells Like Teen Spirit", "Nirvana") == ""
+
+
+def test_region_quota_mixes_global_music_until_confirmed(catalog):
+    turkish = catalog.region_masks["turkish"]
+    # locale only: at most 60 % of the queue from the region, the rest global
+    q = build_queue(catalog, TasteProfile(regions={"turkish": 1.0}), size=5, max_per_artist=3, seed=0)
+    assert sum(turkish[catalog.id_to_idx[r.track.id]] for r in q.items) <= 3
+    cold_count = sum(turkish[catalog.id_to_idx[r.track.id]] for r in q.items)
+    # confirmed by listening: the quota opens up (the tiny fixture's near-duplicate songs cap the count)
+    confirmed = TasteProfile(regions={"turkish": 1.0}, region_evidence={"turkish": 2.0})
+    q = build_queue(catalog, confirmed, size=5, max_per_artist=3, seed=0)
+    assert sum(turkish[catalog.id_to_idx[r.track.id]] for r in q.items) >= cold_count
+    assert _region_caps(TasteProfile(regions={"turkish": 1.0}), 5) == {"turkish": 3}
+    assert _region_caps(confirmed, 5) == {"turkish": 5}
+    assert _region_caps(TasteProfile(regions={"turkish": 1.0}, allow_all_regions=True), 5) == {}
+    # a steered queue still fills up even though every match is regional
+    steered = build_queue(
+        catalog,
+        TasteProfile(regions={"turkish": 1.0}),
+        filters=[{"feature": "genre", "op": "=", "value": "turkish"}],
+        size=5,
+        max_per_artist=3,
+        seed=0,
+    )
+    assert len(steered.items) == 5

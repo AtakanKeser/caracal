@@ -79,6 +79,7 @@ export interface Profile {
   id: string
   name: string
   created_at: string
+  locale?: string | null
   onboarding: Onboarding | null
   active_filters: Filter[] | null
   active_label: string | null

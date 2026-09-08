@@ -68,6 +68,11 @@ class ProfileCreate(BaseModel):
     locale: str | None = Field(default=None, max_length=16)  # e.g. "tr-TR" from navigator.language
 
 
+class ProfileUpdate(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
+    locale: str | None = Field(default=None, max_length=16)
+
+
 class OnboardingIn(BaseModel):
     name: str | None = Field(default=None, max_length=80)
     locale: str | None = Field(default=None, max_length=16)

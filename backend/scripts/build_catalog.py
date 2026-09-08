@@ -143,6 +143,177 @@ REGION_PATTERNS: list[tuple[str, str]] = [
 _REGION_COMPILED = [(name, re.compile(pat)) for name, pat in REGION_PATTERNS]
 
 
+# Writing system of the song title (for tracks whose artist has no genre data).
+SCRIPT_REGIONS: list[tuple[str, re.Pattern[str]]] = [
+    ("japanese", re.compile(r"[\u3040-\u30ff]")),
+    ("korean", re.compile(r"[\uac00-\ud7af]")),
+    ("chinese", re.compile(r"[\u4e00-\u9fff]")),
+    ("russian", re.compile(r"[\u0400-\u04ff]")),
+    ("greek", re.compile(r"[\u0370-\u03ff]")),
+    ("arabic", re.compile(r"[\u0600-\u06ff]")),
+    ("hebrew", re.compile(r"[\u0590-\u05ff]")),
+    ("thai", re.compile(r"[\u0e00-\u0e7f]")),
+    ("indian", re.compile(r"[\u0900-\u0dff]")),
+    ("turkish", re.compile(r"[şğıİ]")),
+]
+# Vocabulary per language. One STRONG marker is enough on its own; WEAK words need two hits.
+STRONG_WORDS: dict[str, list[str]] = {
+    "turkish": [r"\başk\b", r"\bsevda\b", r"\bseni\b", r"\bbeni\b", r"\bgibi\b", r"\bdeğil\b", r"\bgönül\b", r"\byüreğ"],
+    "brazilian": [r"ão\b", r"\bvoc[eê]\b", r"\bn[aã]o\b", r"cora[cç][aã]o", r"saudade", r"ção\b", r"\bquero\b"],
+    "latin": [
+        r"ñ",
+        r"¿",
+        r"¡",
+        r"coraz[oó]n",
+        r"ción\b",
+        r"contigo",
+        r"conmigo",
+        r"mañana",
+        r"canci[oó]n",
+        r"\bquiero\b",
+        r"\bmujer\b",
+    ],
+    "italian": [r"perch[eé]", r"\bamore\b", r"\bcuore\b", r"\bnella\b", r"\bdella\b", r"\bragazz"],
+    "french": [r"\bje\b", r"\bj'", r"\bc'est\b", r"\bt'aime\b", r"\bqu'", r"l'amour", r"\bavec\b", r"\btoujours\b"],
+    "german": [r"ß", r"\bich\b", r"\bnicht\b", r"\bdich\b", r"\bmich\b", r"\bliebe\b", r"\bherz\b"],
+}
+WEAK_WORDS: dict[str, list[str]] = {
+    "turkish": [
+        r"\bsen\b",
+        r"\bben\b",
+        r"\bbir\b",
+        r"\bgece\b",
+        r"\byok\b",
+        r"\bvar\b",
+        r"\bkalp\b",
+        r"\byar\b",
+        r"\bçok\b",
+        r"\bolsun\b",
+        r"\bbana\b",
+        r"\bsana\b",
+    ],
+    "brazilian": [
+        r"\bmeu\b",
+        r"\bminha\b",
+        r"\btudo\b",
+        r"\bmuito\b",
+        r"\bcomigo\b",
+        r"\bmulher\b",
+        r"\bsempre\b",
+        r"\bpra\b",
+        r"\beu\b",
+    ],
+    "latin": [
+        r"\bsiempre\b",
+        r"\bnoche\b",
+        r"\best[aá]s?\b",
+        r"\beres\b",
+        r"\bcuando\b",
+        r"\bde la\b",
+        r"\bpor qu[eé]\b",
+        r"\bamor\b",
+        r"\bvida\b",
+        r"\bnunca\b",
+        r"\btu\b",
+        r"\bmi\b",
+        r"\bel\b",
+        r"\blos\b",
+        r"\blas\b",
+        r"\bdel\b",
+        r"\bcon\b",
+        r"\bpara\b",
+        r"\bd[ií]as?\b",
+        r"\bsol\b",
+        r"\bsin\b",
+        r"\bcara\b",
+        r"\bte\b",
+        r"\bque\b",
+        r"\bmi[sa]?\b",
+    ],
+    "italian": [
+        r"\bche\b",
+        r"\bnon\b",
+        r"\bvita\b",
+        r"\bnel\b",
+        r"\bgli\b",
+        r"\bmio\b",
+        r"\bmia\b",
+        r"\bquesto\b",
+        r"\bquesta\b",
+        r"\bio\b",
+        r"\bsei\b",
+        r"\bnotte\b",
+        r"\bsempre\b",
+        r"\bcon te\b",
+        r"\bdi\b",
+        r"\bun\b",
+        r"\buna\b",
+        r"\bil\b",
+    ],
+    "french": [
+        r"\bvie\b",
+        r"\bnuit\b",
+        r"\bcoeur\b",
+        r"\bcœur\b",
+        r"\bjamais\b",
+        r"\bencore\b",
+        r"\bne\b",
+        r"\bpas\b",
+        r"\bmon\b",
+        r"\bma\b",
+        r"\bmes\b",
+        r"\bles\b",
+        r"\bdes\b",
+        r"\bpour\b",
+        r"\btoi\b",
+        r"\bmoi\b",
+        r"\bnous\b",
+        r"\bvous\b",
+        r"\bd'",
+        r"\bau\b",
+        r"\bdu\b",
+        r"\bla\b",
+        r"\ble\b",
+        r"\bun\b",
+        r"\bune\b",
+    ],
+    "german": [
+        r"\bdu\b",
+        r"\bund\b",
+        r"\bdas\b",
+        r"\bder\b",
+        r"\bein\b",
+        r"\beine\b",
+        r"\bmein\b",
+        r"\bdein\b",
+        r"\bwir\b",
+        r"\bist\b",
+        r"\bmit\b",
+        r"\bauf\b",
+        r"\bfür\b",
+    ],
+}
+_STRONG = {reg: [re.compile(p, re.IGNORECASE) for p in pats] for reg, pats in STRONG_WORDS.items()}
+_WEAK = {reg: [re.compile(p, re.IGNORECASE) for p in pats] for reg, pats in WEAK_WORDS.items()}
+
+
+def region_from_text(name: str, artist: str = "") -> str:
+    """Guess the language of a song from its title's writing system or vocabulary."""
+    text = f"{name} {artist}"
+    for region, rx in SCRIPT_REGIONS:
+        if rx.search(text):
+            return region
+    low = name.lower()
+    best, best_key = "", (0, 1)  # (strong hits, total hits); weak-only needs at least two hits
+    for region in STRONG_WORDS:
+        strong = sum(1 for rx in _STRONG[region] if rx.search(low))
+        weak = sum(1 for rx in _WEAK[region] if rx.search(low))
+        key = (strong, strong + weak)
+        if (strong > 0 or weak >= 2) and key > best_key:
+            best, best_key = region, key
+    return best
+
+
 def region_for(genres: list[str]) -> str:
     joined = " | ".join(g.lower() for g in genres)
     if not joined:
@@ -245,6 +416,11 @@ def main() -> int:
     df["genres"] = df["artist_ids"].map(row_genres)
     df["families"] = df["genres"].map(families_for)
     df["region"] = df["genres"].map(region_for)
+    no_region = df["region"] == ""
+    df.loc[no_region, "region"] = [
+        region_from_text(str(n), str(a))
+        for n, a in zip(df.loc[no_region, "name"], df.loc[no_region, "primary_artist"], strict=True)
+    ]
     stats["rows_with_genres"] = int((df["genres"].map(len) > 0).sum())
     stats["rows_with_family"] = int((df["families"].map(len) > 0).sum())
     stats["rows_with_region"] = int((df["region"] != "").sum())

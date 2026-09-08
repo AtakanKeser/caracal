@@ -37,7 +37,16 @@ async function bootProfile(): Promise<Profile> {
   const storedId = readStoredId()
   if (storedId) {
     try {
-      return await api.getProfile(storedId)
+      const existing = await api.getProfile(storedId)
+      // Profiles created before the language preference existed: fill it in once.
+      if (!existing.locale && navigator.language) {
+        try {
+          return await api.updateProfile(existing.id, { locale: navigator.language })
+        } catch {
+          return existing
+        }
+      }
+      return existing
     } catch (err) {
       if (!isNotFound(err)) throw err
       // Unknown id (backend reset) → fall through and create a fresh one.

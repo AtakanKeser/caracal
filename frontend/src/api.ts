@@ -46,7 +46,7 @@ export function describeError(err: unknown): string {
   return 'Something went wrong'
 }
 
-type Method = 'GET' | 'POST' | 'PUT' | 'DELETE'
+type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
 interface RequestOptions {
   method?: Method
@@ -138,6 +138,10 @@ export function createProfile(name?: string, locale?: string): Promise<Profile> 
 
 export function getProfile(id: string): Promise<Profile> {
   return request<Profile>(`/profiles/${enc(id)}`)
+}
+
+export function updateProfile(id: string, body: { name?: string; locale?: string }): Promise<Profile> {
+  return request<Profile>(`/profiles/${enc(id)}`, { method: 'PATCH', body })
 }
 
 export function saveOnboarding(id: string, body: OnboardingRequest): Promise<Profile> {

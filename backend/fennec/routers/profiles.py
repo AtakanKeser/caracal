@@ -19,6 +19,7 @@ from fennec.schemas import (
     ProfileCreate,
     ProfileOut,
     ProfileStats,
+    ProfileUpdate,
     QueueItemOut,
     QueueOut,
     QueueRequest,
@@ -69,6 +70,16 @@ def create_profile(body: ProfileCreate, session: Session = SessionDep):
 
 @router.get("/{profile_id}", response_model=ProfileOut)
 def get_profile(profile: Profile = ProfileDep, session: Session = SessionDep):
+    return profile_out(profile, session)
+
+
+@router.patch("/{profile_id}", response_model=ProfileOut)
+def update_profile(body: ProfileUpdate, profile: Profile = ProfileDep, session: Session = SessionDep):
+    if body.name is not None and body.name.strip():
+        profile.name = body.name.strip()[:80]
+    if body.locale is not None and body.locale.strip():
+        profile.locale = body.locale.strip()[:16]
+    session.commit()
     return profile_out(profile, session)
 
 

@@ -120,6 +120,9 @@ class TasteProfile:
     # region / language preference: tag -> weight in (0, 1]; allow_all_regions skips the penalty
     regions: dict[str, float] = field(default_factory=dict)
     allow_all_regions: bool = False
+    # how much real listening evidence backs each region (likes, completions, seed songs); the
+    # locale alone gives none, so a cold queue mixes in global music until the listener confirms
+    region_evidence: dict[str, float] = field(default_factory=dict)
     # artist code -> affinity in [-1, 1]
     artist_affinity: dict[int, float] = field(default_factory=dict)
     recent_artists: Counter[int] = field(default_factory=Counter)
@@ -263,6 +266,7 @@ def build_profile(catalog: Catalog, session: Session, profile: Profile, recent_w
         current = regions.get(r, 0.0)
         regions[r] = float(min(1.0, max(0.0, current + votes)))
     tp.regions = {r: w for r, w in regions.items() if w > 0.05 and r in catalog.region_masks}
+    tp.region_evidence = {r: max(0.0, v) for r, v in region_votes.items() if r in catalog.region_masks}
 
     # recently played: never repeat, and rest artists heard several times in a row
     recent = (
@@ -397,14 +401,27 @@ def build_queue(
 
     picks: list[int] = []
     per_artist: dict[int, int] = {}
-    for i in cand:
-        a = int(catalog.artist_codes[i])
-        if per_artist.get(a, 0) >= max_per_artist:
-            continue
-        if picks and float(np.max(catalog.X[picks] @ catalog.X[i])) > NEAR_DUPLICATE:
-            continue
-        per_artist[a] = per_artist.get(a, 0) + 1
-        picks.append(int(i))
+    per_region: dict[str, int] = {}
+    region_caps = _region_caps(tp, size)
+    for pass_no in (0, 1):  # the second pass ignores the region quota so a steered queue still fills up
+        for i in cand:
+            if len(picks) >= size:
+                break
+            i = int(i)
+            if i in picks:
+                continue
+            a = int(catalog.artist_codes[i])
+            if per_artist.get(a, 0) >= max_per_artist:
+                continue
+            region = str(catalog.region[i])
+            if pass_no == 0 and region and per_region.get(region, 0) >= region_caps.get(region, size):
+                continue
+            if picks and float(np.max(catalog.X[picks] @ catalog.X[i])) > NEAR_DUPLICATE:
+                continue
+            per_artist[a] = per_artist.get(a, 0) + 1
+            if region:
+                per_region[region] = per_region.get(region, 0) + 1
+            picks.append(i)
         if len(picks) >= size:
             break
 
@@ -423,6 +440,21 @@ def build_queue(
         for i in picks
     ]
     return QueueResult(items, applied, relaxed, pool_size)
+
+
+REGION_QUOTA_BASE = 0.6  # share of a queue one region may take before the listener confirms it
+
+
+def _region_caps(tp: TasteProfile, size: int) -> dict[str, int]:
+    """Per-region slot limits: 60 % of the queue on locale / onboarding alone, rising to the full
+    queue as likes and completions in that region accumulate."""
+    if tp.allow_all_regions:
+        return {}
+    caps: dict[str, int] = {}
+    for r in tp.regions:
+        share = min(1.0, REGION_QUOTA_BASE + 0.2 * tp.region_evidence.get(r, 0.0))
+        caps[r] = max(1, int(round(size * share)))
+    return caps
 
 
 def _discovery_pick(

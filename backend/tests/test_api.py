@@ -17,6 +17,8 @@ def test_locale_seeds_region_preference(app_client):
         json={"locale": "ko-KR", "families": [], "decades": [], "moods": [], "seed_track_ids": []},
     )
     assert r.json()["locale"] == "ko-KR"
+    r = app_client.patch(f"/profiles/{p2['id']}", json={"locale": "de-DE"})
+    assert r.status_code == 200 and r.json()["locale"] == "de-DE" and r.json()["name"] == "Bob"
 
 
 def test_health(app_client):
