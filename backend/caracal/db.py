@@ -123,6 +123,22 @@ class PreviewLink(Base):
     unavailable: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class IntentCache(Base):
+    """Parsed chat commands, keyed by a hash of the normalised message and the prompt version.
+
+    The interpreter is a pure function of the message text, so one entry serves every listener.
+    Only the hash is stored: the sentences people type never land on disk.
+    """
+
+    __tablename__ = "intent_cache"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    intent: Mapped[dict] = mapped_column(JSON)
+    hits: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    last_hit_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 # --------------------------------------------------------------------------- engine
 
 _engine = None

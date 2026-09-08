@@ -6,18 +6,29 @@ configured), then the rule-based fallback so the app keeps working without any A
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import re
 import time
 
 from caracal.config import Settings, get_settings
 from caracal.interpreter.rules import RulesInterpreter
 from caracal.interpreter.schema import Filter, Intent
+from caracal.recommender import describe_filters
 
 log = logging.getLogger("caracal.interpreter")
 
 # after a failure the LLM is skipped for a while so every chat message does not wait on a dead API
 QUOTA_BACKOFF_S = 600.0  # auth / billing problems will not fix themselves quickly
 ERROR_BACKOFF_S = 60.0  # transient network / rate-limit errors
+
+# the rule parser has no notion of negation and drops nuance, so it may only answer on its own for
+# short sentences that mean exactly what they say
+MAX_RULE_WORDS = 6
+NEGATIONS = re.compile(
+    r"\b(not|no|without|except|isn'?t|ain'?t|don'?t|dont|never|less|instead|"
+    r"hari[cç]|d[iı][sş][iı]nda|olmasin|olmasın|istemiyorum|sevmiyorum|de[gğ]il|yok)\b"
+)
 
 
 class Interpreter:
@@ -65,13 +76,18 @@ class Interpreter:
         return self.interpret_with_source(text, allow_llm)[0]
 
     def interpret_with_source(self, text: str, allow_llm: bool = True) -> tuple[Intent, str]:
-        """Returns (intent, "llm" | "rules"); the caller can meter LLM use per plan."""
+        """Returns (intent, source) where source is "llm", "rules-fast" (the rule parser was sure
+        enough to answer on its own) or "rules" (fallback). Only "llm" costs money."""
         text = text.strip()
         if not text:
             return Intent(kind="chat", reply="Say something like “play some 80s rock” or “skip”."), "rules"
         quick = self.rules.quick_control(text)
         if quick:
             return quick, "rules"
+        if self.settings.rules_fast_path:
+            confident = self._confident_rules(text)
+            if confident is not None:
+                return _sanitise(confident), "rules-fast"
         if allow_llm and self.llm is not None and time.monotonic() >= self._llm_paused_until:
             try:
                 intent = self.llm.interpret(text)
@@ -79,6 +95,34 @@ class Interpreter:
             except Exception as exc:  # network, auth, schema … fall back, never break playback
                 self._pause_llm(exc)
         return _sanitise(self.rules.interpret(text)), "rules"
+
+    def _confident_rules(self, text: str) -> Intent | None:
+        """A rule parse trustworthy enough to skip the model: a short sentence, no negation, and
+        the parser actually recognised something (a genre, an era, a mood or a named song).
+
+        The reply is built from the filters instead of the model's sentence, so it stays honest
+        about what was understood; it is plainer, and in English whatever the user wrote.
+        """
+        low = text.lower()
+        if len(low.split()) > MAX_RULE_WORDS or NEGATIONS.search(low):
+            return None
+        intent = self.rules.interpret(text)
+        if intent.kind == "play" and intent.query:
+            return intent
+        if intent.kind != "recommend" or not intent.filters:
+            return None  # "chat" means the parser gave up; controls already went through quick_control
+        label = describe_filters([f.model_dump() for f in intent.filters]).replace(" · ", ", ")
+        intent.reply = f"{label.capitalize()} coming up."
+        return intent
+
+    @property
+    def cache_version(self) -> str:
+        """Identifies the model and prompt behind a cached intent. Change either and the old
+        entries simply stop matching, so there is nothing to migrate or purge."""
+        if self.llm is None:
+            return ""
+        raw = f"{self.llm.name}:{getattr(self.llm, 'model', '')}:{getattr(self.llm, 'system', '')}"
+        return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
     @property
     def llm_available(self) -> bool:

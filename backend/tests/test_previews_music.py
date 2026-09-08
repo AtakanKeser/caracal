@@ -100,9 +100,10 @@ def test_free_plan_meters_llm_commands(app_client, monkeypatch):
         p = app_client.post("/profiles", json={"name": "Meter"}).json()
         assert p["plan"] == {"name": "free", "llm_limit_per_day": 2, "llm_remaining_today": 2}
         replies = []
-        for _ in range(3):
+        for i in range(3):
+            # distinct messages: repeating one would be served from the intent cache for free
             r = app_client.post(
-                f"/profiles/{p['id']}/command", json={"message": "something long enough to skip the fast path"}
+                f"/profiles/{p['id']}/command", json={"message": f"something long enough to skip the fast path {i}"}
             ).json()
             replies.append((r["intent"]["reply"], r["intent"]["llm_remaining_today"]))
         assert replies[0] == ("from the llm", 1) and replies[1] == ("from the llm", 0)

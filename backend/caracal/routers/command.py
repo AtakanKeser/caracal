@@ -6,6 +6,7 @@ import numpy as np
 from fastapi import APIRouter
 from sqlalchemy.orm import Session
 
+from caracal import intent_cache
 from caracal.catalog import Catalog
 from caracal.config import get_settings
 from caracal.db import Profile
@@ -18,6 +19,19 @@ from caracal.schemas import CommandIn, CommandOut, IntentOut, QueueItemOut, Queu
 router = APIRouter(prefix="/profiles", tags=["command"])
 
 
+def _provider_label(interpreter: Interpreter, source: str) -> str:
+    """What answered this message, for the client's debug line."""
+    if source == "cache":
+        return "cache"
+    if source == "llm":
+        return interpreter.provider
+    if not interpreter.llm_available:
+        return interpreter.provider  # no key configured, or the model is paused after an error
+    if source == "rules-fast":
+        return "rules (fast path)"
+    return "rules (daily budget used)"
+
+
 @router.post("/{profile_id}/command", response_model=CommandOut)
 def command(
     body: CommandIn,
@@ -27,7 +41,16 @@ def command(
     interpreter: Interpreter = InterpreterDep,
 ):
     budget = llm_budget_left(profile)
-    intent, source = interpreter.interpret_with_source(body.message, allow_llm=budget is None or budget > 0)
+    # a message somebody already asked is answered from the cache: no tokens, no waiting, and it
+    # keeps working while the model is paused or the listener's daily budget is spent
+    key = intent_cache.key_for(body.message, interpreter.cache_version) if interpreter.llm is not None else None
+    cached = intent_cache.load(session, key) if key else None
+    if cached is not None:
+        intent, source = cached, "cache"
+    else:
+        intent, source = interpreter.interpret_with_source(body.message, allow_llm=budget is None or budget > 0)
+        if source == "llm" and key:
+            intent_cache.store(session, key, intent)
     if source == "llm" and budget is not None:
         charge_llm_use(profile)
         session.commit()
@@ -39,7 +62,7 @@ def command(
         reply=intent.reply,
         filters=filters,
         query=intent.query,
-        provider=interpreter.provider if source == "llm" or not interpreter.llm_available else "rules (daily budget used)",
+        provider=_provider_label(interpreter, source),
         llm_remaining_today=budget if interpreter.llm is not None else None,
     )
     size = get_settings().queue_size

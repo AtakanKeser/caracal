@@ -111,6 +111,7 @@ required: without keys the rule-based interpreter and yt-dlp search are used.
 | `APPLE_AFFILIATE_TOKEN` | appended to Apple Music links |
 | `GOOGLE_CLIENT_ID`, `SESSION_SECRET` | Sign in with Google and the session tokens it issues |
 | `FREE_LLM_COMMANDS_PER_DAY` | daily language-model chat budget of the free plan |
+| `RULES_FAST_PATH` | answer short, unambiguous commands from the rule parser instead of the model (default on) |
 | `INTERPRETER`, `YOUTUBE_RESOLVER` | force a provider: `rules`, `anthropic`, `openai` / `data_api`, `ytdlp` |
 | `QUEUE_SIZE`, `MAX_PER_ARTIST_IN_QUEUE`, `RECENT_PLAY_WINDOW` | recommendation knobs |
 

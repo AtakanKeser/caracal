@@ -58,6 +58,9 @@ class Settings(BaseSettings):
 
     # plans
     free_llm_commands_per_day: int = 40  # after this the free plan falls back to the rule interpreter
+    # answer short, unambiguous commands ("sad 90s rock") from the rule parser instead of the model:
+    # free and instant, at the cost of a plainer reply sentence
+    rules_fast_path: bool = True
 
     # recommendation
     queue_size: int = 8
