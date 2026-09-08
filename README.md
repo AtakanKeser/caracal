@@ -1,7 +1,7 @@
 # Caracal
 
 A conversational music DJ. Tell it what you feel like ("sad 90s hip hop", "play Bohemian Rhapsody",
-"something energetic for the gym, nothing explicit"), it builds a queue from a 222k-track catalog,
+"something energetic for the gym, nothing explicit"), it builds a queue from a 2.2-million-track catalog,
 learns from what you like, skip and finish, and plays it.
 
 **Sound sources are tiered.** The free tier plays 30-second previews from Apple's public
@@ -29,15 +29,21 @@ frontend (React + Vite)                     backend (FastAPI, Python 3.12)
                                                   │             │            │
                                      catalog.parquet     SQLite (profiles,   iTunes Search API,
                                      + features.npy      feedback, plays,    YouTube Data API
-                                     222k tracks,        media caches)       or yt-dlp, MusicKit
+                                     2.2M tracks,        media caches)       or yt-dlp, MusicKit
                                      numpy cosine kNN
 ```
 
-- **Catalog** ([`backend/scripts/build_catalog.py`](backend/scripts/build_catalog.py)): the Kaggle
-  "Spotify 1921–2020" audio-feature dataset, cleaned (the old pipeline had divided six features
-  by 1000), de-duplicated, and enriched with artist genres folded into 20 coarse families.
-  Nine standardized audio features form a unit vector per track; similarity is a single
-  matrix product over the whole catalog (~20 ms).
+- **Catalog** ([`backend/scripts/build_catalog.py`](backend/scripts/build_catalog.py)): three public sources merged
+  into about 2.2 million tracks: the original 256k-track Kaggle set (release dates, popularity;
+  its old pipeline had divided six features by 1000, fixed here), a 2.36M-track audio-feature set
+  and a 114k-track set with genre labels, both fetched from the Hugging Face Hub without an
+  account by `scripts/fetch_sources.py`. Duplicates and re-releases are folded, artist genres
+  are propagated by artist name into 20 coarse families, and every track gets a language /
+  region tag from its genres or the title's script and vocabulary. Nine standardized audio
+  features form a unit vector per track; similarity is a single matrix product over the whole
+  catalog (~50 ms). Text search runs on a SQLite FTS5 index with diacritic folding, so
+  "gulumse" finds "Gülümse". Tracks with full metadata (year, popularity) get a small bonus in
+  recommendation, so the long tail enriches similarity search without flooding cold starts.
 - **Taste profile** ([`backend/caracal/recommender.py`](backend/caracal/recommender.py)): likes, completions,
   skips (weighed by how far the listener got) and dislikes become positive and negative
   vectors, weighted by recency; explicit verdicts always outrank implicit ones. Onboarding
@@ -84,7 +90,8 @@ Requirements: [uv](https://docs.astral.sh/uv/), Node 20+, and the raw data in `d
 # 1. backend
 cd backend
 uv sync                                     # installs Python 3.12 + dependencies
-uv run python scripts/build_catalog.py      # ~10 s → data/catalog.parquet, features.npy
+uv run python scripts/fetch_sources.py      # ~200 MB of public datasets → data/raw/
+uv run python scripts/build_catalog.py      # ~100 s → data/catalog.parquet, features.npy, search.sqlite
 uv run uvicorn caracal.main:app --reload --port 8010
 
 # 2. frontend (second terminal)

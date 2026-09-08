@@ -1,14 +1,18 @@
-"""In-memory track catalog: metadata lookup, text search, rule filters, vector similarity.
+"""In-memory track catalog: metadata lookup, full-text search, rule filters, vector similarity.
 
-The catalog is built once by scripts/build_catalog.py and loaded at startup. All heavy
-operations are vectorised over numpy arrays so a full scan of ~250k tracks stays in the
-low-millisecond range.
+The catalog is built once by scripts/build_catalog.py and loaded at startup. Metadata lives in
+compact numpy / pandas columns (list-valued fields are joined with a unit separator), genre
+families are bit flags, text search goes through a SQLite FTS5 index and every heavy operation
+is vectorised so a full scan of ~2.4M tracks stays within tens of milliseconds.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import sqlite3
+import threading
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -16,6 +20,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from rapidfuzz import fuzz, process
+
+SEP = "\x1f"
 
 # words users type -> catalog family names (see scripts/build_catalog.py FAMILY_PATTERNS)
 FAMILY_ALIASES: dict[str, str] = {
@@ -83,6 +89,20 @@ NUMERIC_FEATURES = {
     "duration_ms",
 }
 
+FUZZY_CORE = 150_000  # fuzzy (typo) search runs over the most popular tracks only
+_FOLD_TABLE = str.maketrans({"ı": "i", "ø": "o", "ł": "l", "đ": "d", "ß": "ss", "æ": "ae", "œ": "oe", "þ": "th"})
+
+
+def fold(text: str) -> str:
+    """Search folding shared with the build script: lower-case, no diacritics, ı→i etc."""
+    t = unicodedata.normalize("NFKD", text).lower()
+    t = "".join(ch for ch in t if not unicodedata.combining(ch))
+    return t.translate(_FOLD_TABLE)
+
+
+def _fts_phrase(text: str) -> str:
+    return '"' + fold(text).replace('"', '""') + '"'
+
 
 @dataclass(slots=True)
 class Track:
@@ -98,6 +118,7 @@ class Track:
     families: list[str]
     features: dict[str, float]
     region: str | None = None
+    known: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -119,10 +140,14 @@ class Track:
 def _as_list(v: Any) -> list[str]:
     if v is None:
         return []
+    if isinstance(v, str):
+        return [p for p in v.split(SEP) if p] if v else []
     if isinstance(v, np.ndarray):
         return [str(x) for x in v.tolist()]
     if isinstance(v, list):
         return [str(x) for x in v]
+    if isinstance(v, float) and np.isnan(v):
+        return []
     return [str(v)]
 
 
@@ -148,8 +173,11 @@ class Catalog:
         self.popularity: np.ndarray = self.df["popularity"].to_numpy(dtype="float32")
         self.pop_norm: np.ndarray = self.popularity / 100.0
         self.explicit: np.ndarray = self.df["explicit"].to_numpy(dtype=bool)
-        self.artist_lower: np.ndarray = self.df["primary_artist"].str.lower().to_numpy()
-        self.artist_codes: np.ndarray = pd.factorize(self.df["primary_artist"].str.lower())[0]
+        self.known: np.ndarray = self.df["known"].to_numpy(dtype=bool) if "known" in self.df.columns else np.ones(n, dtype=bool)
+        artist_lower = self.df["primary_artist"].astype(str).str.lower()
+        self.artist_lower: np.ndarray = artist_lower.to_numpy()
+        self.artist_codes: np.ndarray = pd.factorize(artist_lower)[0]
+        self.n_artist_codes: int = int(self.artist_codes.max()) + 1 if n else 0
 
         # per-feature raw columns for rule filters
         self._cols: dict[str, np.ndarray] = {f: self.df[f].to_numpy(dtype="float32") for f in self.feature_names}
@@ -157,29 +185,72 @@ class Catalog:
         self._cols["year"] = self.year.astype("float32")
         self._cols["duration_ms"] = self.df["duration_ms"].to_numpy(dtype="float32")
 
-        self.family_masks: dict[str, np.ndarray] = {fam: np.zeros(n, dtype=bool) for fam in self.families}
-        for i, fams in enumerate(self.df["families"].tolist()):
-            for fam in _as_list(fams):
-                m = self.family_masks.get(fam)
-                if m is not None:
-                    m[i] = True
-        self.has_family: np.ndarray = np.zeros(n, dtype=bool)
-        for m in self.family_masks.values():
-            self.has_family |= m
-        self.genres_text: pd.Series = self.df["genres"].map(lambda g: " | ".join(_as_list(g)).lower())
-        self._search_text: list[str] = (self.df["name"].str.lower() + " - " + self.df["primary_artist"].str.lower()).tolist()
-        self._search_series = pd.Series(self._search_text)
-        self._genre_cache: dict[str, np.ndarray] = {}
-        self.n_artist_codes: int = int(self.artist_codes.max()) + 1 if n else 0
-        self._families_list: list[list[str]] = [_as_list(f) for f in self.df["families"].tolist()]
+        # genre families as bit flags (bit i = self.families[i]); older / fixture parquets carry lists
+        if "family_bits" in self.df.columns:
+            self._family_bits: np.ndarray = self.df["family_bits"].to_numpy(dtype="int32")
+        else:
+            bits = np.zeros(n, dtype="int32")
+            index = {fam: i for i, fam in enumerate(self.families)}
+            for row, fams in enumerate(self.df["families"].tolist()):
+                for fam in _as_list(fams):
+                    if fam in index:
+                        bits[row] |= 1 << index[fam]
+            self._family_bits = bits
+        self.family_masks: dict[str, np.ndarray] = {
+            fam: ((self._family_bits >> i) & 1).astype(bool) for i, fam in enumerate(self.families)
+        }
+        self.has_family: np.ndarray = self._family_bits != 0
 
-        # language / region tag per track ("" = global mainstream); built by scripts/build_catalog.py
+        # language / region tag per track ("" = global mainstream)
         if "region" in self.df.columns:
             self.region: np.ndarray = self.df["region"].fillna("").astype(str).to_numpy(dtype=object)
         else:
             self.region = np.full(n, "", dtype=object)
+        codes, uniques = pd.factorize(pd.Series(self.region))
         self.has_region: np.ndarray = self.region != ""
-        self.region_masks: dict[str, np.ndarray] = {str(r): self.region == r for r in np.unique(self.region) if r}
+        self.region_masks: dict[str, np.ndarray] = {str(r): codes == k for k, r in enumerate(uniques) if r}
+
+        # text search: SQLite FTS5 (built by the build script; fixtures get an in-memory index)
+        self._fts_lock = threading.Lock()
+        fts_path = data_dir / "search.sqlite"
+        if fts_path.exists():
+            self._fts = sqlite3.connect(f"file:{fts_path}?mode=ro", uri=True, check_same_thread=False)
+        else:
+            self._fts = self._build_memory_fts()
+        core = np.argsort(-self.popularity, kind="stable")[:FUZZY_CORE]
+        self._fuzzy_idx: np.ndarray = core
+        self._fuzzy_text: list[str] = [self._search_text(int(i)) for i in core]
+        self._genre_cache: dict[str, np.ndarray] = {}
+
+    # ------------------------------------------------------------------ text helpers
+    def _search_text(self, i: int) -> str:
+        return fold(f"{self.df['name'].iat[i]} - {self.df['primary_artist'].iat[i]}")
+
+    def _build_memory_fts(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(":memory:", check_same_thread=False)
+        conn.execute(
+            "CREATE VIRTUAL TABLE tracks USING fts5(name, artist, genres, content='', tokenize='unicode61 remove_diacritics 2')"
+        )
+        genres_col = self.df["genres"].tolist()
+        artists_col = self.df["artists"].tolist()
+        names = self.df["name"].tolist()
+        rows = (
+            (i, fold(str(names[i])), fold(" ".join(_as_list(artists_col[i]))), fold(" | ".join(_as_list(genres_col[i]))))
+            for i in range(self.size)
+        )
+        conn.executemany("INSERT INTO tracks(rowid, name, artist, genres) VALUES (?, ?, ?, ?)", rows)
+        conn.commit()
+        return conn
+
+    def _fts_rows(self, expr: str, limit: int) -> np.ndarray:
+        try:
+            with self._fts_lock:
+                rows = self._fts.execute(
+                    "SELECT rowid FROM tracks WHERE tracks MATCH ? ORDER BY bm25(tracks) LIMIT ?", (expr, limit)
+                ).fetchall()
+        except sqlite3.OperationalError:
+            return np.asarray([], dtype="int64")
+        return np.asarray([r[0] for r in rows], dtype="int64")
 
     # ------------------------------------------------------------------ lookup
     def get(self, track_id: str) -> Track | None:
@@ -198,13 +269,15 @@ class Catalog:
             duration_ms=int(r["duration_ms"]),
             explicit=bool(r["explicit"]),
             genres=_as_list(r["genres"]),
-            families=_as_list(r["families"]),
+            families=self.families_at(i),
             features={f: round(float(r[f]), 4) for f in self.feature_names},
             region=str(self.region[i]) or None,
+            known=bool(self.known[i]),
         )
 
     def families_at(self, i: int) -> list[str]:
-        return self._families_list[i]
+        bits = int(self._family_bits[i])
+        return [fam for k, fam in enumerate(self.families) if bits & (1 << k)]
 
     def tracks_at(self, idx: np.ndarray | list[int]) -> list[Track]:
         return [self.track_at(int(i)) for i in idx]
@@ -214,29 +287,25 @@ class Catalog:
 
     # ------------------------------------------------------------------ search
     def search(self, query: str, limit: int = 10) -> list[Track]:
-        """Name / artist search: exact token match first, fuzzy fallbacks for typos."""
-        q = query.strip().lower()
+        """Name / artist search: FTS prefix match on every word first, fuzzy fallbacks for typos."""
+        q = fold(query.strip())
         if not q:
             return []
-        tokens = [t for t in re.split(r"\s+", q) if t]
+        tokens = [t for t in re.split(r"[^\w']+", q) if t]
         meaningful = [t for t in tokens if t not in SEARCH_STOPWORDS] or tokens
         q_clean = " ".join(meaningful)
-
-        mask = np.ones(self.size, dtype=bool)
-        for tok in meaningful:
-            mask &= self._search_series.str.contains(re.escape(tok), regex=True).to_numpy()
-        cand = np.flatnonzero(mask)
+        expr = " ".join('"' + t.replace('"', '""') + '"*' for t in meaningful)
+        cand = self._fts_rows(expr, max(300, limit * 30))
         if len(cand) == 0:
-            # whole-catalog fuzzy match: token-set ratio survives word order / extra words, WRatio typos
-            hits = process.extract(q_clean, self._search_text, scorer=fuzz.token_set_ratio, limit=limit * 3, score_cutoff=70)
+            hits = process.extract(q_clean, self._fuzzy_text, scorer=fuzz.token_set_ratio, limit=limit * 3, score_cutoff=70)
             if not hits:
-                hits = process.extract(q_clean, self._search_text, scorer=fuzz.WRatio, limit=limit * 3, score_cutoff=85)
-            cand = np.asarray([h[2] for h in hits], dtype="int64")
+                hits = process.extract(q_clean, self._fuzzy_text, scorer=fuzz.WRatio, limit=limit * 3, score_cutoff=85)
+            cand = np.asarray([self._fuzzy_idx[h[2]] for h in hits], dtype="int64")
             if len(cand) == 0:
                 return []
-        # rank: how completely the query is covered, then popularity
-        scores = np.asarray([fuzz.token_set_ratio(q_clean, self._search_text[i]) for i in cand], dtype="float32")
-        order = np.lexsort((-self.popularity[cand], -scores))
+        # rank: how completely the query is covered, then popularity, then curated metadata
+        scores = np.asarray([fuzz.token_set_ratio(q_clean, self._search_text(int(i))) for i in cand], dtype="float32")
+        order = np.lexsort((-self.known[cand].astype("int8"), -self.popularity[cand], -scores))
         return self.tracks_at(cand[order][:limit])
 
     def artist_mask(self, artist: str) -> np.ndarray:
@@ -244,7 +313,10 @@ class Catalog:
         exact = self.artist_lower == a
         if exact.any():
             return exact
-        return self._search_series.str.contains(re.escape(a), regex=True).to_numpy()
+        mask = np.zeros(self.size, dtype=bool)
+        rows = self._fts_rows(f"artist:{_fts_phrase(a)}", 200_000)
+        mask[rows] = True
+        return mask
 
     # ------------------------------------------------------------------ filters
     def resolve_family(self, word: str) -> str | None:
@@ -259,7 +331,7 @@ class Catalog:
         return None
 
     def genre_mask(self, word: str) -> np.ndarray:
-        """Boolean mask of tracks matching a genre word (family name, alias, or raw genre substring)."""
+        """Boolean mask of tracks matching a genre word (family name, alias, or a genre token/phrase)."""
         fam = self.resolve_family(word)
         if fam is not None:
             return self.family_masks[fam]
@@ -268,7 +340,9 @@ class Catalog:
             return np.zeros(self.size, dtype=bool)
         cached = self._genre_cache.get(w)
         if cached is None:
-            cached = self.genres_text.str.contains(re.escape(w), regex=True).to_numpy()
+            cached = np.zeros(self.size, dtype=bool)
+            rows = self._fts_rows(f"genres:{_fts_phrase(w)}", 1_000_000)
+            cached[rows] = True
             if len(self._genre_cache) > 256:
                 self._genre_cache.clear()
             self._genre_cache[w] = cached

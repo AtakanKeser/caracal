@@ -1,15 +1,19 @@
-"""Build the recommendation catalog from the legacy Kaggle-derived CSV.
+"""Build the recommendation catalog from several public sources.
 
-Inputs (relative to the repository root, overridable with flags):
-  data/raw/cleaned_tracks.csv       256k tracks with Spotify audio features
-  data/raw/add_genres_state.json    partial artist-genre crawl from the old project
+Inputs (repository-relative, overridable with flags; the last two are optional and come from
+`scripts/fetch_sources.py`):
+  data/raw/cleaned_tracks.csv         256k tracks with Spotify audio features, release dates,
+                                      popularity (the original project's data)
+  data/raw/add_genres_state.json      partial artist-genre crawl from the old project
+  data/raw/spotify_2m.parquet         2.36M tracks with audio features (no year / popularity)
+  data/raw/spotify_114k_genres.csv    114k tracks with a genre label and popularity
 
 Outputs:
-  data/catalog.parquet   one row per track: cleaned metadata, genres, families,
-                         raw audio features (for filters)
-  data/features.npy      float32 matrix, standardized + L2-normalized audio
-                         features, row-aligned with the parquet
-  data/catalog_meta.json feature names, means/stds, family list, build stats
+  data/catalog.parquet    one row per track: compact metadata, genres, family bits, region,
+                          raw audio features (for filters)
+  data/features.npy       float32 matrix, standardized + L2-normalized audio features
+  data/search.sqlite      SQLite FTS5 index over name / artist / genres (rowid = catalog index)
+  data/catalog_meta.json  feature names, means/stds, family list, build stats
 
 Run:  uv run python scripts/build_catalog.py
 """
@@ -20,16 +24,19 @@ import argparse
 import ast
 import json
 import re
+import sqlite3
 import sys
+import time
+import unicodedata
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[2]
-RAW_CSV = ROOT / "data" / "raw" / "cleaned_tracks.csv"
-RAW_GENRES = ROOT / "data" / "raw" / "add_genres_state.json"
+RAW = ROOT / "data" / "raw"
 OUT_DIR = ROOT / "data"
+SEP = "\x1f"  # joins list-valued columns inside the parquet (unit separator, never in names)
 
 # Columns the old cleaning step accidentally divided by 1000. They must live in [0, 1].
 SCALE_FIX = ["danceability", "energy", "valence", "acousticness", "speechiness", "liveness"]
@@ -48,14 +55,14 @@ SIMILARITY_FEATURES = [
 ]
 
 # Coarse genre families shown in onboarding and used by the interpreter.
-# Each family matches if any of its patterns matches a Spotify artist genre string.
+# Each family matches if any of its patterns matches a genre string.
 FAMILY_PATTERNS: dict[str, list[str]] = {
-    "pop": [r"\bpop\b", r"synthpop", r"britpop", r"electropop", r"europop", r"dance pop"],
-    "rock": [r"\brock\b", r"grunge", r"shoegaze", r"post-rock", r"new wave"],
-    "metal": [r"metal", r"metalcore", r"deathcore", r"thrash", r"doom"],
+    "pop": [r"\bpop\b", r"synthpop", r"britpop", r"electropop", r"europop", r"dance pop", r"\bpop-", r"k-pop", r"j-pop"],
+    "rock": [r"\brock\b", r"grunge", r"shoegaze", r"post-rock", r"new wave", r"rock-", r"alt-rock", r"psych-rock", r"punk-rock"],
+    "metal": [r"metal", r"metalcore", r"deathcore", r"thrash", r"doom", r"grindcore"],
     # "rap metal" / "rap rock" belong to metal / rock, not hip hop
-    "hip hop": [r"hip hop", r"\brap\b(?! metal| rock)", r"\btrap\b(?! metal)", r"drill", r"grime", r"boom bap"],
-    "r&b / soul": [r"r&b", r"\bsoul\b", r"neo soul", r"quiet storm", r"motown"],
+    "hip hop": [r"hip hop", r"hip-hop", r"\brap\b(?! metal| rock)", r"\btrap\b(?! metal)", r"drill", r"grime", r"boom bap"],
+    "r&b / soul": [r"r&b", r"r-n-b", r"\bsoul\b", r"neo soul", r"quiet storm", r"motown"],
     "electronic": [
         r"\bedm\b",
         r"house",
@@ -64,32 +71,79 @@ FAMILY_PATTERNS: dict[str, list[str]] = {
         r"electro",
         r"dubstep",
         r"drum and bass",
+        r"drum-and-bass",
         r"\bidm\b",
         r"electronic",
         r"big room",
         r"eurodance",
+        r"breakbeat",
+        r"garage",
+        r"hardstyle",
+        r"minimal-techno",
+        r"detroit-techno",
+        r"chicago-house",
+        r"deep-house",
+        r"progressive-house",
+        r"trip-hop",
+        r"\bdance\b",
+        r"club",
     ],
-    "jazz": [r"jazz", r"bebop", r"swing", r"big band", r"bossa nova"],
+    "jazz": [r"jazz", r"bebop", r"swing", r"big band", r"bossa nova", r"bossanova"],
     "blues": [r"blues"],
-    "classical": [r"classical", r"baroque", r"orchestra", r"opera", r"romantic era", r"chamber"],
-    "country": [r"country", r"bluegrass", r"honky tonk"],
-    "folk / acoustic": [r"\bfolk\b", r"singer-songwriter", r"americana", r"acoustic"],
-    "indie / alternative": [r"indie", r"alternative", r"lo-fi indie"],
+    "classical": [r"classical", r"baroque", r"orchestra", r"opera", r"romantic era", r"chamber", r"piano"],
+    "country": [r"country", r"bluegrass", r"honky tonk", r"honky-tonk"],
+    "folk / acoustic": [r"\bfolk\b", r"singer-songwriter", r"americana", r"acoustic", r"songwriter"],
+    "indie / alternative": [r"indie", r"alternative", r"lo-fi indie", r"\balt-"],
     "punk": [r"punk", r"hardcore", r"\bemo\b", r"\bska\b"],
-    "latin": [r"latin", r"reggaeton", r"salsa", r"bachata", r"cumbia", r"mariachi", r"tango", r"flamenco"],
+    "latin": [
+        r"latin",
+        r"reggaeton",
+        r"salsa",
+        r"bachata",
+        r"cumbia",
+        r"mariachi",
+        r"tango",
+        r"flamenco",
+        r"samba",
+        r"forro",
+        r"sertanejo",
+        r"pagode",
+        r"mpb",
+        r"brazil",
+        r"spanish",
+    ],
     "reggae": [r"reggae", r"dancehall", r"\bdub\b"],
     "turkish": [r"turkish", r"arabesk", r"anadolu", r"turkce"],
-    "world": [r"afrobeat", r"afropop", r"k-pop", r"j-pop", r"bollywood", r"arab", r"fado", r"celtic", r"desi"],
-    "soundtrack": [r"soundtrack", r"\bscore\b", r"disney", r"broadway", r"musical"],
-    "funk / disco": [r"funk", r"disco", r"boogie"],
-    "chill / lo-fi": [r"lo-fi", r"lofi", r"chillhop", r"ambient", r"chillwave", r"downtempo"],
+    "world": [
+        r"afrobeat",
+        r"afropop",
+        r"k-pop",
+        r"j-pop",
+        r"bollywood",
+        r"arab",
+        r"fado",
+        r"celtic",
+        r"desi",
+        r"j-idol",
+        r"j-dance",
+        r"mandopop",
+        r"cantopop",
+        r"malay",
+        r"indian",
+        r"iranian",
+        r"french",
+        r"german",
+        r"swedish",
+        r"world-music",
+    ],
+    "soundtrack": [r"soundtrack", r"\bscore\b", r"disney", r"broadway", r"musical", r"show-tunes", r"anime", r"\bost\b"],
+    "funk / disco": [r"funk", r"disco", r"boogie", r"groove"],
+    "chill / lo-fi": [r"lo-fi", r"lofi", r"chillhop", r"ambient", r"chillwave", r"downtempo", r"\bchill\b", r"sleep", r"study"],
 }
-
 _COMPILED = {fam: re.compile("|".join(pats)) for fam, pats in FAMILY_PATTERNS.items()}
 
-# Language / region of a track, again from the artist genre strings. Order matters: the first
-# matching region wins, so specific markers come before broad ones. Tracks with no match are the
-# global (mostly anglophone) mainstream and get an empty tag.
+# Language / region of a track from genre strings. Order matters: specific markers before broad
+# ones; the first matching region wins. No match = global (mostly anglophone) mainstream.
 REGION_PATTERNS: list[tuple[str, str]] = [
     ("turkish", r"turkish|arabesk|anadolu|turkce|türk"),
     ("brazilian", r"brazil|brasil|\bmpb\b|sertanejo|pagode|samba|forr[oó]|bossa nova|\baxe\b|funk carioca|brega|piseiro"),
@@ -103,12 +157,13 @@ REGION_PATTERNS: list[tuple[str, str]] = [
     ("french", r"french|chanson|fran[cç]ais|qu[eé]b[eé]c"),
     ("german", r"german|deutsch|schlager|austrian|\bswiss\b|neue deutsche"),
     ("italian", r"italian|\bitalo\b|napoletan"),
-    ("japanese", r"japanese|j-pop|j-rock|j-rap|anime|shibuya|city pop|vocaloid|\benka\b|japan"),
+    ("japanese", r"japanese|j-pop|j-rock|j-rap|j-idol|j-dance|anime|shibuya|city pop|vocaloid|\benka\b|japan"),
     ("korean", r"korean|k-pop|k-rap|k-indie|k-rock|korea"),
     ("chinese", r"chinese|mandopop|cantopop|c-pop|taiwan|hong kong|mandarin|cantonese|hokkien"),
     (
         "indian",
-        r"indian|bollywood|\bdesi\b|hindi|punjabi|tamil|telugu|filmi|bhangra|kannada|malayalam|marathi|bengali|sufi|ghazal|carnatic|hindustani",
+        r"indian|bollywood|\bdesi\b|hindi|punjabi|tamil|telugu|filmi|bhangra|kannada|malayalam|marathi|bengali|"
+        r"sufi|ghazal|carnatic|hindustani",
     ),
     ("filipino", r"filipino|pinoy|\bopm\b|tagalog|philippin"),
     ("indonesian", r"indonesian|malaysian|\bmalay\b|dangdut"),
@@ -116,14 +171,15 @@ REGION_PATTERNS: list[tuple[str, str]] = [
     ("vietnamese", r"vietnam|v-pop"),
     (
         "arabic",
-        r"\barab|egyptian|lebanese|khaleeji|moroccan|algerian|\brai\b|tunisian|iraqi|syrian|palestinian|jordanian|kuwaiti|saudi",
+        r"\barab|egyptian|lebanese|khaleeji|moroccan|algerian|\brai\b|tunisian|iraqi|syrian|palestinian|jordanian|"
+        r"kuwaiti|saudi",
     ),
     ("persian", r"persian|iranian"),
     ("hebrew", r"israeli|hebrew|mizrahi"),
-    ("russian", r"russian|ukrainian|belarus|soviet|russelåter"),
+    ("russian", r"russian|ukrainian|belarus|soviet"),
     ("polish", r"polish|polska|disco polo"),
     ("dutch", r"\bdutch\b|nederpop|belgian|flemish|levenslied"),
-    ("swedish", r"swedish|swedish|svensk"),
+    ("swedish", r"swedish|svensk"),
     ("norwegian", r"norwegian|norsk"),
     ("danish", r"danish|dansk"),
     ("finnish", r"finnish|suomi|iskelm"),
@@ -142,19 +198,18 @@ REGION_PATTERNS: list[tuple[str, str]] = [
 ]
 _REGION_COMPILED = [(name, re.compile(pat)) for name, pat in REGION_PATTERNS]
 
-
 # Writing system of the song title (for tracks whose artist has no genre data).
-SCRIPT_REGIONS: list[tuple[str, re.Pattern[str]]] = [
-    ("japanese", re.compile(r"[\u3040-\u30ff]")),
-    ("korean", re.compile(r"[\uac00-\ud7af]")),
-    ("chinese", re.compile(r"[\u4e00-\u9fff]")),
-    ("russian", re.compile(r"[\u0400-\u04ff]")),
-    ("greek", re.compile(r"[\u0370-\u03ff]")),
-    ("arabic", re.compile(r"[\u0600-\u06ff]")),
-    ("hebrew", re.compile(r"[\u0590-\u05ff]")),
-    ("thai", re.compile(r"[\u0e00-\u0e7f]")),
-    ("indian", re.compile(r"[\u0900-\u0dff]")),
-    ("turkish", re.compile(r"[şğıİ]")),
+SCRIPT_REGIONS: list[tuple[str, str]] = [
+    ("japanese", r"[぀-ヿ]"),
+    ("korean", r"[가-힯]"),
+    ("chinese", r"[一-鿿]"),
+    ("russian", r"[Ѐ-ӿ]"),
+    ("greek", r"[Ͱ-Ͽ]"),
+    ("arabic", r"[؀-ۿ]"),
+    ("hebrew", r"[֐-׿]"),
+    ("thai", r"[฀-๿]"),
+    ("indian", r"[ऀ-෿]"),
+    ("turkish", r"[şğıİ]"),
 ]
 # Vocabulary per language. One STRONG marker is enough on its own; WEAK words need two hits.
 STRONG_WORDS: dict[str, list[str]] = {
@@ -293,25 +348,47 @@ WEAK_WORDS: dict[str, list[str]] = {
         r"\bfür\b",
     ],
 }
-_STRONG = {reg: [re.compile(p, re.IGNORECASE) for p in pats] for reg, pats in STRONG_WORDS.items()}
-_WEAK = {reg: [re.compile(p, re.IGNORECASE) for p in pats] for reg, pats in WEAK_WORDS.items()}
+_STRONG_RX = {reg: re.compile("|".join(pats), re.IGNORECASE) for reg, pats in STRONG_WORDS.items()}
+_WEAK_RX = {reg: re.compile("|".join(pats), re.IGNORECASE) for reg, pats in WEAK_WORDS.items()}
+_LANGS = list(STRONG_WORDS)
+_FOLD_TABLE = str.maketrans({"ı": "i", "ø": "o", "ł": "l", "đ": "d", "ß": "ss", "æ": "ae", "œ": "oe", "þ": "th"})
 
 
-def region_from_text(name: str, artist: str = "") -> str:
-    """Guess the language of a song from its title's writing system or vocabulary."""
-    text = f"{name} {artist}"
-    for region, rx in SCRIPT_REGIONS:
-        if rx.search(text):
-            return region
-    low = name.lower()
-    best, best_key = "", (0, 1)  # (strong hits, total hits); weak-only needs at least two hits
-    for region in STRONG_WORDS:
-        strong = sum(1 for rx in _STRONG[region] if rx.search(low))
-        weak = sum(1 for rx in _WEAK[region] if rx.search(low))
-        key = (strong, strong + weak)
-        if (strong > 0 or weak >= 2) and key > best_key:
-            best, best_key = region, key
-    return best
+def fold(text: str) -> str:
+    """Search folding (shared with caracal.catalog): lower-case, no diacritics, ı→i etc."""
+    t = unicodedata.normalize("NFKD", text).lower()
+    t = "".join(ch for ch in t if not unicodedata.combining(ch))
+    return t.translate(_FOLD_TABLE)
+
+
+# ----------------------------------------------------------------------------- helpers
+
+
+def parse_list(cell: object) -> list[str]:
+    """The sources store lists as Python literals, e.g. "['A', 'B']"; the 114k set uses 'A;B'."""
+    if isinstance(cell, (list, tuple, np.ndarray)):
+        return [str(x) for x in cell]
+    if not isinstance(cell, str) or not cell.strip():
+        return []
+    s = cell.strip()
+    if s.startswith("["):
+        try:
+            val = ast.literal_eval(s)
+            if isinstance(val, (list, tuple)):
+                return [str(x) for x in val]
+            return [str(val)]
+        except (ValueError, SyntaxError):
+            return [s.strip("[]'\" ")]
+    if ";" in s:
+        return [p.strip() for p in s.split(";") if p.strip()]
+    return [s]
+
+
+def families_for(genres: list[str]) -> list[str]:
+    joined = " | ".join(g.lower() for g in genres)
+    if not joined:
+        return []
+    return [fam for fam, rx in _COMPILED.items() if rx.search(joined)]
 
 
 def region_for(genres: list[str]) -> str:
@@ -324,31 +401,66 @@ def region_for(genres: list[str]) -> str:
     return ""
 
 
-def parse_list(cell: object) -> list[str]:
-    """The CSV stores lists as Python literals, e.g. "['A', 'B']"."""
-    if isinstance(cell, list):
-        return cell
-    if not isinstance(cell, str) or not cell.strip():
-        return []
-    try:
-        val = ast.literal_eval(cell)
-        if isinstance(val, (list, tuple)):
-            return [str(x) for x in val]
-        return [str(val)]
-    except (ValueError, SyntaxError):
-        return [cell.strip("[]'\" ")]
+def region_from_text(name: str, artist: str = "") -> str:
+    """Guess the language of a song from its title's writing system or vocabulary."""
+    text = f"{name} {artist}"
+    for region, pat in SCRIPT_REGIONS:
+        if re.search(pat, text):
+            return region
+    low = name.lower()
+    best, best_key = "", (0, 1)  # (strong hits, total hits); weak-only needs at least two hits
+    for region in _LANGS:
+        strong = len(_STRONG_RX[region].findall(low))
+        weak = len(_WEAK_RX[region].findall(low))
+        key = (strong, strong + weak)
+        if (strong > 0 or weak >= 2) and key > best_key:
+            best, best_key = region, key
+    return best
 
 
-def families_for(genres: list[str]) -> list[str]:
-    joined = " | ".join(g.lower() for g in genres)
-    if not joined:
-        return []
-    return [fam for fam, rx in _COMPILED.items() if rx.search(joined)]
+def region_series(genres_text: pd.Series, names: pd.Series, artists: pd.Series) -> pd.Series:
+    """Vectorised region tagging for millions of rows: genres first, then title script, then vocabulary."""
+    region = pd.Series("", index=names.index, dtype=object)
+    gt = genres_text.fillna("")
+    for reg, pat in REGION_PATTERNS:
+        todo = region == ""
+        if not todo.any():
+            break
+        hit = gt[todo].str.contains(pat, regex=True, na=False)
+        region.loc[hit[hit].index] = reg
+    text = names.fillna("").astype(str) + " " + artists.fillna("").astype(str)
+    for reg, pat in SCRIPT_REGIONS:
+        todo = region == ""
+        hit = text[todo].str.contains(pat, regex=True, na=False)
+        region.loc[hit[hit].index] = reg
+    todo = region == ""
+    low = names[todo].fillna("").astype(str).str.lower()
+    if len(low):
+        strong = np.stack([low.str.count(_STRONG_RX[lang].pattern, flags=re.IGNORECASE).to_numpy() for lang in _LANGS], axis=1)
+        weak = np.stack([low.str.count(_WEAK_RX[lang].pattern, flags=re.IGNORECASE).to_numpy() for lang in _LANGS], axis=1)
+        ok = (strong > 0) | (weak >= 2)
+        score = np.where(ok, strong * 1000 + strong + weak, -1)
+        best = score.argmax(axis=1)
+        chosen = np.where(score.max(axis=1) >= 0, np.asarray(_LANGS, dtype=object)[best], "")
+        region.loc[low.index] = chosen
+    return region
+
+
+def family_bits(genres_text: pd.Series) -> np.ndarray:
+    """Bit i set = family i (in FAMILY_PATTERNS order) applies. Vectorised."""
+    bits = np.zeros(len(genres_text), dtype="int32")
+    gt = genres_text.fillna("")
+    nonempty = (gt != "").to_numpy()
+    sub = gt[nonempty]
+    for i, (_fam, rx) in enumerate(_COMPILED.items()):
+        hit = np.zeros(len(gt), dtype=bool)
+        hit[nonempty] = sub.str.contains(rx.pattern, regex=True, na=False).to_numpy()
+        bits |= hit.astype("int32") << i
+    return bits
 
 
 def load_genre_map(path: Path, df: pd.DataFrame) -> tuple[dict[str, list[str]], int]:
-    """Map artist id -> genres using the partial crawl, then it can be propagated to
-    every row that shares an artist. Returns (map, rows covered by the crawl)."""
+    """Map artist id -> genres using the old partial crawl (it looked up each track's first artist)."""
     if not path.exists():
         return {}, 0
     with path.open() as f:
@@ -356,53 +468,57 @@ def load_genre_map(path: Path, df: pd.DataFrame) -> tuple[dict[str, list[str]], 
     crawled: list[list[str]] = state.get("genres", [])
     n = min(len(crawled), len(df))
     artist_to_genres: dict[str, list[str]] = {}
-    first_artist_ids = df["artist_ids"].iloc[:n]
-    for ids, genres in zip(first_artist_ids, crawled[:n], strict=False):
-        if not ids or not genres:
-            continue
-        # The crawl looked up the FIRST artist of each track.
-        artist_to_genres.setdefault(ids[0], list(dict.fromkeys(genres)))
+    for ids, genres in zip(df["artist_ids"].iloc[:n], crawled[:n], strict=False):
+        if ids and genres:
+            artist_to_genres.setdefault(ids[0], list(dict.fromkeys(genres)))
     return artist_to_genres, n
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--csv", type=Path, default=RAW_CSV)
-    ap.add_argument("--genres", type=Path, default=RAW_GENRES)
-    ap.add_argument("--out", type=Path, default=OUT_DIR)
-    args = ap.parse_args()
+DEDUPE_SUFFIX_RE = re.compile(
+    r"\s*[-(\[].*(remaster|version|edit|mix|live|mono|stereo|deluxe|demo|acoustic|instrumental).*$", re.IGNORECASE
+)
+KEEP_COLUMNS = [
+    "id",
+    "name",
+    "artists",
+    "primary_artist",
+    "year",
+    "popularity",
+    "pop_known",
+    "known",
+    "duration_ms",
+    "explicit",
+    "genres",
+    *SIMILARITY_FEATURES,
+    "key",
+    "mode",
+]
 
-    if not args.csv.exists():
-        print(f"missing input CSV: {args.csv}", file=sys.stderr)
-        return 1
 
-    print(f"reading {args.csv} …")
-    df = pd.read_csv(args.csv)
-    stats: dict[str, object] = {"rows_in": int(len(df))}
+def dedupe_key(name: pd.Series, artist: pd.Series) -> pd.Series:
+    return name.str.lower().str.replace(DEDUPE_SUFFIX_RE, "", regex=True).str.strip() + "||" + artist.str.lower()
 
-    # ---- 1. fix the /1000 scaling bug ----------------------------------------
-    for col in SCALE_FIX:
-        mx = float(df[col].max())
-        if mx <= 0.0011:
+
+# ----------------------------------------------------------------------------- sources
+
+
+def load_base(csv: Path, genres_json: Path, stats: dict) -> pd.DataFrame:
+    print(f"reading {csv} …")
+    df = pd.read_csv(csv)
+    stats["base_rows"] = int(len(df))
+    for col in SCALE_FIX:  # fix the /1000 scaling bug of the old pipeline
+        if float(df[col].max()) <= 0.0011:
             df[col] = df[col] * 1000.0
-            print(f"  rescaled {col:<16} max {mx:.6f} -> {df[col].max():.3f}")
-        if not (0.0 <= df[col].min() and df[col].max() <= 1.0001):
-            print(f"unexpected range for {col}: {df[col].min()}..{df[col].max()}", file=sys.stderr)
-            return 1
     df[SCALE_FIX] = df[SCALE_FIX].clip(0.0, 1.0)
-
-    # ---- 2. parse list columns, derive year -----------------------------------
     df["artists"] = df["artists"].map(parse_list)
     df["artist_ids"] = df["id_artists"].map(parse_list)
     df["primary_artist"] = df["artists"].map(lambda a: a[0] if a else "Unknown")
     df["year"] = pd.to_numeric(df["release_date"].astype(str).str[:4], errors="coerce").fillna(0).astype(int)
-    df = df[(df["year"] >= 1900) & df["name"].notna() & (df["name"].astype(str).str.strip() != "")]
+    df = df[(df["year"] >= 1900) & df["name"].notna() & (df["name"].astype(str).str.strip() != "")].copy()
     df["name"] = df["name"].astype(str).str.strip()
     df["explicit"] = df["explicit"].fillna(0).astype(int).astype(bool)
-
-    # ---- 3. genres (partial crawl + propagation through shared artists) -------
-    artist_to_genres, crawled_rows = load_genre_map(args.genres, df)
-    stats["genre_crawl_rows"] = crawled_rows
+    artist_to_genres, crawled = load_genre_map(genres_json, df)
+    stats["genre_crawl_rows"] = crawled
     stats["genre_known_artists"] = len(artist_to_genres)
 
     def row_genres(ids: list[str]) -> list[str]:
@@ -414,25 +530,139 @@ def main() -> int:
         return out
 
     df["genres"] = df["artist_ids"].map(row_genres)
-    df["families"] = df["genres"].map(families_for)
-    df["region"] = df["genres"].map(region_for)
-    no_region = df["region"] == ""
-    df.loc[no_region, "region"] = [
-        region_from_text(str(n), str(a))
-        for n, a in zip(df.loc[no_region, "name"], df.loc[no_region, "primary_artist"], strict=True)
-    ]
-    stats["rows_with_genres"] = int((df["genres"].map(len) > 0).sum())
-    stats["rows_with_family"] = int((df["families"].map(len) > 0).sum())
-    stats["rows_with_region"] = int((df["region"] != "").sum())
+    df["popularity"] = df["popularity"].fillna(0).astype(int)
+    df["pop_known"] = True
+    df["known"] = True
+    return df[KEEP_COLUMNS]
 
-    # ---- 4. de-duplicate remasters / re-releases -------------------------------
-    key = df["name"].str.lower().str.replace(r"\s*[-(\[].*(remaster|version|edit|mix|live|mono|stereo).*$", "", regex=True)
-    df["_dupkey"] = key + "||" + df["primary_artist"].str.lower()
-    df = df.sort_values("popularity", ascending=False).drop_duplicates("_dupkey").drop(columns="_dupkey")
-    df = df.sort_values(["year", "popularity"], ascending=[True, False]).reset_index(drop=True)
+
+def load_114k(csv: Path) -> pd.DataFrame | None:
+    if not csv.exists():
+        return None
+    g = pd.read_csv(csv)
+    g = g.drop_duplicates("track_id")
+    return g[["track_id", "artists", "popularity", "track_genre"]]
+
+
+def load_extra(parquet: Path, genre_rows: pd.DataFrame | None, base: pd.DataFrame, stats: dict) -> pd.DataFrame | None:
+    if not parquet.exists():
+        return None
+    print(f"reading {parquet} …")
+    x = pd.read_parquet(parquet)
+    stats["extra_rows"] = int(len(x))
+    x = x[~x["track_id"].isin(set(base["id"]))]
+    x = x.rename(columns={"track_id": "id", "track_name": "name"})
+    x = x[x["name"].notna() & (x["name"].astype(str).str.strip() != "")].copy()
+    x["name"] = x["name"].astype(str).str.strip()
+    x = x[(x["duration_ms"] >= 45_000) & (x["duration_ms"] <= 15 * 60_000) & (x["tempo"] > 0)].copy()
+    x["artists"] = x["artists"].map(parse_list)
+    x["primary_artist"] = x["artists"].map(lambda a: a[0] if a else "Unknown")
+    x["explicit"] = x["explicit"].fillna(0).astype(int).astype(bool)
+    x["year"] = 0
+    x["known"] = False
+    x["popularity"] = 0
+    x["pop_known"] = False
+    x["genres"] = [[] for _ in range(len(x))]
+
+    # genre + popularity by track id from the 114k set
+    if genre_rows is not None:
+        by_id = genre_rows.set_index("track_id")
+        hit = x["id"].isin(by_id.index)
+        ids = x.loc[hit, "id"]
+        x.loc[hit, "genres"] = pd.Series([[str(g)] for g in by_id.loc[ids, "track_genre"]], index=x.index[hit])
+        x.loc[hit, "popularity"] = by_id.loc[ids, "popularity"].fillna(0).astype(int).to_numpy()
+        x.loc[hit, "pop_known"] = True
+        stats["extra_with_id_genre"] = int(hit.sum())
+
+    # genre by artist name: what we know about an artist from the base catalog and the 114k set
+    name_map: dict[str, list[str]] = {}
+    for artist, genres in zip(base["primary_artist"], base["genres"], strict=True):
+        if genres and artist.lower() not in name_map:
+            name_map[artist.lower()] = list(genres)[:6]
+    if genre_rows is not None:
+        collected: dict[str, list[str]] = {}
+        for artists, genre in zip(genre_rows["artists"], genre_rows["track_genre"], strict=True):
+            first = parse_list(artists)
+            if first:
+                lst = collected.setdefault(first[0].lower(), [])
+                if str(genre) not in lst and len(lst) < 4:
+                    lst.append(str(genre))
+        for a, gs in collected.items():
+            name_map.setdefault(a, gs)
+    empty = x["genres"].map(len) == 0
+    lookup = x.loc[empty, "primary_artist"].str.lower().map(name_map)
+    found = lookup.notna()
+    x.loc[lookup[found].index, "genres"] = lookup[found]
+    stats["extra_with_artist_genre"] = int(found.sum())
+    return x[KEEP_COLUMNS]
+
+
+# ----------------------------------------------------------------------------- build
+
+
+def build_fts(path: Path, df: pd.DataFrame, genres_text: pd.Series) -> None:
+    if path.exists():
+        path.unlink()
+    conn = sqlite3.connect(path)
+    conn.execute("PRAGMA journal_mode=OFF")
+    conn.execute("PRAGMA synchronous=OFF")
+    conn.execute(
+        "CREATE VIRTUAL TABLE tracks USING fts5(name, artist, genres, content='', tokenize='unicode61 remove_diacritics 2')"
+    )
+    names = df["name"].map(fold).tolist()
+    artists = df["artists"].map(lambda s: fold(s.replace(SEP, " "))).tolist()
+    genres = genres_text.map(fold).tolist()
+    rows = ((i, names[i], artists[i], genres[i]) for i in range(len(df)))
+    conn.executemany("INSERT INTO tracks(rowid, name, artist, genres) VALUES (?, ?, ?, ?)", rows)
+    conn.execute("INSERT INTO tracks(tracks) VALUES ('optimize')")
+    conn.commit()
+    conn.close()
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--csv", type=Path, default=RAW / "cleaned_tracks.csv")
+    ap.add_argument("--genres", type=Path, default=RAW / "add_genres_state.json")
+    ap.add_argument("--extra", type=Path, default=RAW / "spotify_2m.parquet")
+    ap.add_argument("--extra-genres", type=Path, default=RAW / "spotify_114k_genres.csv")
+    ap.add_argument("--no-extra", action="store_true", help="build from the original CSV only")
+    ap.add_argument("--out", type=Path, default=OUT_DIR)
+    args = ap.parse_args()
+    if not args.csv.exists():
+        print(f"missing input CSV: {args.csv}", file=sys.stderr)
+        return 1
+
+    t0 = time.time()
+    stats: dict[str, object] = {}
+    base = load_base(args.csv, args.genres, stats)
+    frames = [base]
+    if not args.no_extra:
+        extra = load_extra(args.extra, load_114k(args.extra_genres), base, stats)
+        if extra is not None:
+            frames.append(extra)
+    df = pd.concat(frames, ignore_index=True)
+    print(f"  {len(df)} rows before de-duplication ({time.time() - t0:.0f}s)")
+
+    # de-duplicate remasters / re-releases / the same song from several sources: keep the row with
+    # the most metadata, then the most popular
+    df["_key"] = dedupe_key(df["name"], df["primary_artist"])
+    df = df.sort_values(["known", "pop_known", "popularity"], ascending=[False, False, False]).drop_duplicates("_key")
+    df = df.sort_values(["known", "popularity", "year"], ascending=[False, False, False]).drop(columns="_key")
+    df = df.reset_index(drop=True)
     stats["rows_out"] = int(len(df))
+    stats["rows_known"] = int(df["known"].sum())
 
-    # ---- 5. similarity feature matrix ------------------------------------------
+    # genres, families, regions
+    genres_text = df["genres"].map(lambda g: " | ".join(x.lower() for x in g))
+    stats["rows_with_genres"] = int((genres_text != "").sum())
+    bits = family_bits(genres_text)
+    stats["rows_with_family"] = int((bits != 0).sum())
+    print(f"  families done ({time.time() - t0:.0f}s)")
+    region = region_series(genres_text, df["name"], df["primary_artist"])
+    stats["rows_with_region"] = int((region != "").sum())
+    print(f"  regions done ({time.time() - t0:.0f}s)")
+
+    # similarity feature matrix
     feats = df[SIMILARITY_FEATURES].astype("float64").to_numpy()
     means = feats.mean(axis=0)
     stds = feats.std(axis=0)
@@ -442,27 +672,32 @@ def main() -> int:
     norms[norms == 0] = 1.0
     z = (z / norms).astype("float32")
 
-    # ---- 6. write ---------------------------------------------------------------
+    # write
     args.out.mkdir(parents=True, exist_ok=True)
-    keep = [
-        "id",
-        "name",
-        "artists",
-        "artist_ids",
-        "primary_artist",
-        "year",
-        "popularity",
-        "duration_ms",
-        "explicit",
-        "genres",
-        "families",
-        "region",
-        *SIMILARITY_FEATURES,
-        "key",
-        "mode",
-    ]
-    df[keep].to_parquet(args.out / "catalog.parquet", index=False)
+    out = pd.DataFrame(
+        {
+            "id": df["id"].astype(str),
+            "name": df["name"].astype(str),
+            "artists": df["artists"].map(lambda a: SEP.join(a)),
+            "primary_artist": df["primary_artist"].astype(str),
+            "year": df["year"].astype("int32"),
+            "popularity": df["popularity"].astype("int16"),
+            "pop_known": df["pop_known"].astype(bool),
+            "known": df["known"].astype(bool),
+            "duration_ms": df["duration_ms"].astype("int32"),
+            "explicit": df["explicit"].astype(bool),
+            "genres": df["genres"].map(lambda g: SEP.join(g)),
+            "family_bits": bits,
+            "region": region.astype(str),
+            **{f: df[f].astype("float32") for f in SIMILARITY_FEATURES},
+            "key": df["key"].fillna(0).astype("int8"),
+            "mode": df["mode"].fillna(0).astype("int8"),
+        }
+    )
+    out.to_parquet(args.out / "catalog.parquet", index=False)
     np.save(args.out / "features.npy", z)
+    build_fts(args.out / "search.sqlite", out, genres_text)
+    print(f"  search index done ({time.time() - t0:.0f}s)")
     meta = {
         "similarity_features": SIMILARITY_FEATURES,
         "feature_means": means.tolist(),
@@ -472,17 +707,12 @@ def main() -> int:
     }
     (args.out / "catalog_meta.json").write_text(json.dumps(meta, indent=2))
 
-    print("done.")
+    print(f"done in {time.time() - t0:.0f}s")
     for k, v in stats.items():
-        print(f"  {k:<22} {v}")
-    fam_counts = df["families"].explode().value_counts()
-    print("  family coverage:")
-    for fam, cnt in fam_counts.items():
-        print(f"    {fam:<22} {cnt}")
-    reg_counts = df.loc[df["region"] != "", "region"].value_counts()
-    print("  region coverage:")
-    for reg, cnt in reg_counts.head(12).items():
-        print(f"    {reg:<22} {cnt}")
+        print(f"  {k:<26} {v}")
+    fam_counts = {fam: int(((bits >> i) & 1).sum()) for i, fam in enumerate(FAMILY_PATTERNS)}
+    print("  family coverage:", dict(sorted(fam_counts.items(), key=lambda kv: -kv[1])))
+    print("  region coverage:", region[region != ""].value_counts().head(12).to_dict())
     return 0
 
 

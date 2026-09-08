@@ -91,6 +91,7 @@ LOCALE_REGIONS: dict[str, list[str]] = {
 W_SIM, W_NEG, W_FAM, W_ERA, W_POP, W_RAND = 1.0, 0.6, 0.5, 0.25, 0.3, 0.15
 W_REGION_BONUS, W_REGION_PENALTY = 0.25, 0.6  # own language: gentle lift; foreign regional music: firm push-back
 W_ARTIST, W_FATIGUE, W_COLD_OBSCURE = 0.45, 0.2, 0.5
+W_KNOWN = 0.15  # tracks with full metadata (year, popularity, genres) are a safer bet than the long tail
 MIN_POOL = 3  # a filter set must leave at least max(queue size, this) tracks or it gets relaxed
 FATIGUE_WINDOW = 20  # plays; an artist heard several times recently is rested for a while
 EXPLORE_AFTER = 5  # feedback signals before one discovery slot is added to each queue
@@ -358,6 +359,7 @@ def score_all(catalog: Catalog, tp: TasteProfile, rng: np.random.Generator) -> n
         score -= W_FATIGUE * _by_artist(catalog, fatigue)
 
     score += W_POP * catalog.pop_norm
+    score += W_KNOWN * catalog.known.astype("float32")
     if tp.is_cold:
         score += W_POP * catalog.pop_norm  # lean on popularity when we know nothing yet
         score -= W_COLD_OBSCURE * (catalog.popularity < 30).astype("float32")
@@ -426,10 +428,11 @@ def build_queue(
     per_artist: dict[int, int] = {}
     per_region: dict[str, int] = {}
     region_caps = _region_caps(tp, size)
-    for pass_no in (0, 1):  # the second pass ignores the region quota so a steered queue still fills up
-        for i in cand:
+
+    def take(candidates: np.ndarray, respect_quota: bool) -> None:
+        for i in candidates:
             if len(picks) >= size:
-                break
+                return
             i = int(i)
             if i in picks:
                 continue
@@ -437,7 +440,7 @@ def build_queue(
             if per_artist.get(a, 0) >= max_per_artist:
                 continue
             region = str(catalog.region[i])
-            if pass_no == 0 and region and per_region.get(region, 0) >= region_caps.get(region, size):
+            if respect_quota and region and per_region.get(region, 0) >= region_caps.get(region, size):
                 continue
             if picks and float(np.max(catalog.X[picks] @ catalog.X[i])) > NEAR_DUPLICATE:
                 continue
@@ -445,8 +448,22 @@ def build_queue(
             if region:
                 per_region[region] = per_region.get(region, 0) + 1
             picks.append(i)
-        if len(picks) >= size:
-            break
+
+    take(cand, True)
+    if len(picks) < size and region_caps:
+        # the top candidates were dominated by a region that hit its quota: look past them for the rest
+        full = [r for r, cap in region_caps.items() if per_region.get(r, 0) >= cap and r in catalog.region_masks]
+        if full:
+            rest = mask.copy()
+            for r in full:
+                rest &= ~catalog.region_masks[r]
+            if rest.any():
+                s2 = np.where(rest, score, -np.inf)
+                k2 = min(int(rest.sum()), size * 12)
+                cand2 = np.argpartition(-s2, k2 - 1)[:k2]
+                take(cand2[np.argsort(-s2[cand2])], True)
+    if len(picks) < size:
+        take(cand, False)  # give up on the quota rather than hand back a short queue
 
     explore_idx = _discovery_pick(catalog, tp, score, mask, picks, per_artist) if not filters else None
     if explore_idx is not None and len(picks) >= 3:
