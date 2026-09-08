@@ -1,7 +1,22 @@
-def _profile(client, name="Ada"):
-    r = client.post("/profiles", json={"name": name})
+def _profile(client, name="Ada", locale=None):
+    r = client.post("/profiles", json={"name": name, "locale": locale})
     assert r.status_code == 201, r.text
     return r.json()
+
+
+def test_locale_seeds_region_preference(app_client):
+    p = _profile(app_client, "Ayşe", locale="tr-TR")
+    assert p["locale"] == "tr-TR"
+    q = app_client.post(f"/profiles/{p['id']}/queue", json={"size": 6}).json()
+    regions = [it["track"]["region"] for it in q["items"]]
+    assert "turkish" in regions and "korean" not in regions
+    # onboarding can set the locale later for profiles created before it existed
+    p2 = _profile(app_client, "Bob")
+    r = app_client.put(
+        f"/profiles/{p2['id']}/onboarding",
+        json={"locale": "ko-KR", "families": [], "decades": [], "moods": [], "seed_track_ids": []},
+    )
+    assert r.json()["locale"] == "ko-KR"
 
 
 def test_health(app_client):
@@ -37,6 +52,14 @@ def test_queue_feedback_and_history(app_client):
 
     assert app_client.post(f"/profiles/{p['id']}/plays", json={"track_id": first, "video_id": "v1"}).status_code == 201
     assert app_client.post(f"/profiles/{p['id']}/feedback", json={"track_id": first, "kind": "like"}).status_code == 201
+    r = app_client.post(
+        f"/profiles/{p['id']}/feedback", json={"track_id": first, "kind": "skip", "position_s": 30, "duration_s": 120}
+    )
+    assert r.status_code == 201
+    assert (
+        app_client.post(f"/profiles/{p['id']}/feedback", json={"track_id": first, "kind": "skip", "progress": 1.5}).status_code
+        == 422
+    )
     assert app_client.post(f"/profiles/{p['id']}/feedback", json={"track_id": first, "kind": "meh"}).status_code == 400
     assert app_client.post(f"/profiles/{p['id']}/feedback", json={"track_id": "zzz", "kind": "like"}).status_code == 404
 

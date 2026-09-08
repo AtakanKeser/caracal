@@ -1320,3 +1320,29 @@ kbd {
     scroll-behavior: auto !important;
   }
 }
+
+/* ---- autoplay blocked / discovery badge ---- */
+.video__overlay--blocked {
+  gap: 12px;
+  background: rgba(15, 14, 12, 0.72);
+  backdrop-filter: blur(2px);
+}
+.video__overlay--blocked .btn--big {
+  padding: 14px 26px;
+  font-size: 1.05rem;
+  gap: 10px;
+}
+.video__hint {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.pill--explore {
+  margin-left: 8px;
+  padding: 1px 8px;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+  border-color: var(--accent);
+  vertical-align: middle;
+}

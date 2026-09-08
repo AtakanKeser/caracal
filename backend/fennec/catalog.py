@@ -97,6 +97,7 @@ class Track:
     genres: list[str]
     families: list[str]
     features: dict[str, float]
+    region: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -111,6 +112,7 @@ class Track:
             "genres": self.genres[:6],
             "families": self.families,
             "features": self.features,
+            "region": self.region,
         }
 
 
@@ -168,6 +170,16 @@ class Catalog:
         self._search_text: list[str] = (self.df["name"].str.lower() + " - " + self.df["primary_artist"].str.lower()).tolist()
         self._search_series = pd.Series(self._search_text)
         self._genre_cache: dict[str, np.ndarray] = {}
+        self.n_artist_codes: int = int(self.artist_codes.max()) + 1 if n else 0
+        self._families_list: list[list[str]] = [_as_list(f) for f in self.df["families"].tolist()]
+
+        # language / region tag per track ("" = global mainstream); built by scripts/build_catalog.py
+        if "region" in self.df.columns:
+            self.region: np.ndarray = self.df["region"].fillna("").astype(str).to_numpy(dtype=object)
+        else:
+            self.region = np.full(n, "", dtype=object)
+        self.has_region: np.ndarray = self.region != ""
+        self.region_masks: dict[str, np.ndarray] = {str(r): self.region == r for r in np.unique(self.region) if r}
 
     # ------------------------------------------------------------------ lookup
     def get(self, track_id: str) -> Track | None:
@@ -188,7 +200,11 @@ class Catalog:
             genres=_as_list(r["genres"]),
             families=_as_list(r["families"]),
             features={f: round(float(r[f]), 4) for f in self.feature_names},
+            region=str(self.region[i]) or None,
         )
+
+    def families_at(self, i: int) -> list[str]:
+        return self._families_list[i]
 
     def tracks_at(self, idx: np.ndarray | list[int]) -> list[Track]:
         return [self.track_at(int(i)) for i in idx]

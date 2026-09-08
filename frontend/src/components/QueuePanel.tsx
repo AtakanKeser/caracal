@@ -34,7 +34,14 @@ export function QueuePanel({ items, loading, coldStart, onJump }: QueuePanelProp
                   {index + 1}
                 </span>
                 <span className="queue__body">
-                  <span className="queue__name">{item.track.name}</span>
+                  <span className="queue__name">
+                    {item.track.name}
+                    {item.explore && (
+                      <span className="pill pill--explore" title="A deliberate detour outside your usual genres">
+                        detour
+                      </span>
+                    )}
+                  </span>
                   <span className="queue__artist">
                     {item.track.primary_artist} · {item.track.year}
                   </span>

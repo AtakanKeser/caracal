@@ -31,15 +31,15 @@ export interface QueueControls {
   loaded: boolean
   loading: boolean
   likedCurrent: boolean
-  /** Manual skip: records `skip` feedback and advances. */
-  next: () => void
+  /** Manual skip: records `skip` feedback (with how far the listener got, 0..1) and advances. */
+  next: (progress?: number) => void
   /** Natural end of playback: records `complete` and advances. */
   onEnded: () => void
   like: () => void
   /** Records `dislike` and advances. */
   dislike: () => void
   /** Jump to an upcoming item (index into `upcoming`); the current track counts as skipped. */
-  jumpTo: (index: number) => void
+  jumpTo: (index: number, progress?: number) => void
   /** Replace the whole queue (after a chat command). */
   replaceQueue: (queue: Queue) => void
   /** Fetch a brand-new queue from the backend. */
@@ -114,9 +114,9 @@ export function useQueue(profileId: string | null): QueueControls {
   }, [])
 
   const recordFeedback = useCallback(
-    (item: QueueItem, kind: FeedbackKind) => {
+    (item: QueueItem, kind: FeedbackKind, progress?: number) => {
       if (!profileId) return
-      api.sendFeedback(profileId, item.track.id, kind).catch((err: unknown) => {
+      api.sendFeedback(profileId, item.track.id, kind, progress).catch((err: unknown) => {
         toast.error(describeError(err))
       })
     },
@@ -142,9 +142,9 @@ export function useQueue(profileId: string | null): QueueControls {
   )
 
   const advance = useCallback(
-    (feedback: FeedbackKind | null) => {
+    (feedback: FeedbackKind | null, progress?: number) => {
       const state = qsRef.current
-      if (state.current && feedback) recordFeedback(state.current, feedback)
+      if (state.current && feedback) recordFeedback(state.current, feedback, progress)
       const next: QueueItem | undefined = state.upcoming[0]
       update((prev) => ({
         ...prev,
@@ -260,7 +260,7 @@ export function useQueue(profileId: string | null): QueueControls {
     if (upcomingCount <= REFILL_THRESHOLD) void refill()
   }, [qs.loaded, upcomingCount, profileId, refill])
 
-  const next = useCallback(() => advance('skip'), [advance])
+  const next = useCallback((progress?: number) => advance('skip', progress), [advance])
   const onEnded = useCallback(() => advance('complete'), [advance])
 
   const like = useCallback(() => {
@@ -279,11 +279,11 @@ export function useQueue(profileId: string | null): QueueControls {
   }, [advance])
 
   const jumpTo = useCallback(
-    (index: number) => {
+    (index: number, progress?: number) => {
       const state = qsRef.current
       const target = state.upcoming[index]
       if (!target) return
-      if (state.current) recordFeedback(state.current, 'skip')
+      if (state.current) recordFeedback(state.current, 'skip', progress)
       update((prev) => ({
         ...prev,
         current: target,

@@ -43,7 +43,7 @@ async function bootProfile(): Promise<Profile> {
       // Unknown id (backend reset) → fall through and create a fresh one.
     }
   }
-  const created = await api.createProfile()
+  const created = await api.createProfile(undefined, navigator.language)
   storeId(created.id)
   return created
 }

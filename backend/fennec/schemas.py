@@ -20,6 +20,7 @@ class TrackOut(BaseModel):
     genres: list[str]
     families: list[str]
     features: dict[str, float]
+    region: str | None = None
 
 
 class VideoOut(BaseModel):
@@ -33,6 +34,7 @@ class VideoOut(BaseModel):
 class QueueItemOut(BaseModel):
     track: TrackOut
     reason: str
+    explore: bool = False  # the queue's discovery slot, outside the listener's usual families
 
 
 class QueueOut(BaseModel):
@@ -54,6 +56,7 @@ class ProfileOut(BaseModel):
     id: str
     name: str
     created_at: datetime
+    locale: str | None = None
     onboarding: dict[str, Any] | None
     active_filters: list[dict[str, Any]] | None
     active_label: str | None
@@ -62,10 +65,12 @@ class ProfileOut(BaseModel):
 
 class ProfileCreate(BaseModel):
     name: str = Field(default="Listener", max_length=80)
+    locale: str | None = Field(default=None, max_length=16)  # e.g. "tr-TR" from navigator.language
 
 
 class OnboardingIn(BaseModel):
     name: str | None = Field(default=None, max_length=80)
+    locale: str | None = Field(default=None, max_length=16)
     families: list[str] = Field(default_factory=list, max_length=20)
     decades: list[int] = Field(default_factory=list, max_length=12)
     moods: list[str] = Field(default_factory=list, max_length=10)
@@ -80,6 +85,17 @@ class QueueRequest(BaseModel):
 class FeedbackIn(BaseModel):
     track_id: str
     kind: str  # like | dislike | skip | complete
+    # where in the track it happened; either a 0..1 fraction or position + duration in seconds
+    progress: float | None = Field(default=None, ge=0.0, le=1.0)
+    position_s: float | None = Field(default=None, ge=0.0)
+    duration_s: float | None = Field(default=None, gt=0.0)
+
+    def fraction(self) -> float | None:
+        if self.progress is not None:
+            return self.progress
+        if self.position_s is not None and self.duration_s:
+            return max(0.0, min(1.0, self.position_s / self.duration_s))
+        return None
 
 
 class PlayIn(BaseModel):

@@ -26,6 +26,8 @@ export interface Track {
   genres: string[]
   families: string[]
   features: TrackFeatures
+  /** Language / region tag derived from the artist's genres; null for the global mainstream. */
+  region?: string | null
 }
 
 export interface Video {
@@ -39,6 +41,8 @@ export interface Video {
 export interface QueueItem {
   track: Track
   reason: string
+  /** The queue's discovery slot: deliberately outside the listener's usual genres. */
+  explore?: boolean
 }
 
 export type FilterOp = '<' | '<=' | '>' | '>=' | '=' | 'between'
@@ -142,10 +146,13 @@ export interface Family {
 
 export interface CreateProfileRequest {
   name?: string
+  /** navigator.language, e.g. "tr-TR"; seeds the language preference. */
+  locale?: string
 }
 
 export interface OnboardingRequest extends Onboarding {
   name?: string
+  locale?: string
 }
 
 export interface QueueRequest {

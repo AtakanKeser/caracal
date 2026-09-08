@@ -51,7 +51,7 @@ def test_filters_narrow_the_pool_and_relax_when_too_strict(catalog):
 
 
 def test_family_weights_bias_scores(catalog):
-    tp = TasteProfile(family_weights={"turkish": 1.0})
+    tp = TasteProfile(family_weights={"turkish": 1.0}, regions={"turkish": 1.0})  # as build_profile derives it
     q = build_queue(catalog, tp, size=3, seed=0)
     assert sum(r.track.families == ["turkish"] for r in q.items) >= 1
 

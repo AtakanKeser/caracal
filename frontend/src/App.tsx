@@ -72,7 +72,7 @@ export default function App() {
   const activeProfileId = activeProfile?.id ?? null
 
   const queue = useQueue(activeProfileId)
-  const { onEnded, reportUnplayable, onPlaybackStarted, replaceQueue, next, like, dislike, reload } = queue
+  const { onEnded, reportUnplayable, onPlaybackStarted, replaceQueue, next, jumpTo, like, dislike, reload } = queue
   const { current: nowPlaying, video: currentVideo, loaded: queueLoaded, loading: queueLoading } = queue
 
   const handlePlayerError = useCallback(
@@ -83,12 +83,28 @@ export default function App() {
     [reportUnplayable],
   )
 
+  // Progress of the current track, readable from callbacks without re-creating them.
+  const progressRef = useRef<number | undefined>(undefined)
+
+  const handleStalled = useCallback(() => {
+    toast.info('Playback got stuck, moving on')
+    next(progressRef.current)
+  }, [next])
+
   const player = useYouTubePlayer({
     enabled: activeProfile !== null,
     onEnded,
     onError: handlePlayerError,
+    onStalled: handleStalled,
   })
   const { loadVideo, stop, pause, play, adjustVolume, mute, unmute, toggle } = player
+  const { currentTime: playerTime, duration: playerDuration } = player
+  useEffect(() => {
+    progressRef.current = playerDuration > 0 ? playerTime / playerDuration : undefined
+  }, [playerTime, playerDuration])
+
+  const skip = useCallback(() => next(progressRef.current), [next])
+  const jumpToItem = useCallback((index: number) => jumpTo(index, progressRef.current), [jumpTo])
 
   // Hand each resolved video to the player.
   useEffect(() => {
@@ -105,6 +121,41 @@ export default function App() {
     if (player.state === 'playing') onPlaybackStarted()
   }, [player.state, onPlaybackStarted])
 
+  // Lock screen / media keys: title, artist, artwork and the basic transport controls.
+  useEffect(() => {
+    if (!('mediaSession' in navigator)) return
+    const session = navigator.mediaSession
+    if (nowPlaying) {
+      const artwork = currentVideo
+        ? [{ src: `https://i.ytimg.com/vi/${currentVideo.video_id}/hqdefault.jpg`, sizes: '480x360', type: 'image/jpeg' }]
+        : []
+      session.metadata = new MediaMetadata({
+        title: nowPlaying.track.name,
+        artist: nowPlaying.track.artists.join(', '),
+        album: 'Fennec AI DJ',
+        artwork,
+      })
+    } else {
+      session.metadata = null
+    }
+    session.playbackState = player.state === 'playing' ? 'playing' : player.state === 'paused' ? 'paused' : 'none'
+    const bind = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
+      try {
+        session.setActionHandler(action, handler)
+      } catch {
+        // Action not supported by this browser.
+      }
+    }
+    bind('play', () => play())
+    bind('pause', () => pause())
+    bind('nexttrack', () => skip())
+    return () => {
+      bind('play', null)
+      bind('pause', null)
+      bind('nexttrack', null)
+    }
+  }, [nowPlaying, currentVideo, player.state, play, pause, skip])
+
   const runControl = useCallback(
     (action: ControlAction | null) => {
       switch (action) {
@@ -115,7 +166,7 @@ export default function App() {
           play()
           break
         case 'skip':
-          next()
+          skip()
           break
         case 'volume_up':
           adjustVolume(10)
@@ -139,7 +190,7 @@ export default function App() {
           break
       }
     },
-    [pause, play, next, adjustVolume, mute, unmute, like, dislike],
+    [pause, play, skip, adjustVolume, mute, unmute, like, dislike],
   )
 
   const handleCommand = useCallback(
@@ -182,7 +233,7 @@ export default function App() {
     async (data: OnboardingRequest) => {
       setSavingOnboarding(true)
       try {
-        await saveOnboarding(data)
+        await saveOnboarding({ ...data, locale: navigator.language })
       } catch (err) {
         toast.error(describeError(err))
       } finally {
@@ -200,7 +251,7 @@ export default function App() {
   const focusChat = useCallback(() => chatInputRef.current?.focus(), [])
 
   useKeyboardShortcuts(
-    { togglePlay: toggle, next, like, dislike, focusChat },
+    { togglePlay: toggle, next: skip, like, dislike, focusChat },
     activeProfile !== null && !historyOpen,
   )
 
@@ -230,13 +281,15 @@ export default function App() {
               queueLoading={queueLoading}
               playerError={player.loadError}
               state={player.state}
+              blocked={player.blocked}
               currentTime={player.currentTime}
               duration={player.duration}
               volume={player.volume}
               muted={player.muted}
               liked={queue.likedCurrent}
               onTogglePlay={toggle}
-              onNext={next}
+              onPlay={play}
+              onNext={skip}
               onLike={like}
               onDislike={dislike}
               onSeek={player.seekTo}
@@ -255,7 +308,7 @@ export default function App() {
             items={queue.upcoming}
             loading={queueLoading}
             coldStart={queue.meta?.cold_start ?? false}
-            onJump={queue.jumpTo}
+            onJump={jumpToItem}
           />
         </main>
         {historyOpen && <History profileId={activeProfile.id} stats={activeProfile.stats} onClose={closeHistory} />}

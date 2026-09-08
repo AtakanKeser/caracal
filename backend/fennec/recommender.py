@@ -1,13 +1,17 @@
 """Taste modelling and queue generation.
 
 A listener's taste is a unit vector in the catalog's audio-feature space built from
-explicit signals (likes, dislikes), implicit signals (skips, completions) and the
-onboarding answers. Every candidate track is scored with a handful of additive terms,
-then a short queue is picked greedily with artist diversity.
+explicit signals (likes, dislikes), implicit signals (skips weighted by how far they got,
+completions) and the onboarding answers. On top of the audio vector the profile carries
+genre-family affinity, region / language affinity (from the browser locale, onboarding
+picks and feedback), per-artist affinity and short-term artist fatigue. Every candidate
+track is scored with additive terms, then a short queue is picked greedily with artist
+diversity, near-duplicate suppression and, once the listener is known, one discovery slot.
 """
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -20,6 +24,8 @@ from fennec.db import Feedback, Play, Profile
 
 # feedback kind -> weight when building the positive / negative taste vectors
 SIGNAL_WEIGHTS = {"like": 1.0, "complete": 0.5, "skip": -0.35, "dislike": -1.0}
+# same signals on the artist level
+ARTIST_SIGNALS = {"like": 1.0, "complete": 0.4, "skip": -0.3, "dislike": -1.0}
 
 # onboarding moods -> target raw audio features (missing dims fall back to the catalog mean)
 MOOD_TARGETS: dict[str, dict[str, float]] = {
@@ -35,8 +41,70 @@ MOOD_TARGETS: dict[str, dict[str, float]] = {
     "angry": {"energy": 0.95, "valence": 0.2, "loudness": -4.0, "speechiness": 0.1},
 }
 
+# onboarding families that imply a language / region preference
+FAMILY_REGIONS: dict[str, list[str]] = {"turkish": ["turkish"], "latin": ["latin", "brazilian"]}
+# browser locale language -> region tags (see scripts/build_catalog.py REGION_PATTERNS)
+LOCALE_REGIONS: dict[str, list[str]] = {
+    "tr": ["turkish"],
+    "es": ["latin"],
+    "pt": ["brazilian", "portuguese"],
+    "de": ["german"],
+    "fr": ["french"],
+    "it": ["italian"],
+    "ja": ["japanese"],
+    "ko": ["korean"],
+    "zh": ["chinese"],
+    "hi": ["indian"],
+    "ta": ["indian"],
+    "te": ["indian"],
+    "pa": ["indian"],
+    "bn": ["indian"],
+    "ar": ["arabic"],
+    "ru": ["russian"],
+    "uk": ["russian"],
+    "pl": ["polish"],
+    "nl": ["dutch"],
+    "sv": ["swedish"],
+    "no": ["norwegian"],
+    "nb": ["norwegian"],
+    "da": ["danish"],
+    "fi": ["finnish"],
+    "el": ["greek"],
+    "he": ["hebrew"],
+    "fa": ["persian"],
+    "id": ["indonesian"],
+    "ms": ["indonesian"],
+    "th": ["thai"],
+    "vi": ["vietnamese"],
+    "tl": ["filipino"],
+    "fil": ["filipino"],
+    "ro": ["romanian"],
+    "hu": ["hungarian"],
+    "cs": ["czech"],
+    "sk": ["czech"],
+    "sr": ["balkan"],
+    "hr": ["balkan"],
+    "bs": ["balkan"],
+    "bg": ["balkan"],
+}
+
 W_SIM, W_NEG, W_FAM, W_ERA, W_POP, W_RAND = 1.0, 0.6, 0.5, 0.25, 0.3, 0.15
+W_REGION_BONUS, W_REGION_PENALTY = 0.25, 0.6  # own language: gentle lift; foreign regional music: firm push-back
+W_ARTIST, W_FATIGUE, W_COLD_OBSCURE = 0.45, 0.2, 0.5
 MIN_POOL = 3  # a filter set must leave at least max(queue size, this) tracks or it gets relaxed
+FATIGUE_WINDOW = 20  # plays; an artist heard several times recently is rested for a while
+EXPLORE_AFTER = 5  # feedback signals before one discovery slot is added to each queue
+NEAR_DUPLICATE = 0.985  # cosine above this = sonically the same track, do not queue both
+
+
+def skip_weight(progress: float | None) -> float:
+    """A skip in the first seconds is a strong no; a skip at 90% is almost a completion."""
+    if progress is None:
+        return SIGNAL_WEIGHTS["skip"]
+    p = min(1.0, max(0.0, progress))
+    if p >= 0.85:
+        return 0.2
+    return -0.5 * (1.0 - p)
 
 
 @dataclass
@@ -49,6 +117,12 @@ class TasteProfile:
     disliked_ids: set[str] = field(default_factory=set)
     recent_ids: list[str] = field(default_factory=list)
     signal_count: int = 0
+    # region / language preference: tag -> weight in (0, 1]; allow_all_regions skips the penalty
+    regions: dict[str, float] = field(default_factory=dict)
+    allow_all_regions: bool = False
+    # artist code -> affinity in [-1, 1]
+    artist_affinity: dict[int, float] = field(default_factory=dict)
+    recent_artists: Counter[int] = field(default_factory=Counter)
 
     @property
     def is_cold(self) -> bool:
@@ -60,6 +134,7 @@ class Recommendation:
     track: Track
     score: float
     reason: str
+    explore: bool = False
 
 
 @dataclass
@@ -73,25 +148,40 @@ class QueueResult:
 # --------------------------------------------------------------------------- profile
 
 
+def _locale_regions(locale: str | None) -> list[str]:
+    if not locale:
+        return []
+    lang = locale.replace("_", "-").split("-")[0].lower()
+    return list(LOCALE_REGIONS.get(lang, []))
+
+
 def build_profile(catalog: Catalog, session: Session, profile: Profile, recent_window: int = 200) -> TasteProfile:
     tp = TasteProfile()
     ob = profile.onboarding or {}
 
-    # explicit + implicit feedback, newest last
+    # explicit + implicit feedback, newest last; the last verdict per track wins
     rows = session.execute(
-        select(Feedback.track_id, Feedback.kind).where(Feedback.profile_id == profile.id).order_by(Feedback.id)
+        select(Feedback.track_id, Feedback.kind, Feedback.progress).where(Feedback.profile_id == profile.id).order_by(Feedback.id)
     ).all()
-    latest: dict[str, str] = {}
-    for tid, kind in rows:
-        latest[tid] = kind  # last verdict wins
-    pos_idx, pos_w, neg_idx, neg_w = [], [], [], []
-    ordered = list(latest.items())
+    # an explicit verdict (like / dislike) outranks implicit ones (skip / complete) for the same track;
+    # among signals of the same class the newest wins
+    explicit: dict[str, tuple[str, float | None]] = {}
+    implicit: dict[str, tuple[str, float | None]] = {}
+    order: dict[str, int] = {}
+    for pos, (tid, kind, progress) in enumerate(rows):
+        (explicit if kind in ("like", "dislike") else implicit)[tid] = (kind, progress)
+        order[tid] = pos
+    latest = {tid: explicit.get(tid) or implicit[tid] for tid in order}
+    ordered = sorted(latest.items(), key=lambda kv: order[kv[0]])
     n = len(ordered)
-    for rank, (tid, kind) in enumerate(ordered):
+    pos_idx, pos_w, neg_idx, neg_w = [], [], [], []
+    artist_sum: dict[int, float] = {}
+    region_votes: dict[str, float] = {}
+    for rank, (tid, (kind, progress)) in enumerate(ordered):
         i = catalog.id_to_idx.get(tid)
         if i is None:
             continue
-        w = SIGNAL_WEIGHTS.get(kind, 0.0)
+        w = skip_weight(progress) if kind == "skip" else SIGNAL_WEIGHTS.get(kind, 0.0)
         recency = 0.5 + 0.5 * (rank + 1) / max(n, 1)  # newer signals count a bit more
         if w > 0:
             pos_idx.append(i)
@@ -99,11 +189,18 @@ def build_profile(catalog: Catalog, session: Session, profile: Profile, recent_w
         elif w < 0:
             neg_idx.append(i)
             neg_w.append(-w * recency)
+        code = int(catalog.artist_codes[i])
+        a = w * 0.6 if kind == "skip" else ARTIST_SIGNALS.get(kind, 0.0)
+        artist_sum[code] = artist_sum.get(code, 0.0) + a * recency
+        region = catalog.region[i]
+        if region and w != 0:
+            region_votes[region] = region_votes.get(region, 0.0) + (0.5 if w > 0 else -0.35) * abs(w) * 2
         if kind == "like":
             tp.liked_ids.append(tid)
         if kind == "dislike":
             tp.disliked_ids.add(tid)
-    tp.signal_count = len(ordered)
+    tp.signal_count = n
+    tp.artist_affinity = {c: float(np.tanh(s / 2.0)) for c, s in artist_sum.items()}
 
     # onboarding seeds: chosen tracks and moods
     seed_vectors: list[np.ndarray] = []
@@ -111,6 +208,9 @@ def build_profile(catalog: Catalog, session: Session, profile: Profile, recent_w
         i = catalog.id_to_idx.get(tid)
         if i is not None:
             seed_vectors.append(catalog.X[i])
+            region = catalog.region[i]
+            if region:
+                region_votes[region] = region_votes.get(region, 0.0) + 1.0
     for mood in ob.get("moods", []):
         target = MOOD_TARGETS.get(str(mood).lower())
         if target:
@@ -150,17 +250,44 @@ def build_profile(catalog: Catalog, session: Session, profile: Profile, recent_w
         tp.family_weights = {k: v / mx for k, v in fam.items()}
     tp.decades = [int(d) for d in ob.get("decades", []) if str(d).isdigit()]
 
-    # recently played, to avoid repeats
+    # region / language: locale + onboarding families + feedback votes
+    regions: dict[str, float] = {}
+    for r in _locale_regions(getattr(profile, "locale", None)):
+        regions[r] = 1.0
+    for f in ob.get("families", []):
+        for r in FAMILY_REGIONS.get(f, []):
+            regions[r] = 1.0
+    if "world" in ob.get("families", []):
+        tp.allow_all_regions = True
+    for r, votes in region_votes.items():
+        current = regions.get(r, 0.0)
+        regions[r] = float(min(1.0, max(0.0, current + votes)))
+    tp.regions = {r: w for r, w in regions.items() if w > 0.05 and r in catalog.region_masks}
+
+    # recently played: never repeat, and rest artists heard several times in a row
     recent = (
         session.execute(select(Play.track_id).where(Play.profile_id == profile.id).order_by(Play.id.desc()).limit(recent_window))
         .scalars()
         .all()
     )
     tp.recent_ids = list(recent)
+    for tid in tp.recent_ids[:FATIGUE_WINDOW]:
+        i = catalog.id_to_idx.get(tid)
+        if i is not None:
+            tp.recent_artists[int(catalog.artist_codes[i])] += 1
     return tp
 
 
 # --------------------------------------------------------------------------- scoring
+
+
+def _by_artist(catalog: Catalog, values: dict[int, float]) -> np.ndarray:
+    """Expand {artist code -> value} into a per-track array."""
+    table = np.zeros(catalog.n_artist_codes, dtype="float32")
+    for code, v in values.items():
+        if 0 <= code < catalog.n_artist_codes:
+            table[code] = v
+    return table[catalog.artist_codes]
 
 
 def score_all(catalog: Catalog, tp: TasteProfile, rng: np.random.Generator) -> np.ndarray:
@@ -183,9 +310,30 @@ def score_all(catalog: Catalog, tp: TasteProfile, rng: np.random.Generator) -> n
     if tp.decades:
         dec = (catalog.year // 10) * 10
         score += W_ERA * np.isin(dec, tp.decades).astype("float32")
+
+    # region / language: reward the listener's regions, push away everything regional they never
+    # showed interest in (tracks without a region tag are the global / anglophone mainstream)
+    if not tp.allow_all_regions and catalog.has_region.any():
+        reg = np.zeros(n, dtype="float32")
+        outside = catalog.has_region.copy()
+        for r, w in tp.regions.items():
+            m = catalog.region_masks.get(r)
+            if m is not None:
+                reg[m] = W_REGION_BONUS * (0.5 + 0.5 * w)
+                outside &= ~m
+        reg[outside] = -W_REGION_PENALTY
+        score += reg
+
+    if tp.artist_affinity:
+        score += W_ARTIST * _by_artist(catalog, tp.artist_affinity)
+    if tp.recent_artists:
+        fatigue = {c: float(min(3, k)) for c, k in tp.recent_artists.items()}
+        score -= W_FATIGUE * _by_artist(catalog, fatigue)
+
     score += W_POP * catalog.pop_norm
     if tp.is_cold:
         score += W_POP * catalog.pop_norm  # lean on popularity when we know nothing yet
+        score -= W_COLD_OBSCURE * (catalog.popularity < 30).astype("float32")
     score += W_RAND * rng.random(n, dtype="float32")
     return score
 
@@ -253,29 +401,72 @@ def build_queue(
         a = int(catalog.artist_codes[i])
         if per_artist.get(a, 0) >= max_per_artist:
             continue
+        if picks and float(np.max(catalog.X[picks] @ catalog.X[i])) > NEAR_DUPLICATE:
+            continue
         per_artist[a] = per_artist.get(a, 0) + 1
         picks.append(int(i))
         if len(picks) >= size:
             break
 
+    explore_idx = _discovery_pick(catalog, tp, score, mask, picks, per_artist) if not filters else None
+    if explore_idx is not None and len(picks) >= 3:
+        picks[-1] = explore_idx  # the weakest regular pick makes room for the detour
+
     liked_idx = catalog.indices_for(tp.liked_ids[-30:])
     items = [
-        Recommendation(track=catalog.track_at(i), score=float(score[i]), reason=_reason(catalog, tp, i, liked_idx, applied))
+        Recommendation(
+            track=catalog.track_at(i),
+            score=float(score[i]),
+            reason=_reason(catalog, tp, i, liked_idx, applied, explore=i == explore_idx),
+            explore=i == explore_idx,
+        )
         for i in picks
     ]
     return QueueResult(items, applied, relaxed, pool_size)
 
 
-def _reason(catalog: Catalog, tp: TasteProfile, i: int, liked_idx: np.ndarray, filters: list[dict[str, Any]]) -> str:
+def _discovery_pick(
+    catalog: Catalog, tp: TasteProfile, score: np.ndarray, mask: np.ndarray, picks: list[int], per_artist: dict[int, int]
+) -> int | None:
+    """Once we know the listener, one slot per queue goes to the best-scored track outside their
+    core families, so the taste model keeps getting evidence beyond what it already believes."""
+    if tp.signal_count < EXPLORE_AFTER or not tp.family_weights:
+        return None
+    core = [f for f, w in tp.family_weights.items() if w >= 0.5 and f in catalog.family_masks]
+    if not core:
+        return None
+    pool = mask & catalog.has_family
+    for f in core:
+        pool &= ~catalog.family_masks[f]
+    for i in picks:
+        pool[i] = False
+    used = [code for code, k in per_artist.items() if k > 0]
+    if used:
+        pool &= ~np.isin(catalog.artist_codes, used)
+    if not pool.any():
+        return None
+    local = np.where(pool, score, -np.inf)
+    i = int(np.argmax(local))
+    return i if np.isfinite(local[i]) else None
+
+
+def _reason(
+    catalog: Catalog, tp: TasteProfile, i: int, liked_idx: np.ndarray, filters: list[dict[str, Any]], explore: bool = False
+) -> str:
+    if explore:
+        return "a small detour to see what else you like"
     if filters:
         return "matches " + describe_filters(filters)
+    code = int(catalog.artist_codes[i])
+    if tp.artist_affinity.get(code, 0.0) >= 0.45:
+        return f"more from {catalog.track_at(i).primary_artist}, whom you liked"
     if len(liked_idx):
         sims = catalog.X[liked_idx] @ catalog.X[i]
         j = int(np.argmax(sims))
         if sims[j] > 0.6:
             liked = catalog.track_at(int(liked_idx[j]))
             return f"sounds like “{liked.name}” by {liked.primary_artist}, which you liked"
-    t_fams = catalog.track_at(i).families
+    t_fams = catalog.families_at(i)
     fam_hit = [f for f in t_fams if f in tp.family_weights]
     if fam_hit:
         return f"from your {fam_hit[0]} picks"

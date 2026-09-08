@@ -6,6 +6,8 @@ export interface YouTubePlayerOptions {
   enabled: boolean
   onEnded?: () => void
   onError?: (code: number) => void
+  /** Playback made no progress for STALL_MS while it should have been playing. */
+  onStalled?: () => void
 }
 
 export interface YouTubePlayerControls {
@@ -13,6 +15,8 @@ export interface YouTubePlayerControls {
   ready: boolean
   loadError: string | null
   state: PlayerState
+  /** The browser refused to autoplay; a user gesture (click on play) is required. */
+  blocked: boolean
   currentTime: number
   duration: number
   volume: number
@@ -32,6 +36,11 @@ export interface YouTubePlayerControls {
 
 const POLL_INTERVAL_MS = 500
 const DEFAULT_VOLUME = 80
+const VOLUME_STORAGE_KEY = 'fennec.volume'
+/** After a load, no playback within this window means autoplay was blocked. */
+const AUTOPLAY_GRACE_MS = 4000
+/** Buffering or "playing" without the clock moving for this long = stuck. */
+const STALL_MS = 30000
 
 const PLAYER_VARS = {
   autoplay: 1,
@@ -44,20 +53,45 @@ function clampVolume(value: number): number {
   return Math.max(0, Math.min(100, Math.round(value)))
 }
 
+function readStoredVolume(): number {
+  try {
+    const raw = window.localStorage.getItem(VOLUME_STORAGE_KEY)
+    if (raw === null) return DEFAULT_VOLUME
+    const value = Number(raw)
+    return Number.isFinite(value) ? clampVolume(value) : DEFAULT_VOLUME
+  } catch {
+    return DEFAULT_VOLUME
+  }
+}
+
+function storeVolume(value: number): void {
+  try {
+    window.localStorage.setItem(VOLUME_STORAGE_KEY, String(value))
+  } catch {
+    // Storage unavailable; the session still works.
+  }
+}
+
 export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerControls {
   const { enabled } = options
   const containerRef = useRef<HTMLDivElement | null>(null)
   const playerRef = useRef<YTPlayer | null>(null)
   const optionsRef = useRef(options)
   const pendingVideoRef = useRef<string | null>(null)
-  const volumeRef = useRef(DEFAULT_VOLUME)
+  const [volume, setVolumeState] = useState(readStoredVolume)
+  const volumeRef = useRef(volume)
+  const stateRef = useRef<PlayerState>('unstarted')
+  // Watchdog bookkeeping: when the current video was loaded, and when the clock last advanced.
+  const loadedAtRef = useRef<number | null>(null)
+  const lastProgressRef = useRef<{ time: number; at: number } | null>(null)
+  const stallReportedRef = useRef(false)
 
   const [ready, setReady] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [state, setState] = useState<PlayerState>('unstarted')
+  const [blocked, setBlocked] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
-  const [volume, setVolumeState] = useState(DEFAULT_VOLUME)
   const [muted, setMuted] = useState(false)
 
   useEffect(() => {
@@ -95,17 +129,25 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
               const pending = pendingVideoRef.current
               if (pending) {
                 pendingVideoRef.current = null
+                loadedAtRef.current = Date.now()
                 event.target.loadVideoById(pending)
               }
             },
             onStateChange: (event) => {
               if (cancelled) return
               const next = toPlayerState(event.data)
+              stateRef.current = next
               setState(next)
+              if (next === 'playing') {
+                loadedAtRef.current = null
+                setBlocked(false)
+              }
               if (next === 'ended') optionsRef.current.onEnded?.()
             },
             onError: (event) => {
               if (cancelled) return
+              loadedAtRef.current = null
+              setBlocked(false)
               optionsRef.current.onError?.(event.data)
             },
           },
@@ -121,6 +163,8 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
       playerRef.current = null
       setReady(false)
       setState('unstarted')
+      setBlocked(false)
+      stateRef.current = 'unstarted'
       try {
         player?.destroy()
       } catch {
@@ -130,20 +174,45 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
     }
   }, [enabled])
 
-  // Poll position/duration/mute while the player is live.
+  // Poll position/duration/mute while the player is live, and run the two watchdogs.
   useEffect(() => {
     if (!ready) return
     const id = window.setInterval(() => {
       const player = playerRef.current
       if (!player) return
+      let time = 0
+      let total = 0
       try {
-        const time = player.getCurrentTime()
-        const total = player.getDuration()
+        time = player.getCurrentTime()
+        total = player.getDuration()
         setCurrentTime(Number.isFinite(time) ? time : 0)
         setDuration(Number.isFinite(total) ? total : 0)
         setMuted(player.isMuted())
       } catch {
         // Player torn down between ticks.
+        return
+      }
+      const now = Date.now()
+      const current = stateRef.current
+
+      // Autoplay blocked: loaded a while ago and still not playing, buffering, paused or ended.
+      const loadedAt = loadedAtRef.current
+      if (loadedAt !== null && now - loadedAt > AUTOPLAY_GRACE_MS && current === 'unstarted') {
+        setBlocked(true)
+      }
+
+      // Stall: the clock has not moved for a long time while we should be hearing music.
+      if (current === 'playing' || current === 'buffering') {
+        const last = lastProgressRef.current
+        if (!last || Math.abs(time - last.time) > 0.25) {
+          lastProgressRef.current = { time, at: now }
+          stallReportedRef.current = false
+        } else if (now - last.at > STALL_MS && !stallReportedRef.current) {
+          stallReportedRef.current = true
+          optionsRef.current.onStalled?.()
+        }
+      } else {
+        lastProgressRef.current = null
       }
     }, POLL_INTERVAL_MS)
     return () => window.clearInterval(id)
@@ -152,8 +221,12 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
   const loadVideo = useCallback((videoId: string) => {
     setCurrentTime(0)
     setDuration(0)
+    setBlocked(false)
+    lastProgressRef.current = null
+    stallReportedRef.current = false
     const player = playerRef.current
     if (player) {
+      loadedAtRef.current = Date.now()
       player.loadVideoById(videoId)
     } else {
       pendingVideoRef.current = videoId
@@ -178,6 +251,8 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
 
   const stop = useCallback(() => {
     pendingVideoRef.current = null
+    loadedAtRef.current = null
+    setBlocked(false)
     playerRef.current?.stopVideo()
     setCurrentTime(0)
     setDuration(0)
@@ -194,6 +269,7 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
     const next = clampVolume(value)
     volumeRef.current = next
     setVolumeState(next)
+    storeVolume(next)
     const player = playerRef.current
     if (!player) return
     player.setVolume(next)
@@ -237,6 +313,7 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
     ready,
     loadError,
     state,
+    blocked,
     currentTime,
     duration,
     volume,

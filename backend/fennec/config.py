@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     # youtube
     youtube_api_key: str | None = None
     youtube_resolver: Literal["auto", "data_api", "ytdlp"] = "auto"
+    youtube_verify_embeds: bool = True  # confirm picks with the oEmbed endpoint before handing them out
 
     # recommendation
     queue_size: int = 8

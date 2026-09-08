@@ -36,6 +36,7 @@ def profile_out(profile: Profile, session: Session) -> ProfileOut:
         id=profile.id,
         name=profile.name,
         created_at=as_utc(profile.created_at),
+        locale=profile.locale,
         onboarding=profile.onboarding,
         active_filters=profile.active_filters,
         active_label=profile.active_label,
@@ -49,7 +50,7 @@ def make_queue(catalog: Catalog, session: Session, profile: Profile, size: int, 
     filters = profile.active_filters or []
     result = build_queue(catalog, tp, filters, size=size, max_per_artist=settings.max_per_artist_in_queue, exclude_ids=exclude)
     return QueueOut(
-        items=[QueueItemOut(track=TrackOut(**r.track.to_dict()), reason=r.reason) for r in result.items],
+        items=[QueueItemOut(track=TrackOut(**r.track.to_dict()), reason=r.reason, explore=r.explore) for r in result.items],
         label=profile.active_label or ("Your taste" if not tp.is_cold else "Getting to know you"),
         filters=result.applied_filters,
         relaxed=result.relaxed,
@@ -60,7 +61,7 @@ def make_queue(catalog: Catalog, session: Session, profile: Profile, size: int, 
 
 @router.post("", response_model=ProfileOut, status_code=201)
 def create_profile(body: ProfileCreate, session: Session = SessionDep):
-    p = Profile(name=body.name.strip() or "Listener")
+    p = Profile(name=body.name.strip() or "Listener", locale=(body.locale or "").strip()[:16] or None)
     session.add(p)
     session.commit()
     return profile_out(p, session)
@@ -85,6 +86,8 @@ def set_onboarding(
     }
     if body.name:
         profile.name = body.name.strip()[:80] or profile.name
+    if body.locale:
+        profile.locale = body.locale.strip()[:16] or profile.locale
     session.commit()
     return profile_out(profile, session)
 
@@ -100,7 +103,7 @@ def feedback(body: FeedbackIn, profile: Profile = ProfileDep, session: Session =
         raise HTTPException(400, f"kind must be one of {FEEDBACK_KINDS}")
     if body.track_id not in catalog.id_to_idx:
         raise HTTPException(404, "track not found")
-    session.add(Feedback(profile_id=profile.id, track_id=body.track_id, kind=body.kind))
+    session.add(Feedback(profile_id=profile.id, track_id=body.track_id, kind=body.kind, progress=body.fraction()))
     session.commit()
     return {"ok": True, "kind": body.kind}
 

@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Index, Integer, String, create_engine, event
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
 from fennec.config import get_settings
@@ -39,6 +39,8 @@ class Profile(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     name: Mapped[str] = mapped_column(String(80), default="Listener")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # browser locale such as "tr-TR"; seeds the language / region preference
+    locale: Mapped[str | None] = mapped_column(String(16), nullable=True)
     # answers from the onboarding screen: {"families": [...], "decades": [...], "moods": [...], "seed_track_ids": [...]}
     onboarding: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # the filter set currently steering the queue (set by chat commands), plus a human label
@@ -57,6 +59,8 @@ class Feedback(Base):
     profile_id: Mapped[str] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False)
     track_id: Mapped[str] = mapped_column(String(32), nullable=False)
     kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    # how far into the track the signal happened (0..1); mainly meaningful for skips
+    progress: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     profile: Mapped[Profile] = relationship(back_populates="feedback")
@@ -116,7 +120,23 @@ def get_engine():
 
         _SessionLocal = sessionmaker(bind=_engine, expire_on_commit=False)
         Base.metadata.create_all(_engine)
+        _migrate(_engine)
     return _engine
+
+
+# columns added after the first release; create_all() does not alter existing tables
+_ADDED_COLUMNS: list[tuple[str, str, str]] = [
+    ("profiles", "locale", "VARCHAR(16)"),
+    ("feedback", "progress", "FLOAT"),
+]
+
+
+def _migrate(engine) -> None:
+    insp = inspect(engine)
+    with engine.begin() as conn:
+        for table, column, ddl in _ADDED_COLUMNS:
+            if table in insp.get_table_names() and column not in {c["name"] for c in insp.get_columns(table)}:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
 
 
 def get_session() -> Iterator[Session]:

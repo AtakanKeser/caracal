@@ -12,12 +12,15 @@ interface PlayerProps {
   queueLoading: boolean
   playerError: string | null
   state: PlayerState
+  /** Autoplay was blocked by the browser; show a big play affordance. */
+  blocked: boolean
   currentTime: number
   duration: number
   volume: number
   muted: boolean
   liked: boolean
   onTogglePlay: () => void
+  onPlay: () => void
   onNext: () => void
   onLike: () => void
   onDislike: () => void
@@ -38,12 +41,14 @@ export function Player(props: PlayerProps) {
     queueLoading,
     playerError,
     state,
+    blocked,
     currentTime,
     duration,
     volume,
     muted,
     liked,
     onTogglePlay,
+    onPlay,
     onNext,
     onLike,
     onDislike,
@@ -71,6 +76,15 @@ export function Player(props: PlayerProps) {
     <section className="card player" aria-label="Now playing">
       <div className="video">
         <div className="video__frame" ref={containerRef} />
+        {!overlay && blocked && (
+          <div className="video__overlay video__overlay--blocked">
+            <button type="button" className="btn btn--primary btn--big" onClick={onPlay} aria-label="Start playback">
+              <PlayIcon size={28} />
+              Tap to play
+            </button>
+            <span className="video__hint">Your browser paused autoplay until you press play once.</span>
+          </div>
+        )}
         {overlay && (
           <div className="video__overlay">
             <span>{overlay}</span>

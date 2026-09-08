@@ -87,6 +87,71 @@ FAMILY_PATTERNS: dict[str, list[str]] = {
 
 _COMPILED = {fam: re.compile("|".join(pats)) for fam, pats in FAMILY_PATTERNS.items()}
 
+# Language / region of a track, again from the artist genre strings. Order matters: the first
+# matching region wins, so specific markers come before broad ones. Tracks with no match are the
+# global (mostly anglophone) mainstream and get an empty tag.
+REGION_PATTERNS: list[tuple[str, str]] = [
+    ("turkish", r"turkish|arabesk|anadolu|turkce|türk"),
+    ("brazilian", r"brazil|brasil|\bmpb\b|sertanejo|pagode|samba|forr[oó]|bossa nova|\baxe\b|funk carioca|brega|piseiro"),
+    ("portuguese", r"portuguese|\bfado\b"),
+    (
+        "latin",
+        r"latin|reggaeton|salsa|bachata|cumbia|mariachi|\btango\b|flamenco|spanish|mexican|argentin|colombian|"
+        r"chilean|peruvian|cuban|puerto rican|venezuelan|dominican|\bbanda\b|norte[nñ]|corrido|bolero|ranchera|"
+        r"tropical|urbano|latino|merengue|vallenato|dembow|espa[nñ]ol|uruguayan|ecuadorian|guatemalan|boricua",
+    ),
+    ("french", r"french|chanson|fran[cç]ais|qu[eé]b[eé]c"),
+    ("german", r"german|deutsch|schlager|austrian|\bswiss\b|neue deutsche"),
+    ("italian", r"italian|\bitalo\b|napoletan"),
+    ("japanese", r"japanese|j-pop|j-rock|j-rap|anime|shibuya|city pop|vocaloid|\benka\b|japan"),
+    ("korean", r"korean|k-pop|k-rap|k-indie|k-rock|korea"),
+    ("chinese", r"chinese|mandopop|cantopop|c-pop|taiwan|hong kong|mandarin|cantonese|hokkien"),
+    (
+        "indian",
+        r"indian|bollywood|\bdesi\b|hindi|punjabi|tamil|telugu|filmi|bhangra|kannada|malayalam|marathi|bengali|sufi|ghazal|carnatic|hindustani",
+    ),
+    ("filipino", r"filipino|pinoy|\bopm\b|tagalog|philippin"),
+    ("indonesian", r"indonesian|malaysian|\bmalay\b|dangdut"),
+    ("thai", r"\bthai\b|luk thung"),
+    ("vietnamese", r"vietnam|v-pop"),
+    (
+        "arabic",
+        r"\barab|egyptian|lebanese|khaleeji|moroccan|algerian|\brai\b|tunisian|iraqi|syrian|palestinian|jordanian|kuwaiti|saudi",
+    ),
+    ("persian", r"persian|iranian"),
+    ("hebrew", r"israeli|hebrew|mizrahi"),
+    ("russian", r"russian|ukrainian|belarus|soviet|russelåter"),
+    ("polish", r"polish|polska|disco polo"),
+    ("dutch", r"\bdutch\b|nederpop|belgian|flemish|levenslied"),
+    ("swedish", r"swedish|swedish|svensk"),
+    ("norwegian", r"norwegian|norsk"),
+    ("danish", r"danish|dansk"),
+    ("finnish", r"finnish|suomi|iskelm"),
+    ("greek", r"greek|laiko|rebetiko|entehno"),
+    ("romanian", r"romanian|manele|moldov"),
+    ("hungarian", r"hungarian|magyar"),
+    ("czech", r"czech|slovak"),
+    ("balkan", r"serbian|croatian|bosnian|bulgarian|balkan|turbo folk|slovenian|macedonian|albanian|yugoslav"),
+    (
+        "african",
+        r"afrobeat|afropop|nigerian|ghanaian|south african|kenyan|amapiano|highlife|\bafro|tanzanian|ugandan|"
+        r"congolese|soukous|kwaito|gqom|bongo flava|ethiopian|zambian|zimbabwe|angolan|kizomba|mozambi|senegal|mali",
+    ),
+    ("caribbean", r"jamaican|dancehall|reggae|soca|calypso|trinidad|haitian|kompa|zouk"),
+    ("icelandic", r"icelandic"),
+]
+_REGION_COMPILED = [(name, re.compile(pat)) for name, pat in REGION_PATTERNS]
+
+
+def region_for(genres: list[str]) -> str:
+    joined = " | ".join(g.lower() for g in genres)
+    if not joined:
+        return ""
+    for name, rx in _REGION_COMPILED:
+        if rx.search(joined):
+            return name
+    return ""
+
 
 def parse_list(cell: object) -> list[str]:
     """The CSV stores lists as Python literals, e.g. "['A', 'B']"."""
@@ -179,8 +244,10 @@ def main() -> int:
 
     df["genres"] = df["artist_ids"].map(row_genres)
     df["families"] = df["genres"].map(families_for)
+    df["region"] = df["genres"].map(region_for)
     stats["rows_with_genres"] = int((df["genres"].map(len) > 0).sum())
     stats["rows_with_family"] = int((df["families"].map(len) > 0).sum())
+    stats["rows_with_region"] = int((df["region"] != "").sum())
 
     # ---- 4. de-duplicate remasters / re-releases -------------------------------
     key = df["name"].str.lower().str.replace(r"\s*[-(\[].*(remaster|version|edit|mix|live|mono|stereo).*$", "", regex=True)
@@ -213,6 +280,7 @@ def main() -> int:
         "explicit",
         "genres",
         "families",
+        "region",
         *SIMILARITY_FEATURES,
         "key",
         "mode",
@@ -235,6 +303,10 @@ def main() -> int:
     print("  family coverage:")
     for fam, cnt in fam_counts.items():
         print(f"    {fam:<22} {cnt}")
+    reg_counts = df.loc[df["region"] != "", "region"].value_counts()
+    print("  region coverage:")
+    for reg, cnt in reg_counts.head(12).items():
+        print(f"    {reg:<22} {cnt}")
     return 0
 
 

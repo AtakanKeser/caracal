@@ -129,8 +129,10 @@ export function getHealth(signal?: AbortSignal): Promise<Health> {
 
 /* ---- Profiles ---- */
 
-export function createProfile(name?: string): Promise<Profile> {
-  const body: CreateProfileRequest = name ? { name } : {}
+export function createProfile(name?: string, locale?: string): Promise<Profile> {
+  const body: CreateProfileRequest = {}
+  if (name) body.name = name
+  if (locale) body.locale = locale.slice(0, 16)
   return request<Profile>('/profiles', { method: 'POST', body })
 }
 
@@ -146,11 +148,16 @@ export function fetchQueue(id: string, body: QueueRequest = {}): Promise<Queue> 
   return request<Queue>(`/profiles/${enc(id)}/queue`, { method: 'POST', body })
 }
 
-export function sendFeedback(id: string, trackId: string, kind: FeedbackKind): Promise<FeedbackResponse> {
-  return request<FeedbackResponse>(`/profiles/${enc(id)}/feedback`, {
-    method: 'POST',
-    body: { track_id: trackId, kind },
-  })
+/** `progress` is how far into the track the signal happened (0..1); the backend weighs skips by it. */
+export function sendFeedback(
+  id: string,
+  trackId: string,
+  kind: FeedbackKind,
+  progress?: number,
+): Promise<FeedbackResponse> {
+  const body: { track_id: string; kind: FeedbackKind; progress?: number } = { track_id: trackId, kind }
+  if (progress !== undefined && Number.isFinite(progress)) body.progress = Math.max(0, Math.min(1, progress))
+  return request<FeedbackResponse>(`/profiles/${enc(id)}/feedback`, { method: 'POST', body })
 }
 
 export function logPlay(id: string, trackId: string, videoId?: string): Promise<PlayResponse> {

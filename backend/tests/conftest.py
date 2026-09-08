@@ -37,6 +37,7 @@ FAMILIES = ["pop", "rock", "hip hop", "jazz", "turkish", "electronic"]
 def _rows() -> list[dict]:
     rng = np.random.default_rng(7)
     rows = []
+    regions = {"turkish": "turkish", "electronic": "", "jazz": "", "pop": "", "rock": "", "hip hop": ""}
     spec = [  # (artist, family, year, energy, valence)
         ("Queen", "rock", 1975, 0.8, 0.6),
         ("Queen", "rock", 1980, 0.85, 0.7),
@@ -70,6 +71,7 @@ def _rows() -> list[dict]:
                     "explicit": bool(fam == "hip hop"),
                     "genres": [fam, f"{fam} sub"],
                     "families": [fam],
+                    "region": "korean" if artist == "Aphex Twin" else regions[fam],
                     "danceability": float(np.clip(0.5 + rng.normal(0, 0.15), 0, 1)),
                     "energy": float(np.clip(energy + rng.normal(0, 0.05), 0, 1)),
                     "valence": float(np.clip(valence + rng.normal(0, 0.05), 0, 1)),
@@ -160,9 +162,10 @@ def app_client(catalog, tmp_path, fake_resolver, monkeypatch):
     monkeypatch.setattr(settings, "openai_api_key", None)
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setattr(settings, "queue_size", 4)  # the fixture catalog is tiny
+    monkeypatch.setattr(settings, "youtube_verify_embeds", False)  # no network in tests
     db_mod.reset_engine_for_tests(f"sqlite:///{tmp_path / 'test.sqlite3'}")
     deps.set_interpreter(Interpreter(settings, families=catalog.families))
-    yt.set_video_service(yt.VideoService(settings, resolvers=[fake_resolver]))
+    yt.set_video_service(yt.VideoService(settings, resolvers=[fake_resolver], checker=None))
 
     from fennec.main import app
 
