@@ -21,6 +21,8 @@ class TrackOut(BaseModel):
     families: list[str]
     features: dict[str, float]
     region: str | None = None
+    key: int | None = None  # pitch class, 0 = C … 11 = B
+    mode: int | None = None  # 1 major, 0 minor
 
 
 class VideoOut(BaseModel):

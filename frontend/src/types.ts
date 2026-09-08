@@ -28,6 +28,9 @@ export interface Track {
   features: TrackFeatures
   /** Language / region tag derived from the artist's genres; null for the global mainstream. */
   region?: string | null
+  /** Musical key as a pitch class (0 = C … 11 = B) and mode (1 major, 0 minor). */
+  key?: number | null
+  mode?: number | null
 }
 
 export interface Video {

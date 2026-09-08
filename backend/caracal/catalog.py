@@ -119,6 +119,10 @@ class Track:
     features: dict[str, float]
     region: str | None = None
     known: bool = True
+    # musical key as a pitch class (0 = C … 11 = B) and mode (1 major, 0 minor); present for every
+    # track, unused by the recommender so far but the raw material for harmonic transitions
+    key: int | None = None
+    mode: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -134,6 +138,8 @@ class Track:
             "families": self.families,
             "features": self.features,
             "region": self.region,
+            "key": self.key,
+            "mode": self.mode,
         }
 
 
@@ -273,6 +279,8 @@ class Catalog:
             features={f: round(float(r[f]), 4) for f in self.feature_names},
             region=str(self.region[i]) or None,
             known=bool(self.known[i]),
+            key=int(r["key"]) if "key" in r else None,
+            mode=int(r["mode"]) if "mode" in r else None,
         )
 
     def families_at(self, i: int) -> list[str]:
