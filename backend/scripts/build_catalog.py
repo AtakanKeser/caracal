@@ -53,7 +53,8 @@ FAMILY_PATTERNS: dict[str, list[str]] = {
     "pop": [r"\bpop\b", r"synthpop", r"britpop", r"electropop", r"europop", r"dance pop"],
     "rock": [r"\brock\b", r"grunge", r"shoegaze", r"post-rock", r"new wave"],
     "metal": [r"metal", r"metalcore", r"deathcore", r"thrash", r"doom"],
-    "hip hop": [r"hip hop", r"\brap\b", r"\btrap\b", r"drill", r"grime", r"boom bap"],
+    # "rap metal" / "rap rock" belong to metal / rock, not hip hop
+    "hip hop": [r"hip hop", r"\brap\b(?! metal| rock)", r"\btrap\b(?! metal)", r"drill", r"grime", r"boom bap"],
     "r&b / soul": [r"r&b", r"\bsoul\b", r"neo soul", r"quiet storm", r"motown"],
     "electronic": [
         r"\bedm\b",

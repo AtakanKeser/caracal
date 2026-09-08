@@ -26,3 +26,6 @@ legacy/**/*.pkl
 .DS_Store
 .vscode/
 .idea/
+
+# committed, non-secret dev defaults
+!frontend/.env.development

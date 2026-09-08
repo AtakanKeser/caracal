@@ -42,6 +42,8 @@ def test_queue_feedback_and_history(app_client):
 
     hist = app_client.get(f"/profiles/{p['id']}/history").json()
     assert len(hist) == 1 and hist[0]["track"]["id"] == first and hist[0]["feedback"] == "like"
+    # timestamps are explicit UTC so browsers in other zones do not show "3 hours ago"
+    assert hist[0]["played_at"].endswith(("+00:00", "Z")) and p["created_at"].endswith(("+00:00", "Z"))
 
     stats = app_client.get(f"/profiles/{p['id']}").json()["stats"]
     assert stats == {"likes": 1, "dislikes": 0, "plays": 1}

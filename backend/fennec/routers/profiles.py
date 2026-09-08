@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from fennec.catalog import Catalog
 from fennec.config import get_settings
-from fennec.db import FEEDBACK_KINDS, Feedback, Play, Profile
+from fennec.db import FEEDBACK_KINDS, Feedback, Play, Profile, as_utc
 from fennec.deps import CatalogDep, ProfileDep, SessionDep
 from fennec.recommender import build_profile, build_queue, describe_filters
 from fennec.schemas import (
@@ -35,7 +35,7 @@ def profile_out(profile: Profile, session: Session) -> ProfileOut:
     return ProfileOut(
         id=profile.id,
         name=profile.name,
-        created_at=profile.created_at,
+        created_at=as_utc(profile.created_at),
         onboarding=profile.onboarding,
         active_filters=profile.active_filters,
         active_label=profile.active_label,
@@ -135,7 +135,9 @@ def history(
     for p in plays:
         t = catalog.get(p.track_id)
         if t:
-            out.append(HistoryItem(track=TrackOut(**t.to_dict()), played_at=p.started_at, feedback=verdict.get(p.track_id)))
+            out.append(
+                HistoryItem(track=TrackOut(**t.to_dict()), played_at=as_utc(p.started_at), feedback=verdict.get(p.track_id))
+            )
     return out
 
 

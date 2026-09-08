@@ -15,7 +15,7 @@ import type {
   Video,
 } from './types'
 
-const DEFAULT_BASE_URL = 'http://localhost:8000'
+const DEFAULT_BASE_URL = 'http://localhost:8010'
 
 export const API_BASE_URL: string = (import.meta.env.VITE_API_URL ?? DEFAULT_BASE_URL).replace(/\/+$/, '')
 

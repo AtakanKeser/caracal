@@ -22,6 +22,11 @@ def new_id() -> str:
     return uuid.uuid4().hex
 
 
+def as_utc(dt: datetime) -> datetime:
+    """SQLite drops the timezone; every timestamp we store is UTC, so put it back."""
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+
+
 class Base(DeclarativeBase):
     pass
 

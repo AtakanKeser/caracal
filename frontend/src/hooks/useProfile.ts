@@ -60,32 +60,32 @@ function bootProfileOnce(): Promise<Profile> {
   return bootInFlight
 }
 
+interface BootOutcome {
+  attempt: number
+  profile: Profile | null
+  error: string | null
+}
+
 /**
  * Creates a profile on first run, persists its id in localStorage and reloads it on start.
  */
 export function useProfile(enabled: boolean): ProfileState {
-  const [profile, setProfile] = useState<Profile | null>(null)
-  const [status, setStatus] = useState<ProfileStatus>('idle')
-  const [error, setError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const [outcome, setOutcome] = useState<BootOutcome>({ attempt: -1, profile: null, error: null })
 
   useEffect(() => {
     if (!enabled) return
     let cancelled = false
-    setStatus('loading')
-    setError(null)
 
     bootProfileOnce()
       .then((loaded) => {
         if (cancelled) return
         storeId(loaded.id)
-        setProfile(loaded)
-        setStatus('ready')
+        setOutcome({ attempt, profile: loaded, error: null })
       })
       .catch((err: unknown) => {
         if (cancelled) return
-        setError(describeError(err))
-        setStatus('error')
+        setOutcome({ attempt, profile: null, error: describeError(err) })
       })
 
     return () => {
@@ -93,7 +93,18 @@ export function useProfile(enabled: boolean): ProfileState {
     }
   }, [enabled, attempt])
 
+  const profile = outcome.profile
+  const error = outcome.attempt === attempt ? outcome.error : null
+  let status: ProfileStatus
+  if (!enabled) status = 'idle'
+  else if (outcome.attempt !== attempt) status = 'loading'
+  else status = outcome.error ? 'error' : 'ready'
+
   const profileId = profile?.id ?? null
+
+  const setProfile = useCallback((next: Profile) => {
+    setOutcome((prev) => ({ ...prev, profile: next, error: null }))
+  }, [])
 
   const refresh = useCallback(async (): Promise<Profile | null> => {
     if (!profileId) return null
@@ -105,7 +116,7 @@ export function useProfile(enabled: boolean): ProfileState {
       toast.error(describeError(err))
       return null
     }
-  }, [profileId])
+  }, [profileId, setProfile])
 
   const saveOnboarding = useCallback(
     async (body: OnboardingRequest): Promise<Profile> => {
@@ -114,7 +125,7 @@ export function useProfile(enabled: boolean): ProfileState {
       setProfile(updated)
       return updated
     },
-    [profileId],
+    [profileId, setProfile],
   )
 
   const retry = useCallback(() => setAttempt((n) => n + 1), [])

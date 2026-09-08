@@ -61,7 +61,7 @@ uv run uvicorn fennec.main:app --reload --port 8010
 # 2. frontend (second terminal)
 cd frontend
 npm install
-npm run dev                                 # http://localhost:5173
+npm run dev                                 # http://localhost:5173 (any port in CORS_ORIGINS)
 ```
 
 Copy [`.env.example`](.env.example) to `.env` in the repository root to add API keys. Nothing is
