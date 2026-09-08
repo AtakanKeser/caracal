@@ -14,8 +14,9 @@ type Track = {
               instrumentalness: number; speechiness: number; liveness: number; loudness: number; tempo: number };
 };
 type Video = { track_id: string; video_id: string; title: string | null; source: string | null; duration_s: number | null };
-type Preview = { track_id: string; country: string; apple_track_id: number | null; preview_url: string;
-                 artwork_url: string | null; apple_url: string | null; title: string | null; duration_s: number | null };
+type Preview = { track_id: string; country: string; provider: "itunes" | "deezer" | null; link_url: string | null;
+                 apple_track_id: number | null; preview_url: string; artwork_url: string | null; apple_url: string | null;
+                 title: string | null; duration_s: number | null };
 type MusicConfig = { previews: "itunes"; youtube: boolean; apple_music: boolean; affiliate_token: string | null };
 type Plan = { name: "free" | "pro"; llm_limit_per_day: number | null; llm_remaining_today: number | null };
 type QueueItem = { track: Track; reason: string; explore: boolean };  // explore = the queue's discovery slot
@@ -55,7 +56,7 @@ type Intent = {
 | GET | `/catalog/tracks/{id}` | | `Track` | |
 | GET | `/catalog/tracks/{id}/video` | | `Video` | resolves + caches a YouTube video (title/duration matched, embeddability verified); 404 when no convincing video exists; can take 1–3 s the first time |
 | POST | `/catalog/tracks/{id}/video/unplayable` | `{video_id}` | `Video` | the embed refused that video; returns an alternative or 404 |
-| GET | `/catalog/tracks/{id}/preview?country=tr` | | `Preview` | 30-second clip (m4a), artwork and Apple Music id from the iTunes Search API for that storefront; cached; 404 when no convincing match |
+| GET | `/catalog/tracks/{id}/preview?country=tr` | | `Preview` | 30-second clip, artwork and store ids from iTunes (with the Apple Music id) or Deezer for that storefront; cached; 404 when no convincing match; **503 + Retry-After** when both providers are rate limited (retry, do not skip) |
 | GET | `/music/config` | | `MusicConfig` | which sound sources this server offers |
 | GET | `/music/apple/developer-token` | | `{token, expires_at}` | MusicKit developer token (ES256 JWT) for full playback with the listener's Apple Music subscription; 503 when not configured |
 

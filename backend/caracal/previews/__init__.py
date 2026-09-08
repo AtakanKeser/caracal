@@ -1,10 +1,16 @@
-"""30-second previews, artwork and Apple Music identifiers from the iTunes Search API.
+"""30-second previews, artwork and store identifiers for the free tier.
 
-The Search API is public, needs no key, is country-aware and returns for every song a
-preview clip (m4a, ~30 s), album artwork, the Apple Music catalog id (the same id MusicKit
-uses for full playback) and a store link that can carry an affiliate token. It is the free
-tier's sound source: previews may be played anywhere, including in the background on phones,
-because they are Apple's promotional clips. Results are cached per track and storefront.
+Two public, key-less providers:
+
+* iTunes Search API – preview clip (m4a), artwork, the Apple Music catalog id (the same id
+  MusicKit uses for full playback) and a store link that can carry an affiliate token.
+  Storefront-aware. Rate limited to roughly 20 requests a minute per IP.
+* Deezer search – preview clip (mp3), artwork and a track link. Generous limits (50 requests
+  per 5 seconds). Used when iTunes is rate limited or has no convincing match.
+
+Previews are Apple's / Deezer's promotional clips, so they may be played anywhere, including
+in the background on phones. Results are cached per track and storefront; a temporary
+rate-limit failure is never cached as "unavailable".
 """
 
 from __future__ import annotations
@@ -22,21 +28,35 @@ from caracal.youtube import clean_name
 
 log = logging.getLogger("caracal.previews")
 
-SEARCH_URL = "https://itunes.apple.com/search"
+ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
+DEEZER_SEARCH_URL = "https://api.deezer.com/search"
 MIN_SCORE = 1.0
 BAD_WORDS = ("karaoke", "tribute", "cover", "instrumental", "made famous", "in the style of", "8d", "sped up", "slowed")
 DEFAULT_COUNTRY = "us"
 
 
+class RateLimited(Exception):
+    """The provider asked us to slow down; the track is not unavailable, just not resolvable now."""
+
+
+class PreviewUnavailableNow(Exception):
+    """Every provider is rate limited or unreachable at the moment."""
+
+
 @dataclass(slots=True)
 class PreviewCandidate:
-    apple_id: int
+    provider: str  # itunes | deezer
+    provider_id: int
     title: str
     artist: str
     duration_s: int | None
     preview_url: str
     artwork_url: str | None
-    apple_url: str | None
+    link_url: str | None
+
+    @property
+    def apple_id(self) -> int | None:
+        return self.provider_id if self.provider == "itunes" else None
 
 
 def country_for(locale: str | None) -> str:
@@ -105,8 +125,10 @@ class ItunesResolver:
     def search(self, track: Track, country: str, limit: int = 6) -> list[PreviewCandidate]:
         term = f"{track.primary_artist} {clean_name(track.name)}"
         r = self.http.get(
-            SEARCH_URL, params={"term": term, "entity": "song", "media": "music", "limit": limit, "country": country}
+            ITUNES_SEARCH_URL, params={"term": term, "entity": "song", "media": "music", "limit": limit, "country": country}
         )
+        if r.status_code in (403, 429):
+            raise RateLimited(f"itunes {r.status_code}")
         r.raise_for_status()
         out: list[PreviewCandidate] = []
         for it in r.json().get("results", []):
@@ -115,21 +137,86 @@ class ItunesResolver:
             ms = it.get("trackTimeMillis")
             out.append(
                 PreviewCandidate(
-                    apple_id=int(it["trackId"]),
+                    provider="itunes",
+                    provider_id=int(it["trackId"]),
                     title=str(it.get("trackName") or ""),
                     artist=str(it.get("artistName") or ""),
                     duration_s=int(ms / 1000) if isinstance(ms, (int, float)) else None,
                     preview_url=str(it["previewUrl"]),
                     artwork_url=big_artwork(it.get("artworkUrl100")),
-                    apple_url=it.get("trackViewUrl"),
+                    link_url=it.get("trackViewUrl"),
+                )
+            )
+        return out
+
+
+class DeezerResolver:
+    name = "deezer"
+
+    def __init__(self):
+        self.http = httpx.Client(timeout=8.0, headers={"User-Agent": "Caracal/1.0"})
+
+    def search(self, track: Track, country: str, limit: int = 6) -> list[PreviewCandidate]:
+        q = f"{track.primary_artist} {clean_name(track.name)}"
+        r = self.http.get(DEEZER_SEARCH_URL, params={"q": q, "limit": limit})
+        if r.status_code == 429:
+            raise RateLimited("deezer 429")
+        r.raise_for_status()
+        body = r.json()
+        if isinstance(body, dict) and body.get("error"):
+            code = body["error"].get("code")
+            if code == 4:  # quota limit exceeded
+                raise RateLimited("deezer quota")
+            return []
+        out: list[PreviewCandidate] = []
+        for d in body.get("data", []):
+            if not d.get("preview") or not d.get("id"):
+                continue
+            album = d.get("album") or {}
+            out.append(
+                PreviewCandidate(
+                    provider="deezer",
+                    provider_id=int(d["id"]),
+                    title=str(d.get("title") or ""),
+                    artist=str((d.get("artist") or {}).get("name") or ""),
+                    duration_s=int(d["duration"]) if isinstance(d.get("duration"), (int, float)) else None,
+                    preview_url=str(d["preview"]),
+                    artwork_url=album.get("cover_xl") or album.get("cover_big"),
+                    link_url=d.get("link"),
                 )
             )
         return out
 
 
 class PreviewService:
-    def __init__(self, resolver: ItunesResolver | None = None):
-        self.resolver = resolver or ItunesResolver()
+    def __init__(self, resolvers: list | None = None):
+        self.resolvers = resolvers if resolvers is not None else [ItunesResolver(), DeezerResolver()]
+
+    @property
+    def active(self) -> str:
+        return ",".join(r.name for r in self.resolvers)
+
+    def _candidates(self, track: Track, country: str) -> tuple[list[PreviewCandidate], bool]:
+        """All candidates from providers in order; the flag says whether any provider was rate limited."""
+        found: list[PreviewCandidate] = []
+        limited = False
+        for r in self.resolvers:
+            try:
+                cands = r.search(track, country)
+                if not cands and country != DEFAULT_COUNTRY and r.name == "itunes":
+                    cands = r.search(track, DEFAULT_COUNTRY)  # not on the local storefront
+            except RateLimited as exc:
+                log.warning("preview provider %s rate limited (%s)", r.name, exc)
+                limited = True
+                continue
+            except Exception as exc:  # network / parsing
+                log.warning("preview provider %s failed for %s: %s", r.name, track.id, exc)
+                limited = True
+                continue
+            found.extend(cands)
+            if pick_best(track, cands) is not None:
+                break  # a convincing match from the preferred provider; no need to ask the next
+        return found, limited
 
     def resolve(self, track: Track, country: str, session: Session, force: bool = False) -> PreviewLink | None:
         country = (country or DEFAULT_COUNTRY).lower()[:2]
@@ -139,14 +226,10 @@ class PreviewService:
                 return link
             if link.unavailable and (utcnow() - link.resolved_at.replace(tzinfo=utcnow().tzinfo)).days < 7:
                 return None
-        candidates: list[PreviewCandidate] = []
-        try:
-            candidates = self.resolver.search(track, country)
-            if not candidates and country != DEFAULT_COUNTRY:
-                candidates = self.resolver.search(track, DEFAULT_COUNTRY)  # not on the local storefront
-        except Exception as exc:  # network / parsing
-            log.warning("preview search failed for %s: %s", track.id, exc)
+        candidates, limited = self._candidates(track, country)
         best = pick_best(track, candidates)
+        if best is None and limited:
+            raise PreviewUnavailableNow(track.id)  # do not poison the cache with a temporary failure
         if link is None:
             link = PreviewLink(track_id=track.id, country=country)
             session.add(link)
@@ -156,10 +239,12 @@ class PreviewService:
             link.unavailable = True
             session.commit()
             return None
+        link.provider = best.provider
         link.apple_track_id = best.apple_id
         link.preview_url = best.preview_url
         link.artwork_url = best.artwork_url
-        link.apple_url = best.apple_url
+        link.link_url = best.link_url
+        link.apple_url = best.link_url if best.provider == "itunes" else None
         link.title = best.title
         link.duration_s = best.duration_s
         link.unavailable = False

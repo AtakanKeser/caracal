@@ -29,11 +29,12 @@ def test_pick_best_prefers_the_real_song_and_rejects_covers(catalog):
     track = catalog.get("t000")  # "Queen anthem" by Queen
     dur = int(track.duration_ms / 1000)
     cands = [
-        PreviewCandidate(1, "Queen anthem (Karaoke Version)", "Karaoke Kings", dur, "p1", None, None),
-        PreviewCandidate(2, "Queen anthem", "Queen", dur, "p2", "art", "url"),
-        PreviewCandidate(3, "Radiohead anthem", "Radiohead", dur, "p3", None, None),
+        PreviewCandidate("itunes", 1, "Queen anthem (Karaoke Version)", "Karaoke Kings", dur, "p1", None, None),
+        PreviewCandidate("itunes", 2, "Queen anthem", "Queen", dur, "p2", "art", "url"),
+        PreviewCandidate("itunes", 3, "Radiohead anthem", "Radiohead", dur, "p3", None, None),
     ]
     assert pick_best(track, cands).apple_id == 2
+    assert PreviewCandidate("deezer", 9, "x", "y", None, "p", None, None).apple_id is None
     assert pick_best(track, [cands[0], cands[2]]) is None
     assert pick_best(track, []) is None
 
@@ -59,6 +60,7 @@ def test_apple_developer_token_is_a_valid_es256_jwt(monkeypatch):
 def test_music_config_and_token_endpoint(app_client):
     cfg = app_client.get("/music/config").json()
     assert cfg == {"previews": "itunes", "youtube": True, "apple_music": False, "affiliate_token": None}
+    assert app_client.get("/health").json()["previews"] == "fake-itunes"
     assert app_client.get("/music/apple/developer-token").status_code == 503
     assert app_client.get("/health").json()["apple_music"] is False
 
@@ -124,3 +126,62 @@ def test_feedback_source_is_stored_and_preview_completions_are_weak(app_client):
         row = session.execute(select(db_mod.Feedback).where(db_mod.Feedback.profile_id == p["id"])).scalar_one()
         assert row.source == "preview"
     assert SIGNAL_WEIGHTS["preview_complete"] < SIGNAL_WEIGHTS["complete"]
+
+
+def test_rate_limited_itunes_falls_back_to_deezer_and_never_poisons_the_cache(catalog, tmp_path):
+    from sqlalchemy import select
+
+    from caracal import db as db_mod
+    from caracal.previews import PreviewService, PreviewUnavailableNow, RateLimited
+
+    class Limited:
+        name = "itunes"
+
+        def search(self, track, country, limit=6):
+            raise RateLimited("429")
+
+    class Deezer:
+        name = "deezer"
+
+        def __init__(self, ok=True):
+            self.ok = ok
+
+        def search(self, track, country, limit=6):
+            if not self.ok:
+                raise RateLimited("quota")
+            return [
+                PreviewCandidate(
+                    "deezer",
+                    77,
+                    track.name,
+                    track.primary_artist,
+                    int(track.duration_ms / 1000),
+                    "https://d/p.mp3",
+                    "https://d/c.jpg",
+                    "https://deezer/77",
+                )
+            ]
+
+    db_mod.reset_engine_for_tests(f"sqlite:///{tmp_path / 'pv.sqlite3'}")
+    track = catalog.get("t000")
+    with db_mod._SessionLocal() as session:
+        link = PreviewService(resolvers=[Limited(), Deezer()]).resolve(track, "tr", session)
+        assert link.provider == "deezer" and link.apple_track_id is None and link.link_url == "https://deezer/77"
+        # both providers limited: a temporary failure, nothing cached
+        try:
+            PreviewService(resolvers=[Limited(), Deezer(ok=False)]).resolve(catalog.get("t001"), "tr", session)
+            raise AssertionError("expected PreviewUnavailableNow")
+        except PreviewUnavailableNow:
+            pass
+        assert session.execute(select(db_mod.PreviewLink).where(db_mod.PreviewLink.track_id == "t001")).first() is None
+
+
+def test_preview_endpoint_reports_temporary_outage_as_503(app_client, fake_previews, monkeypatch):
+    from caracal.previews import RateLimited
+
+    def limited(track, country, limit=6):
+        raise RateLimited("429")
+
+    monkeypatch.setattr(fake_previews, "search", limited)
+    r = app_client.get("/catalog/tracks/t001/preview", params={"country": "us"})
+    assert r.status_code == 503 and r.headers.get("retry-after") == "5"

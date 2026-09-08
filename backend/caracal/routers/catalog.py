@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 
 from caracal.catalog import Catalog
 from caracal.deps import CatalogDep, PreviewDep, SessionDep, VideoDep
-from caracal.previews import PreviewService
+from caracal.previews import PreviewService, PreviewUnavailableNow
 from caracal.schemas import FamilyOut, PreviewOut, TrackOut, UnplayableIn, VideoOut
 from caracal.youtube import VideoService
 
@@ -76,12 +76,17 @@ def preview(
     t = catalog.get(track_id)
     if t is None:
         raise HTTPException(404, "track not found")
-    link = previews.resolve(t, country.lower(), session)
+    try:
+        link = previews.resolve(t, country.lower(), session)
+    except PreviewUnavailableNow:
+        raise HTTPException(503, "preview providers are rate limited, retry shortly", headers={"Retry-After": "5"}) from None
     if link is None or not link.preview_url:
         raise HTTPException(404, "no preview available for this track")
     return PreviewOut(
         track_id=t.id,
         country=link.country,
+        provider=link.provider,
+        link_url=link.link_url,
         apple_track_id=link.apple_track_id,
         preview_url=link.preview_url,
         artwork_url=link.artwork_url,

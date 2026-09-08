@@ -107,10 +107,12 @@ class PreviewLink(Base):
 
     track_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     country: Mapped[str] = mapped_column(String(2), primary_key=True, default="us")
-    apple_track_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # Apple Music catalog id
+    provider: Mapped[str | None] = mapped_column(String(16), nullable=True)  # itunes | deezer
+    apple_track_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # Apple Music catalog id (itunes only)
     preview_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     artwork_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     apple_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    link_url: Mapped[str | None] = mapped_column(String(500), nullable=True)  # the provider's page for the song
     title: Mapped[str | None] = mapped_column(String(300), nullable=True)
     duration_s: Mapped[int | None] = mapped_column(Integer, nullable=True)
     resolved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -155,6 +157,8 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("profiles", "llm_used", "INTEGER DEFAULT 0"),
     ("feedback", "progress", "FLOAT"),
     ("feedback", "source", "VARCHAR(16)"),
+    ("preview_links", "provider", "VARCHAR(16)"),
+    ("preview_links", "link_url", "VARCHAR(500)"),
 ]
 
 

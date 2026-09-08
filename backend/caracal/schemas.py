@@ -34,6 +34,8 @@ class VideoOut(BaseModel):
 class PreviewOut(BaseModel):
     track_id: str
     country: str
+    provider: str | None = None  # itunes | deezer
+    link_url: str | None = None  # the provider's page for the song
     apple_track_id: int | None = None
     preview_url: str
     artwork_url: str | None = None

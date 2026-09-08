@@ -13,6 +13,7 @@ from caracal.config import get_settings
 from caracal.db import get_engine
 from caracal.deps import get_interpreter
 from caracal.music import apple_music_configured
+from caracal.previews import get_preview_service
 from caracal.routers import catalog, command, music, profiles
 from caracal.schemas import HealthOut
 from caracal.youtube import get_video_service
@@ -52,7 +53,7 @@ def create_app() -> FastAPI:
             catalog_size=get_catalog().size,
             interpreter=get_interpreter().provider,
             youtube=get_video_service().active,
-            previews="itunes",
+            previews=get_preview_service().active,
             apple_music=apple_music_configured(),
         )
 

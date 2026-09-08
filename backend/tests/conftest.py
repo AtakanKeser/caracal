@@ -164,6 +164,7 @@ class FakePreviewResolver:
         dur = int(track.duration_ms / 1000)
         return [
             pv.PreviewCandidate(
+                "itunes",
                 1001,
                 track.name,
                 track.primary_artist,
@@ -172,7 +173,9 @@ class FakePreviewResolver:
                 "https://img/600x600bb.jpg",
                 "https://music.apple.com/x",
             ),
-            pv.PreviewCandidate(1002, f"{track.name} (Karaoke)", "Karaoke Kings", dur, "https://audio/k.m4a", None, None),
+            pv.PreviewCandidate(
+                "itunes", 1002, f"{track.name} (Karaoke)", "Karaoke Kings", dur, "https://audio/k.m4a", None, None
+            ),
         ]
 
 
@@ -195,7 +198,7 @@ def app_client(catalog, tmp_path, fake_resolver, fake_previews, monkeypatch):
     db_mod.reset_engine_for_tests(f"sqlite:///{tmp_path / 'test.sqlite3'}")
     deps.set_interpreter(Interpreter(settings, families=catalog.families))
     yt.set_video_service(yt.VideoService(settings, resolvers=[fake_resolver], checker=None))
-    pv.set_preview_service(pv.PreviewService(resolver=fake_previews))
+    pv.set_preview_service(pv.PreviewService(resolvers=[fake_previews]))
     for key in ("apple_team_id", "apple_musickit_key_id", "apple_musickit_private_key", "apple_musickit_private_key_path"):
         monkeypatch.setattr(settings, key, None)
 
