@@ -26,6 +26,10 @@ from caracal.db import Feedback, Play, Profile
 SIGNAL_WEIGHTS = {"like": 1.0, "complete": 0.5, "preview_complete": 0.2, "skip": -0.35, "dislike": -1.0}
 # same signals on the artist level
 ARTIST_SIGNALS = {"like": 1.0, "complete": 0.4, "preview_complete": 0.15, "skip": -0.3, "dislike": -1.0}
+# genre-family affinity: a liked track lifts its families, a disliked one pushes them back down, so a
+# listener whose taste moves (or who was taught wrong) can steer out of a family instead of being stuck
+# in it. The penalty is smaller than the bonus: a couple of bad tracks should not undo a run of likes.
+FAM_LIKE, FAM_DISLIKE, FAM_WINDOW = 0.5, 0.35, 50
 
 # onboarding moods -> target raw audio features (missing dims fall back to the catalog mean)
 MOOD_TARGETS: dict[str, dict[str, float]] = {
@@ -202,6 +206,7 @@ def build_profile(catalog: Catalog, session: Session, profile: Profile, recent_w
     ordered = sorted(latest.items(), key=lambda kv: order[kv[0]])
     n = len(ordered)
     pos_idx, pos_w, neg_idx, neg_w = [], [], [], []
+    disliked_order: list[str] = []  # newest last, for the family penalty below
     artist_sum: dict[int, float] = {}
     region_votes: dict[str, float] = {}
     for rank, (tid, (kind, progress)) in enumerate(ordered):
@@ -228,6 +233,7 @@ def build_profile(catalog: Catalog, session: Session, profile: Profile, recent_w
             tp.liked_ids.append(tid)
         if kind == "dislike":
             tp.disliked_ids.add(tid)
+            disliked_order.append(tid)
     tp.signal_count = n
     tp.artist_affinity = {c: float(np.tanh(s / 2.0)) for c, s in artist_sum.items()}
 
@@ -267,13 +273,17 @@ def build_profile(catalog: Catalog, session: Session, profile: Profile, recent_w
     if neg_idx:
         tp.negative = catalog.vector_from_tracks(np.asarray(neg_idx), np.asarray(neg_w))
 
-    # family affinity: onboarding picks + families of liked tracks
+    # family affinity: onboarding picks, lifted by the families of liked tracks and pushed down by
+    # the families of disliked ones; a family the listener keeps rejecting falls out altogether
     fam: dict[str, float] = {f: 1.0 for f in ob.get("families", []) if f in catalog.family_masks}
-    for tid in tp.liked_ids[-50:]:
-        t = catalog.get(tid)
-        if t:
-            for f in t.families:
-                fam[f] = fam.get(f, 0.0) + 0.5
+    verdicts = [(tid, FAM_LIKE) for tid in tp.liked_ids[-FAM_WINDOW:]]
+    verdicts += [(tid, -FAM_DISLIKE) for tid in disliked_order[-FAM_WINDOW:]]
+    for tid, w in verdicts:
+        track = catalog.get(tid)
+        if track:
+            for f in track.families:
+                fam[f] = fam.get(f, 0.0) + w
+    fam = {f: v for f, v in fam.items() if v > 0.0}
     if fam:
         mx = max(fam.values())
         tp.family_weights = {k: v / mx for k, v in fam.items()}
