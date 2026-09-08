@@ -31,18 +31,29 @@ frontend (React + Vite)                     backend (FastAPI, Python 3.12)
   Nine standardized audio features form a unit vector per track; similarity is a single
   matrix product over the whole catalog (~20 ms).
 - **Taste profile** ([`backend/fennec/recommender.py`](backend/fennec/recommender.py)): likes, completions,
-  skips and dislikes become positive and negative vectors, weighted by recency. Onboarding
-  (genre families, decades, moods, a few loved songs) seeds the cold start. Candidates are
-  scored additively (similarity, dislike repulsion, family affinity, era, popularity, a little
-  noise) and a queue is picked with one track per artist. Chat filters narrow the pool and are
-  relaxed step by step when they leave too few songs.
+  skips (weighed by how far the listener got) and dislikes become positive and negative
+  vectors, weighted by recency; explicit verdicts always outrank implicit ones. Onboarding
+  (genre families, decades, moods, a few loved songs) and the browser locale seed the cold
+  start. Every track carries a language / region tag (from artist genres, or the title's
+  script and vocabulary), so a Turkish listener gets Turkish and global music rather than
+  random Filipino rock, and a cold queue mixes in the global mainstream until the listener
+  confirms a region. Candidates are scored additively (similarity, dislike repulsion, family
+  affinity, region, per-artist affinity, artist fatigue, era, popularity, a little noise); a
+  queue is picked with one track per artist, near-duplicate suppression and, once the
+  listener is known, one discovery slot outside their core genres. Chat filters narrow the
+  pool and are relaxed step by step when they leave too few songs.
 - **Command interpreter** ([`backend/fennec/interpreter/`](backend/fennec/interpreter/)): player controls are
   matched instantly by rules. Everything else goes to Claude or an OpenAI model with a
   structured-output schema (`recommend | play | control | reset | chat`), with a rule-based
   parser as fallback and a circuit breaker so a dead API key never slows the app down.
 - **Playback** ([`backend/fennec/youtube/`](backend/fennec/youtube/)): each track is matched to a YouTube video
   by title similarity and duration, via the Data API when a key is configured and yt-dlp
-  otherwise. Matches are cached in SQLite; videos the embed refuses are remembered and replaced.
+  otherwise. A pick must clear a minimum score (better no video than the wrong song), shorts,
+  live streams and loops are excluded, and the final pick is verified with YouTube's oEmbed
+  endpoint so the embed almost never hits an error. Matches are cached in SQLite; videos the
+  embed still refuses are remembered and replaced. `scripts/audit_youtube.py` measures the
+  match rate on a stratified sample (last run: 43/45 matched, 100 % of them embeddable).
+  The player itself handles blocked autoplay, stalls, media keys and remembers the volume.
 
 The full HTTP contract is in [`docs/api.md`](docs/api.md).
 
@@ -78,9 +89,10 @@ required: without keys the rule-based interpreter and yt-dlp search are used.
 
 ```bash
 cd backend
-uv run pytest                 # 39 tests over a synthetic catalog, no network
+uv run pytest                 # 52 tests over a synthetic catalog, no network
 uv run ruff check . && uv run ruff format --check .
-uv run python scripts/smoke.py   # end-to-end against a running backend (real catalog + YouTube)
+uv run python scripts/smoke.py          # end-to-end against a running backend (real catalog + YouTube)
+uv run python scripts/audit_youtube.py  # YouTube match quality on 45 sampled tracks (network)
 ```
 
 ## Layout

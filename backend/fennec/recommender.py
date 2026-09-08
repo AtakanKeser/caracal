@@ -197,7 +197,9 @@ def build_profile(catalog: Catalog, session: Session, profile: Profile, recent_w
         artist_sum[code] = artist_sum.get(code, 0.0) + a * recency
         region = catalog.region[i]
         if region and w != 0:
-            region_votes[region] = region_votes.get(region, 0.0) + (0.5 if w > 0 else -0.35) * abs(w) * 2
+            # a like is a clear vote for a language; a passive completion (tab left open) only a quarter of one
+            vote = 1.0 if kind == "like" else 0.25 if kind == "complete" else -0.7 * abs(w)
+            region_votes[region] = region_votes.get(region, 0.0) + vote
         if kind == "like":
             tp.liked_ids.append(tid)
         if kind == "dislike":
