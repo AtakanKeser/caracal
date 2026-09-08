@@ -123,6 +123,24 @@ class PreviewLink(Base):
     unavailable: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
+class TrackFact(Base):
+    """Metadata learned from a store lookup while resolving a preview.
+
+    Most of the catalog came from datasets that left the year, genre and explicit flag blank; the
+    stores know all three. Every preview the app resolves is a free lookup, so the gaps fill in on
+    their own as people listen. scripts/build_catalog.py folds this table into the next rebuild.
+    """
+
+    __tablename__ = "track_facts"
+
+    track_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    year: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    genre: Mapped[str | None] = mapped_column(String(80), nullable=True)  # the store's own label
+    explicit: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    source: Mapped[str] = mapped_column(String(16), default="itunes")
+    fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class IntentCache(Base):
     """Parsed chat commands, keyed by a hash of the normalised message and the prompt version.
 

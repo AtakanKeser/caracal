@@ -41,7 +41,16 @@ frontend (React + Vite)                     backend (FastAPI, Python 3.12)
   are propagated by artist name into 20 coarse families, and every track gets a language /
   region tag from its genres or the title's script and vocabulary. Nine standardized audio
   features form a unit vector per track; similarity is a single matrix product over the whole
-  catalog (~50 ms). Text search runs on a SQLite FTS5 index with diacritic folding, so
+  catalog (~50 ms). The datasets stop in 2021, because Spotify closed its audio-feature
+  endpoints in November 2024 and nothing newer can be had with those nine features attached, so
+  current music comes from Apple's per-country most-played feeds via
+  [`scripts/fetch_new_releases.py`](backend/scripts/fetch_new_releases.py). Those rows carry a
+  real release year, a store genre and a preview but no audio features: they are marked
+  `has_features = false`, sit at the origin of the feature space so they score 0 against every
+  taste profile rather than a misleading similarity, and are reachable by name, genre and year.
+  The stores also answer the gaps the datasets left — 90% of the catalog has no year — so every
+  preview the app resolves records what it learned in `track_facts`, which the next rebuild
+  folds in. Text search runs on a SQLite FTS5 index with diacritic folding, so
   "gulumse" finds "Gülümse". Tracks with full metadata (year, popularity) get a small bonus in
   recommendation, so the long tail enriches similarity search without flooding cold starts.
 - **Taste profile** ([`backend/caracal/recommender.py`](backend/caracal/recommender.py)): likes, completions,
@@ -91,7 +100,8 @@ Requirements: [uv](https://docs.astral.sh/uv/), Node 20+, and the raw data in `d
 cd backend
 uv sync                                     # installs Python 3.12 + dependencies
 uv run python scripts/fetch_sources.py      # ~200 MB of public datasets → data/raw/
-uv run python scripts/build_catalog.py      # ~100 s → data/catalog.parquet, features.npy, search.sqlite
+uv run python scripts/fetch_new_releases.py  # current chart songs → data/raw/new_releases.json
+uv run python scripts/build_catalog.py      # ~110 s → data/catalog.parquet, features.npy, search.sqlite
 uv run uvicorn caracal.main:app --reload --port 8010
 
 # 2. frontend (second terminal)
@@ -135,7 +145,7 @@ uv run python scripts/audit_youtube.py  # YouTube match quality on 45 sampled tr
 
 ```
 backend/caracal/        FastAPI app: catalog, recommender, interpreter, youtube, routers
-backend/scripts/       build_catalog.py (data pipeline), smoke.py
+backend/scripts/       build_catalog.py (data pipeline), fetch_new_releases.py, eval_recommender.py, smoke.py
 backend/tests/         pytest suite
 frontend/src/          React app: hooks (player, profile, queue), components, api client
 docs/api.md            HTTP contract

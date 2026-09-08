@@ -492,6 +492,7 @@ KEEP_COLUMNS = [
     *SIMILARITY_FEATURES,
     "key",
     "mode",
+    "has_features",
 ]
 
 
@@ -533,6 +534,7 @@ def load_base(csv: Path, genres_json: Path, stats: dict) -> pd.DataFrame:
     df["popularity"] = df["popularity"].fillna(0).astype(int)
     df["pop_known"] = True
     df["known"] = True
+    df["has_features"] = True
     return df[KEEP_COLUMNS]
 
 
@@ -594,7 +596,61 @@ def load_extra(parquet: Path, genre_rows: pd.DataFrame | None, base: pd.DataFram
     found = lookup.notna()
     x.loc[lookup[found].index, "genres"] = lookup[found]
     stats["extra_with_artist_genre"] = int(found.sum())
+    x["has_features"] = True
     return x[KEEP_COLUMNS]
+
+
+def load_new_releases(path: Path, stats: dict) -> pd.DataFrame | None:
+    """Current chart songs from scripts/fetch_new_releases.py.
+
+    They arrive with a real release year, a store genre and a preview but no audio features, so they
+    are marked has_features=False; the build gives them a zero vector, which scores 0 against every
+    taste profile instead of a misleading similarity.
+    """
+    if not path.exists():
+        return None
+    rows = json.loads(path.read_text())
+    if not rows:
+        return None
+    df = pd.DataFrame(rows)
+    stats["new_release_rows"] = int(len(df))
+    df["artists"] = df["artists"].map(list)
+    df["genres"] = df["genres"].map(list)
+    df["pop_known"] = True
+    df["known"] = df["year"].gt(0) & df["genres"].map(len).gt(0)
+    df["has_features"] = False
+    for col in SIMILARITY_FEATURES:
+        df[col] = np.nan
+    df["key"] = -1
+    df["mode"] = -1
+    return df[KEEP_COLUMNS]
+
+
+def apply_track_facts(df: pd.DataFrame, db: Path, stats: dict) -> pd.DataFrame:
+    """Fill blanks from what the stores told us while resolving previews (table `track_facts`)."""
+    if not db.exists():
+        return df
+    with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as conn:
+        try:
+            facts = pd.read_sql_query("SELECT track_id, year, genre, explicit FROM track_facts", conn)
+        except pd.errors.DatabaseError:
+            return df
+    if facts.empty:
+        return df
+    facts = facts.drop_duplicates("track_id").set_index("track_id")
+    idx = df["id"].map(facts["year"])
+    fill_year = df["year"].le(0) & idx.notna() & idx.gt(0)
+    df.loc[fill_year, "year"] = idx[fill_year].astype(int)
+    genre = df["id"].map(facts["genre"])
+    fill_genre = (df["genres"].map(len) == 0) & genre.notna() & (genre.astype(str).str.len() > 0)
+    df.loc[fill_genre, "genres"] = genre[fill_genre].map(lambda g: [str(g)])
+    upgraded = (~df["known"]) & df["year"].gt(0) & (df["genres"].map(len) > 0)
+    df.loc[upgraded, "known"] = True  # only ever promotes a row, never demotes one
+    stats["facts_year_filled"] = int(fill_year.sum())
+    stats["facts_genre_filled"] = int(fill_genre.sum())
+    stats["facts_known_upgraded"] = int(upgraded.sum())
+    stats["facts_rows"] = int(len(facts))
+    return df
 
 
 # ----------------------------------------------------------------------------- build
@@ -625,6 +681,8 @@ def main() -> int:
     ap.add_argument("--genres", type=Path, default=RAW / "add_genres_state.json")
     ap.add_argument("--extra", type=Path, default=RAW / "spotify_2m.parquet")
     ap.add_argument("--extra-genres", type=Path, default=RAW / "spotify_114k_genres.csv")
+    ap.add_argument("--new-releases", type=Path, default=RAW / "new_releases.json")
+    ap.add_argument("--db", type=Path, default=OUT_DIR / "caracal.sqlite3", help="for the track_facts table")
     ap.add_argument("--no-extra", action="store_true", help="build from the original CSV only")
     ap.add_argument("--out", type=Path, default=OUT_DIR)
     args = ap.parse_args()
@@ -640,13 +698,20 @@ def main() -> int:
         extra = load_extra(args.extra, load_114k(args.extra_genres), base, stats)
         if extra is not None:
             frames.append(extra)
+    fresh = load_new_releases(args.new_releases, stats)
+    if fresh is not None:
+        frames.append(fresh)
+        print(f"  {len(fresh)} current chart songs from {args.new_releases.name}")
     df = pd.concat(frames, ignore_index=True)
+    df = apply_track_facts(df, args.db, stats)
     print(f"  {len(df)} rows before de-duplication ({time.time() - t0:.0f}s)")
 
     # de-duplicate remasters / re-releases / the same song from several sources: keep the row with
     # the most metadata, then the most popular
     df["_key"] = dedupe_key(df["name"], df["primary_artist"])
-    df = df.sort_values(["known", "pop_known", "popularity"], ascending=[False, False, False]).drop_duplicates("_key")
+    df = df.sort_values(
+        ["has_features", "known", "pop_known", "popularity"], ascending=[False, False, False, False]
+    ).drop_duplicates("_key")
     df = df.sort_values(["known", "popularity", "year"], ascending=[False, False, False]).drop(columns="_key")
     df = df.reset_index(drop=True)
     stats["rows_out"] = int(len(df))
@@ -662,15 +727,19 @@ def main() -> int:
     stats["rows_with_region"] = int((region != "").sum())
     print(f"  regions done ({time.time() - t0:.0f}s)")
 
-    # similarity feature matrix
+    # similarity feature matrix; the scale comes only from rows that really have features, and rows
+    # without any sit at the origin so they score 0 against every taste vector rather than a lie
+    has_feats = df["has_features"].to_numpy(dtype=bool)
     feats = df[SIMILARITY_FEATURES].astype("float64").to_numpy()
-    means = feats.mean(axis=0)
-    stds = feats.std(axis=0)
+    means = feats[has_feats].mean(axis=0)
+    stds = feats[has_feats].std(axis=0)
     stds[stds == 0] = 1.0
-    z = (feats - means) / stds
+    z = (np.nan_to_num(feats, nan=0.0) - means) / stds
+    z[~has_feats] = 0.0
     norms = np.linalg.norm(z, axis=1, keepdims=True)
     norms[norms == 0] = 1.0
     z = (z / norms).astype("float32")
+    stats["rows_without_features"] = int((~has_feats).sum())
 
     # write
     args.out.mkdir(parents=True, exist_ok=True)
@@ -690,8 +759,9 @@ def main() -> int:
             "family_bits": bits,
             "region": region.astype(str),
             **{f: df[f].astype("float32") for f in SIMILARITY_FEATURES},
-            "key": df["key"].fillna(0).astype("int8"),
-            "mode": df["mode"].fillna(0).astype("int8"),
+            "key": df["key"].fillna(-1).astype("int8"),
+            "mode": df["mode"].fillna(-1).astype("int8"),
+            "has_features": df["has_features"].astype(bool),
         }
     )
     out.to_parquet(args.out / "catalog.parquet", index=False)

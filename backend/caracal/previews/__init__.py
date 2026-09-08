@@ -23,7 +23,7 @@ from rapidfuzz import fuzz
 from sqlalchemy.orm import Session
 
 from caracal.catalog import Track
-from caracal.db import PreviewLink, utcnow
+from caracal.db import PreviewLink, TrackFact, utcnow
 from caracal.youtube import clean_name
 
 log = logging.getLogger("caracal.previews")
@@ -53,6 +53,10 @@ class PreviewCandidate:
     preview_url: str
     artwork_url: str | None
     link_url: str | None
+    # metadata the store happens to know; the catalog is missing it for most tracks
+    year: int | None = None
+    genre: str | None = None
+    explicit: bool | None = None
 
     @property
     def apple_id(self) -> int | None:
@@ -116,6 +120,38 @@ def pick_best(track: Track, candidates: list[PreviewCandidate]) -> PreviewCandid
     return scored[0][1] if scored and scored[0][0] >= MIN_SCORE else None
 
 
+def _remember_facts(session: Session, track: Track, best: PreviewCandidate) -> None:
+    """Keep what the store knew about a track we just resolved.
+
+    The datasets behind the catalog left the year blank for 90% of it and the genre for 62%, and a
+    preview lookup answers both for free. Written per track, not per storefront: a release year does
+    not change between countries.
+    """
+    if best.year is None and best.genre is None and best.explicit is None:
+        return
+    session.merge(
+        TrackFact(
+            track_id=track.id,
+            year=best.year,
+            genre=best.genre,
+            explicit=best.explicit,
+            source=best.provider,
+            fetched_at=utcnow(),
+        )
+    )
+
+
+def _year_of(release_date: object) -> int | None:
+    """iTunes gives '2026-06-04T07:00:00Z'; anything else is not worth guessing at."""
+    text = str(release_date or "")[:4]
+    return int(text) if text.isdigit() and 1900 <= int(text) <= 2100 else None
+
+
+def _explicit_of(explicitness: object) -> bool | None:
+    value = str(explicitness or "")
+    return True if value == "explicit" else False if value in ("notExplicit", "cleaned") else None
+
+
 class ItunesResolver:
     name = "itunes"
 
@@ -145,6 +181,9 @@ class ItunesResolver:
                     preview_url=str(it["previewUrl"]),
                     artwork_url=big_artwork(it.get("artworkUrl100")),
                     link_url=it.get("trackViewUrl"),
+                    year=_year_of(it.get("releaseDate")),
+                    genre=str(it.get("primaryGenreName") or "") or None,
+                    explicit=_explicit_of(it.get("trackExplicitness")),
                 )
             )
         return out
@@ -248,6 +287,7 @@ class PreviewService:
         link.title = best.title
         link.duration_s = best.duration_s
         link.unavailable = False
+        _remember_facts(session, track, best)
         session.commit()
         return link
 
