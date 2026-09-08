@@ -63,6 +63,13 @@ def test_explicit_negation_and_alias_normalisation(rules):
     assert [f.value for f in rules.interpret("some rap").filters if f.feature == "genre"] == ["hip hop"]
 
 
+def test_control_words_inside_a_song_request_are_not_controls(rules):
+    intent = rules.interpret("put on the next episode by dr dre")
+    assert intent.kind == "play" and intent.query == "next episode dr dre"
+    assert rules.interpret("skip this one please").kind == "control"
+    assert rules.interpret("please pause the music").action == "pause"
+
+
 def test_reset_and_chat(rules):
     assert rules.interpret("surprise me").kind == "reset"
     assert rules.interpret("hello there").kind == "chat"

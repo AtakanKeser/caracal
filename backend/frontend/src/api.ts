@@ -1,0 +1,197 @@
+import type {
+  CommandResponse,
+  CreateProfileRequest,
+  Family,
+  FeedbackKind,
+  FeedbackResponse,
+  Health,
+  HistoryEntry,
+  OnboardingRequest,
+  PlayResponse,
+  Profile,
+  Queue,
+  QueueRequest,
+  Track,
+  Video,
+} from './types'
+
+const DEFAULT_BASE_URL = 'http://localhost:8000'
+
+export const API_BASE_URL: string = (import.meta.env.VITE_API_URL ?? DEFAULT_BASE_URL).replace(/\/+$/, '')
+
+/** Thrown for every non-2xx response, and with status 0 when the backend is unreachable. */
+export class ApiError extends Error {
+  readonly status: number
+  readonly detail: unknown
+
+  constructor(status: number, message: string, detail?: unknown) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.detail = detail
+  }
+}
+
+export function isNotFound(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 404
+}
+
+export function isAbort(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'AbortError'
+}
+
+/** Human-readable message for toasts. */
+export function describeError(err: unknown): string {
+  if (err instanceof Error) return err.message
+  return 'Something went wrong'
+}
+
+type Method = 'GET' | 'POST' | 'PUT' | 'DELETE'
+
+interface RequestOptions {
+  method?: Method
+  body?: unknown
+  signal?: AbortSignal
+}
+
+function messageFor(status: number, data: unknown): string {
+  if (data && typeof data === 'object' && 'detail' in data) {
+    const detail = (data as { detail: unknown }).detail
+    if (typeof detail === 'string') return detail
+    if (Array.isArray(detail)) {
+      const parts = detail
+        .map((entry: unknown) => {
+          if (entry && typeof entry === 'object' && 'msg' in entry) {
+            const msg = (entry as { msg: unknown }).msg
+            return typeof msg === 'string' ? msg : null
+          }
+          return null
+        })
+        .filter((m): m is string => m !== null)
+      if (parts.length > 0) return parts.join('; ')
+    }
+  }
+  if (status === 404) return 'Not found'
+  if (status >= 500) return `The backend hit an error (${status})`
+  return `Request failed (${status})`
+}
+
+async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { method = 'GET', body, signal } = options
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+
+  let response: Response
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
+    })
+  } catch (err) {
+    if (isAbort(err)) throw err
+    throw new ApiError(0, 'Cannot reach the Fennec backend', err)
+  }
+
+  const text = await response.text()
+  let data: unknown = null
+  if (text.length > 0) {
+    try {
+      data = JSON.parse(text)
+    } catch {
+      data = text
+    }
+  }
+
+  if (!response.ok) {
+    throw new ApiError(response.status, messageFor(response.status, data), data)
+  }
+  return data as T
+}
+
+function query(params: Record<string, string | number | undefined>): string {
+  const search = new URLSearchParams()
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined) search.set(key, String(value))
+  }
+  const s = search.toString()
+  return s ? `?${s}` : ''
+}
+
+const enc = encodeURIComponent
+
+/* ---- Health ---- */
+
+export function getHealth(signal?: AbortSignal): Promise<Health> {
+  return request<Health>('/health', { signal })
+}
+
+/* ---- Profiles ---- */
+
+export function createProfile(name?: string): Promise<Profile> {
+  const body: CreateProfileRequest = name ? { name } : {}
+  return request<Profile>('/profiles', { method: 'POST', body })
+}
+
+export function getProfile(id: string): Promise<Profile> {
+  return request<Profile>(`/profiles/${enc(id)}`)
+}
+
+export function saveOnboarding(id: string, body: OnboardingRequest): Promise<Profile> {
+  return request<Profile>(`/profiles/${enc(id)}/onboarding`, { method: 'PUT', body })
+}
+
+export function fetchQueue(id: string, body: QueueRequest = {}): Promise<Queue> {
+  return request<Queue>(`/profiles/${enc(id)}/queue`, { method: 'POST', body })
+}
+
+export function sendFeedback(id: string, trackId: string, kind: FeedbackKind): Promise<FeedbackResponse> {
+  return request<FeedbackResponse>(`/profiles/${enc(id)}/feedback`, {
+    method: 'POST',
+    body: { track_id: trackId, kind },
+  })
+}
+
+export function logPlay(id: string, trackId: string, videoId?: string): Promise<PlayResponse> {
+  const body: { track_id: string; video_id?: string } = { track_id: trackId }
+  if (videoId) body.video_id = videoId
+  return request<PlayResponse>(`/profiles/${enc(id)}/plays`, { method: 'POST', body })
+}
+
+export function getHistory(id: string, limit = 50): Promise<HistoryEntry[]> {
+  return request<HistoryEntry[]>(`/profiles/${enc(id)}/history${query({ limit })}`)
+}
+
+export function clearFilters(id: string): Promise<Profile> {
+  return request<Profile>(`/profiles/${enc(id)}/filters`, { method: 'DELETE' })
+}
+
+export function sendCommand(id: string, message: string): Promise<CommandResponse> {
+  return request<CommandResponse>(`/profiles/${enc(id)}/command`, { method: 'POST', body: { message } })
+}
+
+/* ---- Catalog ---- */
+
+export function getFamilies(): Promise<Family[]> {
+  return request<Family[]>('/catalog/families')
+}
+
+export function searchTracks(q: string, limit = 10, signal?: AbortSignal): Promise<Track[]> {
+  return request<Track[]>(`/catalog/search${query({ q, limit })}`, { signal })
+}
+
+export function getTrack(id: string): Promise<Track> {
+  return request<Track>(`/catalog/tracks/${enc(id)}`)
+}
+
+export function getVideo(trackId: string, signal?: AbortSignal): Promise<Video> {
+  return request<Video>(`/catalog/tracks/${enc(trackId)}/video`, { signal })
+}
+
+export function reportUnplayable(trackId: string, videoId: string): Promise<Video> {
+  return request<Video>(`/catalog/tracks/${enc(trackId)}/video/unplayable`, {
+    method: 'POST',
+    body: { video_id: videoId },
+  })
+}

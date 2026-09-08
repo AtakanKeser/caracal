@@ -61,10 +61,15 @@ def command(
         i = catalog.id_to_idx[first.id]
         score = catalog.similarity(catalog.X[i]) + 0.15 * catalog.pop_norm
         if first.families:
-            shared = np.zeros(catalog.size, dtype=bool)
-            for fam in first.families:
-                shared |= catalog.family_masks.get(fam, shared)
-            score = np.where(shared, score + 0.5, score - 0.5)
+            # rarer families say more about a song ("turkish" beats "pop"), so weight by 1/sqrt(size)
+            weights = {
+                f: 1.0 / np.sqrt(float(catalog.family_masks[f].sum()) + 1.0) for f in first.families if f in catalog.family_masks
+            }
+            total = sum(weights.values()) or 1.0
+            shared = np.zeros(catalog.size, dtype="float32")
+            for fam, w in weights.items():
+                shared += catalog.family_masks[fam].astype("float32") * (w / total)
+            score = score + np.where(shared > 0, 0.4 + 0.8 * shared, -0.5)
         score[i] = -np.inf
         order = np.argsort(-score)[: size * 10]
         items = [QueueItemOut(track=TrackOut(**first.to_dict()), reason="you asked for it")]

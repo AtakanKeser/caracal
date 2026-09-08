@@ -110,10 +110,12 @@ class RulesInterpreter:
         ctrl = self.quick_control(low)
         if ctrl:
             return ctrl
+        # longer sentences: a control word only counts when it leads the sentence
+        # ("skip this one please" yes, "put on the next episode by dr dre" no)
         for pat, action in CONTROL_PATTERNS:
-            if re.search(pat, low):
+            if re.match(rf"^(?:please |can you |could you |lütfen )?(?:{pat})", low):
                 return Intent(kind="control", action=action, reply=_control_reply(action))
-        if re.search(RESET_PATTERNS, low):
+        if re.search(RESET_PATTERNS, low) and len(low.split()) <= 6:
             return Intent(kind="reset", reply="Back to your own taste.")
 
         filters: list[Filter] = []
