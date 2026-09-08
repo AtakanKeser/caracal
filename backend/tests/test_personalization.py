@@ -6,7 +6,15 @@ import numpy as np
 import pytest
 from build_catalog import region_for, region_from_text
 
-from fennec.recommender import TasteProfile, _locale_regions, _region_caps, build_queue, score_all, skip_weight
+from fennec.recommender import (
+    TasteProfile,
+    _locale_regions,
+    _region_caps,
+    build_queue,
+    merge_region_votes,
+    score_all,
+    skip_weight,
+)
 
 
 def test_region_for_prefers_specific_markers():
@@ -140,3 +148,14 @@ def test_region_quota_mixes_global_music_until_confirmed(catalog):
         seed=0,
     )
     assert len(steered.items) == 5
+
+
+def test_unasked_regions_need_real_evidence():
+    seeded = {"turkish": 1.0}
+    # two passive completions of Spanish songs (0.25 each) are not enough
+    assert merge_region_votes(seeded, {"latin": 0.5}) == {"turkish": 1.0}
+    # one like is
+    assert merge_region_votes(seeded, {"latin": 1.0}) == {"turkish": 1.0, "latin": 0.5}
+    # early skips of Turkish songs weaken, and can eventually remove, a seeded region
+    assert merge_region_votes(seeded, {"turkish": -0.4})["turkish"] == pytest.approx(0.6)
+    assert merge_region_votes(seeded, {"turkish": -1.0}) == {}

@@ -158,6 +158,25 @@ def _locale_regions(locale: str | None) -> list[str]:
     return list(LOCALE_REGIONS.get(lang, []))
 
 
+NEW_REGION_THRESHOLD = 1.0  # one like, or four passive completions, before an unexpected language is welcomed
+
+
+def merge_region_votes(seeded: dict[str, float], votes: dict[str, float]) -> dict[str, float]:
+    """Combine the regions implied by locale / onboarding with what the listening says.
+
+    A seeded region can be strengthened or weakened by votes. A region nobody asked for only
+    enters the preference once its votes reach NEW_REGION_THRESHOLD, so two Spanish songs that
+    happened to play to the end in an unattended tab do not turn a Turkish listener bilingual.
+    """
+    out = dict(seeded)
+    for r, v in votes.items():
+        if r in out:
+            out[r] = float(min(1.0, max(0.0, out[r] + v)))
+        elif v >= NEW_REGION_THRESHOLD:
+            out[r] = float(min(1.0, v - NEW_REGION_THRESHOLD + 0.5))
+    return {r: w for r, w in out.items() if w > 0.05}
+
+
 def build_profile(catalog: Catalog, session: Session, profile: Profile, recent_window: int = 200) -> TasteProfile:
     tp = TasteProfile()
     ob = profile.onboarding or {}
@@ -264,10 +283,8 @@ def build_profile(catalog: Catalog, session: Session, profile: Profile, recent_w
             regions[r] = 1.0
     if "world" in ob.get("families", []):
         tp.allow_all_regions = True
-    for r, votes in region_votes.items():
-        current = regions.get(r, 0.0)
-        regions[r] = float(min(1.0, max(0.0, current + votes)))
-    tp.regions = {r: w for r, w in regions.items() if w > 0.05 and r in catalog.region_masks}
+    regions = merge_region_votes(regions, region_votes)
+    tp.regions = {r: w for r, w in regions.items() if r in catalog.region_masks}
     tp.region_evidence = {r: max(0.0, v) for r, v in region_votes.items() if r in catalog.region_masks}
 
     # recently played: never repeat, and rest artists heard several times in a row
