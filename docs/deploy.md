@@ -29,6 +29,11 @@ stay private, production becomes public) or turn it off. The production domain i
 `https://caracal-de-cbb7.vercel.app` — `caracal.vercel.app` belongs to someone else, so the
 account suffix stays until you attach your own domain.
 
+The first production deployment was pushed through the Vercel connector, which set a custom
+Build Command (`node unpack.mjs && npx vite build`) on the project. Before deploying from the
+CLI, open **Settings → Build and Deployment** and switch the Build Command override off (the
+default `npm run build` runs `tsc -b && vite build`).
+
 ## Backend on Fly.io (or any Docker host)
 
 Requirements: the built catalog files in `data/` (`uv run --directory backend python scripts/fetch_sources.py`
