@@ -29,6 +29,8 @@ class Settings(BaseSettings):
         "http://localhost:5174",
         "http://127.0.0.1:5174",
     ]
+    # any Vercel deployment of the frontend (previews included); set to your own domain pattern in production
+    cors_origin_regex: str | None = r"https://.*\.vercel\.app"
 
     # language model used to interpret chat commands (first configured provider wins)
     anthropic_api_key: str | None = None
@@ -48,6 +50,11 @@ class Settings(BaseSettings):
     apple_musickit_private_key: str | None = None  # PEM text, newlines may be written as \n
     apple_musickit_private_key_path: str | None = None
     apple_affiliate_token: str | None = None  # Apple Services performance partner "at" token
+
+    # sign in with google (optional): the OAuth client id from Google Cloud Console; session tokens
+    # are signed with SESSION_SECRET (generated and stored under data/ when unset)
+    google_client_id: str | None = None
+    session_secret: str | None = None
 
     # plans
     free_llm_commands_per_day: int = 40  # after this the free plan falls back to the rule interpreter

@@ -1,4 +1,5 @@
 import type {
+  AuthConfig,
   AppleDeveloperToken,
   CommandResponse,
   CreateProfileRequest,
@@ -16,13 +17,37 @@ import type {
   Profile,
   Queue,
   QueueRequest,
+  SessionResponse,
   Track,
   Video,
 } from './types'
 
-const DEFAULT_BASE_URL = 'http://localhost:8010'
+const DEV_BASE_URL = 'http://localhost:8010'
+const API_OVERRIDE_KEY = 'caracal.apiUrl'
 
-export const API_BASE_URL: string = (import.meta.env.VITE_API_URL ?? DEFAULT_BASE_URL).replace(/\/+$/, '')
+/**
+ * Where the backend lives, in priority order: a `?api=` query parameter (remembered), a value
+ * saved earlier, the build-time `VITE_API_URL`, then localhost in development or a same-origin
+ * `/api` prefix in production (for a reverse proxy in front of the backend).
+ */
+function resolveBaseUrl(): string {
+  try {
+    const fromQuery = new URLSearchParams(window.location.search).get('api')
+    if (fromQuery !== null) {
+      if (fromQuery === '' || fromQuery === 'reset') window.localStorage.removeItem(API_OVERRIDE_KEY)
+      else window.localStorage.setItem(API_OVERRIDE_KEY, fromQuery)
+    }
+    const saved = window.localStorage.getItem(API_OVERRIDE_KEY)
+    if (saved) return saved
+  } catch {
+    // storage unavailable
+  }
+  const configured = import.meta.env.VITE_API_URL as string | undefined
+  if (configured) return configured
+  return import.meta.env.DEV ? DEV_BASE_URL : '/api'
+}
+
+export const API_BASE_URL: string = resolveBaseUrl().replace(/\/+$/, '')
 
 /** Thrown for every non-2xx response, and with status 0 when the backend is unreachable. */
 export class ApiError extends Error {
@@ -39,6 +64,18 @@ export class ApiError extends Error {
 
 export function isNotFound(err: unknown): boolean {
   return err instanceof ApiError && err.status === 404
+}
+
+export function isUnauthorized(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 401 || err.status === 403)
+}
+
+function readSessionToken(): string | null {
+  try {
+    return window.localStorage.getItem('caracal.session')
+  } catch {
+    return null
+  }
 }
 
 export function isUnavailable(err: unknown): boolean {
@@ -88,6 +125,8 @@ function messageFor(status: number, data: unknown): string {
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { method = 'GET', body, signal } = options
   const headers: Record<string, string> = { Accept: 'application/json' }
+  const session = readSessionToken()
+  if (session) headers.Authorization = `Bearer ${session}`
   if (body !== undefined) headers['Content-Type'] = 'application/json'
 
   let response: Response
@@ -197,6 +236,22 @@ export function clearFilters(id: string): Promise<Profile> {
 
 export function sendCommand(id: string, message: string): Promise<CommandResponse> {
   return request<CommandResponse>(`/profiles/${enc(id)}/command`, { method: 'POST', body: { message } })
+}
+
+/* ---- Auth ---- */
+
+export function getAuthConfig(): Promise<AuthConfig> {
+  return request<AuthConfig>('/auth/config')
+}
+
+export function googleSignIn(credential: string, profileId?: string): Promise<SessionResponse> {
+  const body: { credential: string; profile_id?: string } = { credential }
+  if (profileId) body.profile_id = profileId
+  return request<SessionResponse>('/auth/google', { method: 'POST', body })
+}
+
+export function me(): Promise<Profile> {
+  return request<Profile>('/auth/me')
 }
 
 /* ---- Catalog ---- */

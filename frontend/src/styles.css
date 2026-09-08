@@ -2557,3 +2557,48 @@ kbd {
   border-color: var(--accent);
   vertical-align: middle;
 }
+
+/* ---- account / sign in ---- */
+.account {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 6px;
+}
+.account--busy {
+  opacity: 0.6;
+  pointer-events: none;
+}
+.account__avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  object-fit: cover;
+  background: var(--panel-3);
+}
+.account__avatar--initial {
+  display: inline-grid;
+  place-items: center;
+  color: var(--sand);
+  font-weight: 600;
+  font-size: 0.8rem;
+}
+.account__name {
+  color: var(--text);
+  font-size: 0.9rem;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.google-btn {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+}
+@media (max-width: 600px) {
+  .account__name {
+    display: none;
+  }
+}

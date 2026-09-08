@@ -74,6 +74,9 @@ def profile_out(profile: Profile, session: Session) -> ProfileOut:
         active_label=profile.active_label,
         stats=ProfileStats(likes=likes, dislikes=dislikes, plays=plays),
         plan=plan_out(profile),
+        signed_in=bool(profile.google_sub),
+        email=profile.email,
+        avatar_url=profile.avatar_url,
     )
 
 

@@ -41,6 +41,10 @@ class Profile(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     # browser locale such as "tr-TR"; seeds the language / region preference
     locale: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # sign in with google: the account's subject id (unique), verified e-mail and picture
+    google_sub: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    email: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    avatar_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     # commercial plan ("free" | "pro") and the free plan's daily LLM command budget
     plan: Mapped[str] = mapped_column(String(16), default="free")
     llm_day: Mapped[str | None] = mapped_column(String(10), nullable=True)  # YYYY-MM-DD of the counter below
@@ -153,6 +157,9 @@ def get_engine():
 _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("profiles", "locale", "VARCHAR(16)"),
     ("profiles", "plan", "VARCHAR(16) DEFAULT 'free'"),
+    ("profiles", "google_sub", "VARCHAR(64)"),
+    ("profiles", "email", "VARCHAR(200)"),
+    ("profiles", "avatar_url", "VARCHAR(500)"),
     ("profiles", "llm_day", "VARCHAR(10)"),
     ("profiles", "llm_used", "INTEGER DEFAULT 0"),
     ("feedback", "progress", "FLOAT"),

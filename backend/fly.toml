@@ -1,0 +1,31 @@
+# Fly.io configuration for the Caracal backend.
+#   fly launch --no-deploy --copy-config --name caracal-api      (once, from the repository root)
+#   fly volumes create caracal_data --size 1 --region ams
+#   fly secrets set OPENAI_API_KEY=... YOUTUBE_API_KEY=... GOOGLE_CLIENT_ID=... SESSION_SECRET=...
+#   fly deploy --dockerfile backend/Dockerfile
+app = "caracal-api"
+primary_region = "ams"
+
+[build]
+  dockerfile = "backend/Dockerfile"
+
+[env]
+  PORT = "8010"
+  DATABASE_URL = "sqlite:////app/data/db/caracal.sqlite3"
+  DATA_DIR = "/app/data"
+  CORS_ORIGIN_REGEX = "https://.*\\.vercel\\.app"
+
+[[mounts]]
+  source = "caracal_data"
+  destination = "/app/data/db"
+
+[http_service]
+  internal_port = 8010
+  force_https = true
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[vm]]
+  size = "shared-cpu-2x"
+  memory = "2gb"

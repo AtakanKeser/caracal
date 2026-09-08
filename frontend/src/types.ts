@@ -119,6 +119,18 @@ export interface Profile {
   active_label: string | null
   stats: ProfileStats
   plan: Plan
+  signed_in?: boolean
+  email?: string | null
+  avatar_url?: string | null
+}
+
+export interface AuthConfig {
+  google_client_id: string | null
+}
+
+export interface SessionResponse {
+  token: string
+  profile: Profile
 }
 
 export type IntentKind = 'recommend' | 'play' | 'control' | 'reset' | 'chat'

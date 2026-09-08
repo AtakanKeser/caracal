@@ -1,3 +1,6 @@
+import { useEffect, useRef } from 'react'
+import { loadGoogleIdentity } from '../lib/google'
+import type { Profile } from '../types'
 import { CaracalMark } from './CaracalMark'
 import { CloseIcon, HistoryIcon } from './Icons'
 
@@ -8,9 +11,60 @@ interface HeaderProps {
   clearing: boolean
   onClear: () => void
   onOpenHistory: () => void
+  /** Sign in with Google: the client id (null = hidden), the signed-in profile, and the handlers. */
+  googleClientId?: string | null
+  account?: Profile | null
+  authBusy?: boolean
+  onCredential?: (credential: string) => void
+  onSignOut?: () => void
 }
 
-export function Header({ label, canClear, relaxed, clearing, onClear, onOpenHistory }: HeaderProps) {
+/** Renders Google's own sign-in button once the Identity Services script is ready. */
+function GoogleButton({ clientId, onCredential }: { clientId: string; onCredential: (credential: string) => void }) {
+  const hostRef = useRef<HTMLDivElement | null>(null)
+  const callbackRef = useRef(onCredential)
+  useEffect(() => {
+    callbackRef.current = onCredential
+  })
+  useEffect(() => {
+    let cancelled = false
+    loadGoogleIdentity()
+      .then((google) => {
+        const host = hostRef.current
+        if (cancelled || !host) return
+        google.initialize({
+          client_id: clientId,
+          callback: (response) => callbackRef.current(response.credential),
+          ux_mode: 'popup',
+          itp_support: true,
+        })
+        host.replaceChildren()
+        google.renderButton(host, { theme: 'filled_black', size: 'medium', shape: 'pill', text: 'signin', logo_alignment: 'left' })
+      })
+      .catch(() => {
+        // Script blocked (ad blocker, offline): the app simply has no sign-in button.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [clientId])
+  return <div ref={hostRef} className="google-btn" aria-label="Sign in with Google" />
+}
+
+export function Header({
+  label,
+  canClear,
+  relaxed,
+  clearing,
+  onClear,
+  onOpenHistory,
+  googleClientId = null,
+  account = null,
+  authBusy = false,
+  onCredential,
+  onSignOut,
+}: HeaderProps) {
+  const signedIn = Boolean(account?.signed_in)
   return (
     <header className="topbar">
       <div className="brand">
@@ -51,6 +105,23 @@ export function Header({ label, canClear, relaxed, clearing, onClear, onOpenHist
           <HistoryIcon />
           <span>History</span>
         </button>
+        {signedIn && account ? (
+          <div className="account" title={account.email ?? account.name}>
+            {account.avatar_url ? (
+              <img className="account__avatar" src={account.avatar_url} alt="" referrerPolicy="no-referrer" />
+            ) : (
+              <span className="account__avatar account__avatar--initial">{account.name.slice(0, 1).toUpperCase()}</span>
+            )}
+            <span className="account__name">{account.name.split(' ')[0]}</span>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={onSignOut} disabled={authBusy}>
+              Sign out
+            </button>
+          </div>
+        ) : googleClientId && onCredential ? (
+          <div className={authBusy ? 'account account--busy' : 'account'}>
+            <GoogleButton clientId={googleClientId} onCredential={onCredential} />
+          </div>
+        ) : null}
       </div>
     </header>
   )

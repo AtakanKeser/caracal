@@ -13,6 +13,7 @@ import { QueuePanel } from './components/QueuePanel'
 import { Splash } from './components/Splash'
 import { Toasts } from './components/Toasts'
 import { useAppleMusicPlayer } from './hooks/useAppleMusicPlayer'
+import { useAuth } from './hooks/useAuth'
 import { useAudioPlayer } from './hooks/useAudioPlayer'
 import { useChat } from './hooks/useChat'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
@@ -89,6 +90,9 @@ export default function App() {
     setProfile,
     retry: retryProfile,
   } = useProfile(health === 'ok')
+
+  // Sign in with Google: the account profile replaces whatever profile was in use.
+  const auth = useAuth({ enabled: health === 'ok', currentProfileId: profile?.id ?? null, onAccount: setProfile })
 
   const activeProfile = profile && profile.onboarding ? profile : null
   const activeProfileId = activeProfile?.id ?? null
@@ -391,6 +395,11 @@ export default function App() {
           clearing={clearing}
           onClear={() => void clearSteering()}
           onOpenHistory={openHistory}
+          googleClientId={auth.googleClientId}
+          account={activeProfile}
+          authBusy={auth.busy}
+          onCredential={(credential) => void auth.signIn(credential)}
+          onSignOut={auth.signOut}
         />
         <main className="layout">
           <div className="layout__main">

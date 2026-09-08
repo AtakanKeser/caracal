@@ -14,7 +14,7 @@ from caracal.db import get_engine
 from caracal.deps import get_interpreter
 from caracal.music import apple_music_configured
 from caracal.previews import get_preview_service
-from caracal.routers import catalog, command, music, profiles
+from caracal.routers import auth, catalog, command, music, profiles
 from caracal.schemas import HealthOut
 from caracal.youtube import get_video_service
 
@@ -38,6 +38,7 @@ def create_app() -> FastAPI:
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
+        allow_origin_regex=settings.cors_origin_regex,
         allow_methods=["*"],
         allow_headers=["*"],
     )
@@ -45,6 +46,7 @@ def create_app() -> FastAPI:
     app.include_router(profiles.router)
     app.include_router(command.router)
     app.include_router(music.router)
+    app.include_router(auth.router)
 
     @app.get("/health", response_model=HealthOut, tags=["meta"])
     def health():

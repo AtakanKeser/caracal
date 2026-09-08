@@ -93,6 +93,23 @@ class ProfileOut(BaseModel):
     active_label: str | None
     stats: ProfileStats
     plan: PlanOut
+    signed_in: bool = False
+    email: str | None = None
+    avatar_url: str | None = None
+
+
+class AuthConfigOut(BaseModel):
+    google_client_id: str | None = None
+
+
+class GoogleSignInIn(BaseModel):
+    credential: str = Field(min_length=20, max_length=4096)  # the ID token from Google Identity Services
+    profile_id: str | None = Field(default=None, max_length=32)  # the anonymous profile in use, to attach or merge
+
+
+class SessionOut(BaseModel):
+    token: str
+    profile: ProfileOut
 
 
 class ProfileCreate(BaseModel):
