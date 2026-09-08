@@ -78,7 +78,7 @@ required: without keys the rule-based interpreter and yt-dlp search are used.
 
 ```bash
 cd backend
-uv run pytest                 # 38 tests over a synthetic catalog, no network
+uv run pytest                 # 39 tests over a synthetic catalog, no network
 uv run ruff check . && uv run ruff format --check .
 uv run python scripts/smoke.py   # end-to-end against a running backend (real catalog + YouTube)
 ```
