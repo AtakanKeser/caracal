@@ -392,6 +392,7 @@ export default function App() {
           label={steeringLabel}
           canClear={canClearSteering}
           relaxed={queue.meta?.relaxed ?? false}
+          dropped={queue.meta?.dropped ?? []}
           clearing={clearing}
           onClear={() => void clearSteering()}
           onOpenHistory={openHistory}

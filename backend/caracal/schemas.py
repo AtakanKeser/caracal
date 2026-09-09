@@ -69,6 +69,7 @@ class QueueOut(BaseModel):
     label: str
     filters: list[dict[str, Any]]
     relaxed: bool
+    dropped: list[str] = []  # soft rules given up to fill the queue, or "recent" when replays were allowed
     pool_size: int
     cold_start: bool
 

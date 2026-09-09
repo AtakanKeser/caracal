@@ -96,6 +96,11 @@ W_SIM, W_NEG, W_FAM, W_ERA, W_POP, W_RAND = 1.0, 0.6, 0.5, 0.25, 0.3, 0.15
 W_REGION_BONUS, W_REGION_PENALTY = 0.25, 0.6  # own language: gentle lift; foreign regional music: firm push-back
 W_ARTIST, W_FATIGUE, W_COLD_OBSCURE = 0.45, 0.2, 0.5
 W_KNOWN = 0.15  # tracks with full metadata (year, popularity, genres) are a safer bet than the long tail
+# Tracks without audio features (current chart songs) have nothing to be similar to and a like on them
+# teaches the taste vector nothing, yet a cold pop listener does expect this year's hits. A share cap
+# keeps them present but never dominant; a score penalty was measured to be a cliff instead (0.05 ->
+# 11% of a cold pop queue, 0.10 -> 0%), so the share is capped rather than the score nudged.
+NO_AUDIO_SHARE = 0.25
 MIN_POOL = 3  # a filter set must leave at least max(queue size, this) tracks or it gets relaxed
 FATIGUE_WINDOW = 20  # plays; an artist heard several times recently is rested for a while
 EXPLORE_AFTER = 5  # feedback signals before one discovery slot is added to each queue
@@ -151,6 +156,7 @@ class QueueResult:
     applied_filters: list[dict[str, Any]]
     relaxed: bool
     pool_size: int
+    dropped: list[str] = field(default_factory=list)  # what had to give: soft rule names, or "recent"
 
 
 # --------------------------------------------------------------------------- profile
@@ -377,32 +383,41 @@ def score_all(catalog: Catalog, tp: TasteProfile, rng: np.random.Generator) -> n
     return score
 
 
+HARD_FEATURES = {"genre", "family", "artist", "year", "explicit", "language"}
+
+
 def _relax(
-    catalog: Catalog, filters: list[dict[str, Any]], allowed: np.ndarray, min_pool: int
-) -> tuple[np.ndarray, list[dict[str, Any]], bool]:
-    """Apply filters on top of `allowed` (tracks not banned); if the pool cannot fill a queue,
-    drop numeric rules from the end, then keep only genre/artist rules, then give up on filters."""
+    catalog: Catalog,
+    filters: list[dict[str, Any]],
+    allowed: np.ndarray,
+    allowed_if_short: np.ndarray,
+    min_pool: int,
+) -> tuple[np.ndarray, list[dict[str, Any]], list[str]]:
+    """Apply filters on top of `allowed`. Hard rules (genre, artist, year, explicit, language) are
+    never dropped: whoever asked for the fifties gets the fifties, or fewer tracks. Only soft rules,
+    the audio proxies a mood word turns into, are dropped, last first, and only while the pool cannot
+    fill a queue; after that, recently played tracks are let back in (`allowed_if_short`) before the
+    queue is allowed to come back short. Returns the mask, the rules still applied and what was
+    given up, by name, so the listener can be told."""
 
-    def pool(fs: list[dict[str, Any]]) -> np.ndarray:
-        return catalog.filter_mask(fs) & allowed
+    def pool(fs: list[dict[str, Any]], ok: np.ndarray) -> np.ndarray:
+        return catalog.filter_mask(fs) & ok
 
-    mask = pool(filters)
-    if mask.sum() >= min_pool or not filters:
-        return mask, filters, False
     keep = list(filters)
-    while keep:
-        numeric_positions = [i for i, f in enumerate(keep) if f.get("feature") not in ("genre", "family", "artist")]
-        if not numeric_positions:
+    dropped: list[str] = []
+    mask = pool(keep, allowed)
+    while mask.sum() < min_pool:
+        soft = [i for i, f in enumerate(keep) if str(f.get("feature")) not in HARD_FEATURES]
+        if not soft:
             break
-        keep.pop(numeric_positions[-1])
-        mask = pool(keep)
-        if mask.sum() >= min_pool:
-            return mask, keep, True
-    if keep:
-        mask = pool(keep)
-        if mask.sum() > 0:
-            return mask, keep, True
-    return allowed.copy(), [], True
+        dropped.append(str(keep.pop(soft[-1]).get("feature")))
+        mask = pool(keep, allowed)
+    if mask.sum() < min_pool:
+        wider = pool(keep, allowed_if_short)
+        if wider.sum() > mask.sum():
+            dropped.append("recent")
+            mask = wider
+    return mask, keep, dropped
 
 
 def build_queue(
@@ -417,16 +432,28 @@ def build_queue(
     rng = np.random.default_rng(seed)
     filters = filters or []
 
-    allowed = np.ones(catalog.size, dtype=bool)
-    banned = set(tp.disliked_ids) | set(tp.recent_ids) | (exclude_ids or set())
-    if banned:
-        ban_idx = catalog.indices_for(list(banned))
-        if len(ban_idx):
-            allowed[ban_idx] = False
-    mask, applied, relaxed = _relax(catalog, filters, allowed, min_pool=max(size, MIN_POOL))
+    def without(ids: set[str]) -> np.ndarray:
+        ok = np.ones(catalog.size, dtype=bool)
+        if ids:
+            idx = catalog.indices_for(list(ids))
+            if len(idx):
+                ok[idx] = False
+        return ok
+
+    banned = set(tp.disliked_ids) | (exclude_ids or set())  # these never come back
+    mask, applied, dropped = _relax(
+        catalog, filters, without(banned | set(tp.recent_ids)), without(banned), min_pool=max(size, MIN_POOL)
+    )
+    relaxed = bool(dropped)
     pool_size = int(mask.sum())
     if pool_size == 0:
-        return QueueResult([], applied, relaxed, 0)
+        return QueueResult([], applied, relaxed, 0, dropped)
+    if any(str(f.get("feature")) == "artist" for f in applied):
+        max_per_artist = size  # the listener asked for this artist: one-per-artist would defeat the request
+    elif pool_size <= size * 20:
+        distinct = int(np.unique(catalog.artist_codes[mask]).size)
+        if distinct < size:  # a narrow request: fill the queue rather than stop at one track per artist
+            max_per_artist = max(max_per_artist, -(-size // max(1, distinct)))
 
     score = score_all(catalog, tp, rng)
     score[~mask] = -np.inf
@@ -438,8 +465,11 @@ def build_queue(
     per_artist: dict[int, int] = {}
     per_region: dict[str, int] = {}
     region_caps = _region_caps(tp, size)
+    no_audio_cap = max(1, int(np.ceil(size * NO_AUDIO_SHARE)))
+    no_audio = 0
 
     def take(candidates: np.ndarray, respect_quota: bool) -> None:
+        nonlocal no_audio
         for i in candidates:
             if len(picks) >= size:
                 return
@@ -452,11 +482,15 @@ def build_queue(
             region = str(catalog.region[i])
             if respect_quota and region and per_region.get(region, 0) >= region_caps.get(region, size):
                 continue
+            featureless = not bool(catalog.has_features[i])
+            if respect_quota and featureless and no_audio >= no_audio_cap:
+                continue
             if picks and float(np.max(catalog.X[picks] @ catalog.X[i])) > NEAR_DUPLICATE:
                 continue
             per_artist[a] = per_artist.get(a, 0) + 1
             if region:
                 per_region[region] = per_region.get(region, 0) + 1
+            no_audio += featureless
             picks.append(i)
 
     take(cand, True)
@@ -473,7 +507,7 @@ def build_queue(
                 cand2 = np.argpartition(-s2, k2 - 1)[:k2]
                 take(cand2[np.argsort(-s2[cand2])], True)
     if len(picks) < size:
-        take(cand, False)  # give up on the quota rather than hand back a short queue
+        take(cand, False)  # give up on the quotas rather than hand back a short queue
 
     explore_idx = _discovery_pick(catalog, tp, score, mask, picks, per_artist) if not filters else None
     if explore_idx is not None and len(picks) >= 3:
@@ -489,7 +523,7 @@ def build_queue(
         )
         for i in picks
     ]
-    return QueueResult(items, applied, relaxed, pool_size)
+    return QueueResult(items, applied, relaxed, pool_size, dropped)
 
 
 REGION_QUOTA_BASE = 0.6  # share of a queue one region may take before the listener confirms it
@@ -590,7 +624,7 @@ def describe_filters(filters: list[dict[str, Any]]) -> str:
         if feat in ("genre", "family", "artist"):
             parts.append(str(val))
         elif feat == "year" and op == "between" and isinstance(val, list) and len(val) == 2:
-            parts.append(f"{int(val[0])}–{int(val[1])}")
+            parts.append(f"{int(val[0])}–{int(val[1])}" if int(val[0]) != int(val[1]) else f"{int(val[0])}")
         elif feat == "year":
             parts.append(f"{int(float(val))}" if val is not None else "year")
         elif feat == "explicit":

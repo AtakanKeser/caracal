@@ -180,6 +180,19 @@ class Catalog:
         self.pop_norm: np.ndarray = self.popularity / 100.0
         self.explicit: np.ndarray = self.df["explicit"].to_numpy(dtype=bool)
         self.known: np.ndarray = self.df["known"].to_numpy(dtype=bool) if "known" in self.df.columns else np.ones(n, dtype=bool)
+        # False for rows that arrived without audio features (current chart songs): a zero vector in
+        # features.npy, and the recommender treats them like tracks with missing metadata
+        self.has_features: np.ndarray = (
+            self.df["has_features"].to_numpy(dtype=bool) if "has_features" in self.df.columns else np.ones(n, dtype=bool)
+        )
+        # "unknown" is a state of its own: a year of 0, a popularity nobody measured or an explicit
+        # flag nobody set must not satisfy any rule that asks about that value
+        self.pop_known: np.ndarray = (
+            self.df["pop_known"].to_numpy(dtype=bool) if "pop_known" in self.df.columns else self.popularity > 0
+        )
+        self.explicit_known: np.ndarray = (
+            self.df["explicit_known"].to_numpy(dtype=bool) if "explicit_known" in self.df.columns else np.ones(n, dtype=bool)
+        )
         artist_lower = self.df["primary_artist"].astype(str).str.lower()
         self.artist_lower: np.ndarray = artist_lower.to_numpy()
         self.artist_codes: np.ndarray = pd.factorize(artist_lower)[0]
@@ -368,10 +381,14 @@ class Catalog:
             elif f == "artist":
                 mask &= self.artist_mask(str(val))
             elif f == "explicit":
-                mask &= self.explicit == bool(val)
+                mask &= (self.explicit == bool(val)) & self.explicit_known
             elif f in NUMERIC_FEATURES:
                 col = self._cols[f]
                 mask &= _numeric_rule(col, op, val)
+                if f == "year":
+                    mask &= self.year > 0
+                elif f == "popularity":
+                    mask &= self.pop_known
             # unknown features are ignored on purpose (the interpreter is allowed to be creative)
         return mask
 

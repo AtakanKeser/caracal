@@ -126,10 +126,41 @@ def command(
     profile.active_label = describe_filters(filters) if filters else None
     session.commit()
     queue = make_queue(catalog, session, profile, size)
-    if queue.relaxed and queue.filters != filters:
-        profile.active_filters = queue.filters or None
-        profile.active_label = describe_filters(queue.filters) if queue.filters else None
-        session.commit()
-        queue.label = profile.active_label or "Your taste"
-        out.reply = (out.reply + " " if out.reply else "") + f"(I loosened it to {queue.label} to find enough songs.)"
+    note = relax_note(queue.dropped, len(queue.items), size)
+    if note:  # the listener's rules stay in force; what gave way is said, not hidden
+        out.reply = f"{out.reply} {note}".strip()
     return CommandOut(intent=out, queue=queue)
+
+
+SOFT_WORDS = {
+    "valence": "mood",
+    "energy": "energy",
+    "danceability": "danceability",
+    "acousticness": "acoustic feel",
+    "instrumentalness": "instrumental feel",
+    "speechiness": "vocals",
+    "liveness": "live feel",
+    "loudness": "loudness",
+    "tempo": "tempo",
+    "popularity": "popularity",
+    "duration_ms": "length",
+}
+
+
+def relax_note(dropped: list[str], n_items: int, size: int) -> str | None:
+    """One honest sentence about what the queue could not do: hard rules (genre, artist, year, clean)
+    are never dropped, so the only things that can give way are soft mood rules, replays of recent
+    tracks, and the queue length."""
+    parts: list[str] = []
+    soft = [SOFT_WORDS.get(d, d) for d in dropped if d != "recent"]
+    if soft:
+        parts.append(f"I loosened {', '.join(soft)} to find enough songs")
+    if "recent" in dropped:
+        parts.append("some of these you heard recently")
+    if 0 < n_items < size:
+        parts.append(f"only {n_items} match" if n_items > 1 else "only one matches")
+    elif n_items == 0:
+        parts.append("nothing in the catalog matches all of that")
+    if not parts:
+        return None
+    return "(" + "; ".join(parts) + ".)"

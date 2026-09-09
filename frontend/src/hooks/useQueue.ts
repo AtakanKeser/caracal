@@ -9,6 +9,7 @@ export interface QueueMeta {
   label: string
   filters: Filter[]
   relaxed: boolean
+  dropped: string[]
   pool_size: number
   cold_start: boolean
 }
@@ -82,6 +83,7 @@ function metaOf(queue: Queue): QueueMeta {
     label: queue.label,
     filters: queue.filters,
     relaxed: queue.relaxed,
+    dropped: queue.dropped ?? [],
     pool_size: queue.pool_size,
     cold_start: queue.cold_start,
   }

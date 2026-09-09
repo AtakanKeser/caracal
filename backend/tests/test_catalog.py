@@ -53,3 +53,23 @@ def test_vector_from_features_uses_means_for_missing_dims(catalog):
     v = catalog.vector_from_features({"energy": 0.95})
     assert v is not None and abs(np.linalg.norm(v) - 1) < 1e-5
     assert catalog.vector_from_features({}) is None
+
+
+def test_unknown_values_satisfy_no_rule(catalog):
+    """A year of 0, an unmeasured popularity or an unset explicit flag is "unknown", and unknown must not
+    pass as "before 1980", "obscure" or "clean"."""
+    year0, pop0, exp0 = int(catalog.year[0]), int(catalog.popularity[0]), bool(catalog.pop_known[0])
+    try:
+        catalog.year[0] = 0
+        catalog.pop_known[0] = False
+        catalog.explicit_known[0] = False
+        assert not catalog.filter_mask([{"feature": "year", "op": "<", "value": 3000}])[0]
+        assert not catalog.filter_mask([{"feature": "year", "op": "between", "value": [0, 3000]}])[0]
+        assert not catalog.filter_mask([{"feature": "popularity", "op": "<", "value": 101}])[0]
+        assert not catalog.filter_mask([{"feature": "explicit", "op": "=", "value": False}])[0]
+        assert not catalog.filter_mask([{"feature": "explicit", "op": "=", "value": True}])[0]
+        # the others are untouched
+        assert catalog.filter_mask([{"feature": "year", "op": "<", "value": 3000}])[1:].all()
+    finally:
+        catalog.year[0], catalog.pop_known[0], catalog.explicit_known[0] = year0, exp0, True
+        catalog.popularity[0] = pop0

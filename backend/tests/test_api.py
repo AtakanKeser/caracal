@@ -142,3 +142,13 @@ def test_catalog_endpoints_and_video_resolution(app_client, fake_resolver):
     v2 = app_client.post("/catalog/tracks/t000/video/unplayable", json={"video_id": v["video_id"]}).json()
     assert v2["video_id"] != v["video_id"]
     assert len(fake_resolver.calls) == 2
+
+
+def test_relax_note_says_what_gave_way():
+    from caracal.routers.command import relax_note
+
+    assert relax_note([], 8, 8) is None
+    assert relax_note(["valence", "tempo"], 8, 8) == "(I loosened mood, tempo to find enough songs.)"
+    assert relax_note(["recent"], 8, 8) == "(some of these you heard recently.)"
+    assert relax_note([], 3, 8) == "(only 3 match.)"
+    assert relax_note([], 0, 8) == "(nothing in the catalog matches all of that.)"

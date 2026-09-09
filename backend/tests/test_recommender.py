@@ -28,26 +28,34 @@ def test_dislikes_and_recent_plays_are_excluded(catalog):
     assert not ids & {"t000", "t001", "t002", "t010", "t011"}
 
 
-def test_filters_narrow_the_pool_and_relax_when_too_strict(catalog):
+def test_filters_narrow_the_pool_and_only_soft_rules_give_way(catalog):
     strict = [
         {"feature": "genre", "op": "=", "value": "jazz"},
         {"feature": "year", "op": "between", "value": [1959, 1961]},
         {"feature": "tempo", "op": ">", "value": 999},  # impossible
     ]
     q = build_queue(catalog, TasteProfile(), filters=strict, size=3, seed=0)
-    assert q.relaxed
+    assert q.relaxed and q.dropped == ["tempo"]
     assert all(r.track.families == ["jazz"] and 1959 <= r.track.year <= 1961 for r in q.items)
     assert {f["feature"] for f in q.applied_filters} == {"genre", "year"}
     assert all("matches" in r.reason for r in q.items)
 
-    # asking for more than the narrow pool holds relaxes one step further (genre only)
+    # asking for more than the narrow pool holds: the hard rules stay and the queue comes back short,
+    # never padded with music the listener did not ask for
     q = build_queue(catalog, TasteProfile(), filters=strict, size=5, max_per_artist=3, seed=0)
-    assert [f["feature"] for f in q.applied_filters] == ["genre"] and len(q.items) == 5
+    assert [f["feature"] for f in q.applied_filters] == ["genre", "year"] and len(q.items) == 3
 
-    # banned tracks count against the pool, so a fully played pool relaxes instead of going silent
+    # a pool the listener has fully played lets recent tracks back in rather than going silent,
+    # and says so
     tp = TasteProfile(recent_ids=["t100", "t101", "t102"])
     q = build_queue(catalog, tp, filters=strict[:2], size=3, seed=0)
-    assert q.relaxed and q.items and all(r.track.families == ["jazz"] for r in q.items)
+    assert q.relaxed and "recent" in q.dropped and q.items
+    assert all(r.track.families == ["jazz"] and 1959 <= r.track.year <= 1961 for r in q.items)
+
+
+def test_asking_for_one_artist_lifts_the_one_per_artist_rule(catalog):
+    q = build_queue(catalog, TasteProfile(), [{"feature": "artist", "op": "=", "value": "Aphex Twin"}], size=3, seed=0)
+    assert len(q.items) == 3 and {r.track.primary_artist for r in q.items} == {"Aphex Twin"}
 
 
 def test_family_weights_bias_scores(catalog):
@@ -83,3 +91,25 @@ def test_empty_pool_returns_no_items(catalog):
     q = build_queue(catalog, tp, size=3)
     assert q.items == [] and q.pool_size == 0
     assert np.isfinite(0)
+
+
+def test_tracks_without_audio_features_take_at_most_a_quarter_of_a_queue(catalog, monkeypatch):
+    """Current chart songs have no feature vector: they may come up, they must never dominate."""
+    base = build_queue(catalog, TasteProfile(), size=8, seed=1)
+    leaders = catalog.indices_for([r.track.id for r in base.items])
+    flags = np.ones(catalog.size, dtype=bool)
+    flags[leaders] = False  # the tracks a cold listener would get first lose their audio features
+    monkeypatch.setattr(catalog, "has_features", flags)
+
+    q = build_queue(catalog, TasteProfile(), size=8, seed=1)
+    assert len(q.items) == 8  # still a full queue: nothing was excluded outright
+    featureless = [r.track.id for r in q.items if not flags[catalog.indices_for([r.track.id])[0]]]
+    assert 1 <= len(featureless) <= 2  # present, capped at a quarter
+
+    # when nothing else fits the request, the cap gives way rather than the queue coming back short
+    monkeypatch.setattr(catalog, "has_features", np.zeros(catalog.size, dtype=bool))
+    assert len(build_queue(catalog, TasteProfile(), size=8, seed=1).items) == 8
+
+
+def test_describe_filters_shows_a_single_year_once():
+    assert describe_filters([{"feature": "year", "op": "between", "value": [2026, 2026]}]) == "2026"

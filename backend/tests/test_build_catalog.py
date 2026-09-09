@@ -98,6 +98,8 @@ def test_track_facts_fill_gaps_and_only_ever_promote(tmp_path):
             "year": [0, 0, 2001],  # c already has a year: the store must not overwrite it
             "genres": [[], ["rock"], []],
             "known": [False, False, False],
+            "explicit": [False, False, False],
+            "explicit_known": [False, True, False],  # b was flagged by its dataset already
         }
     )
     stats: dict = {}
@@ -106,12 +108,15 @@ def test_track_facts_fill_gaps_and_only_ever_promote(tmp_path):
     assert out.loc[0, "genres"] == ["Hard Rock"]
     assert out.loc[1, "genres"] == ["rock"]  # untouched, it already had one
     assert list(out["known"]) == [True, False, True]
-    assert stats["facts_year_filled"] == 1 and stats["facts_genre_filled"] == 2
+    assert list(out["explicit"]) == [False, False, True] and list(out["explicit_known"]) == [True, True, True]
+    assert stats["facts_year_filled"] == 1 and stats["facts_genre_filled"] == 2 and stats["facts_explicit_filled"] == 2
 
 
 def test_track_facts_are_optional(tmp_path):
     import pandas as pd
     from build_catalog import apply_track_facts
 
-    df = pd.DataFrame({"id": ["a"], "year": [0], "genres": [[]], "known": [False]})
+    df = pd.DataFrame(
+        {"id": ["a"], "year": [0], "genres": [[]], "known": [False], "explicit": [False], "explicit_known": [False]}
+    )
     assert apply_track_facts(df, tmp_path / "nope.sqlite3", {}).equals(df)

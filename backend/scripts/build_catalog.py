@@ -488,6 +488,7 @@ KEEP_COLUMNS = [
     "known",
     "duration_ms",
     "explicit",
+    "explicit_known",
     "genres",
     *SIMILARITY_FEATURES,
     "key",
@@ -518,6 +519,7 @@ def load_base(csv: Path, genres_json: Path, stats: dict) -> pd.DataFrame:
     df = df[(df["year"] >= 1900) & df["name"].notna() & (df["name"].astype(str).str.strip() != "")].copy()
     df["name"] = df["name"].astype(str).str.strip()
     df["explicit"] = df["explicit"].fillna(0).astype(int).astype(bool)
+    df["explicit_known"] = True
     artist_to_genres, crawled = load_genre_map(genres_json, df)
     stats["genre_crawl_rows"] = crawled
     stats["genre_known_artists"] = len(artist_to_genres)
@@ -559,6 +561,7 @@ def load_extra(parquet: Path, genre_rows: pd.DataFrame | None, base: pd.DataFram
     x = x[(x["duration_ms"] >= 45_000) & (x["duration_ms"] <= 15 * 60_000) & (x["tempo"] > 0)].copy()
     x["artists"] = x["artists"].map(parse_list)
     x["primary_artist"] = x["artists"].map(lambda a: a[0] if a else "Unknown")
+    x["explicit_known"] = x["explicit"].notna()  # 30% of this set never had the flag: unknown, not clean
     x["explicit"] = x["explicit"].fillna(0).astype(int).astype(bool)
     x["year"] = 0
     x["known"] = False
@@ -619,6 +622,7 @@ def load_new_releases(path: Path, stats: dict) -> pd.DataFrame | None:
     df["pop_known"] = True
     df["known"] = df["year"].gt(0) & df["genres"].map(len).gt(0)
     df["has_features"] = False
+    df["explicit_known"] = True
     for col in SIMILARITY_FEATURES:
         df[col] = np.nan
     df["key"] = -1
@@ -644,6 +648,11 @@ def apply_track_facts(df: pd.DataFrame, db: Path, stats: dict) -> pd.DataFrame:
     genre = df["id"].map(facts["genre"])
     fill_genre = (df["genres"].map(len) == 0) & genre.notna() & (genre.astype(str).str.len() > 0)
     df.loc[fill_genre, "genres"] = genre[fill_genre].map(lambda g: [str(g)])
+    explicit = df["id"].map(facts["explicit"])
+    fill_explicit = (~df["explicit_known"]) & explicit.notna()
+    df.loc[fill_explicit, "explicit"] = explicit[fill_explicit].astype(bool)
+    df.loc[fill_explicit, "explicit_known"] = True
+    stats["facts_explicit_filled"] = int(fill_explicit.sum())
     upgraded = (~df["known"]) & df["year"].gt(0) & (df["genres"].map(len) > 0)
     df.loc[upgraded, "known"] = True  # only ever promotes a row, never demotes one
     stats["facts_year_filled"] = int(fill_year.sum())
@@ -755,6 +764,7 @@ def main() -> int:
             "known": df["known"].astype(bool),
             "duration_ms": df["duration_ms"].astype("int32"),
             "explicit": df["explicit"].astype(bool),
+            "explicit_known": df["explicit_known"].astype(bool),
             "genres": df["genres"].map(lambda g: SEP.join(g)),
             "family_bits": bits,
             "region": region.astype(str),

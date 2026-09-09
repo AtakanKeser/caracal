@@ -90,6 +90,7 @@ def make_queue(catalog: Catalog, session: Session, profile: Profile, size: int, 
         label=profile.active_label or ("Your taste" if not tp.is_cold else "Getting to know you"),
         filters=result.applied_filters,
         relaxed=result.relaxed,
+        dropped=result.dropped,
         pool_size=result.pool_size,
         cold_start=tp.is_cold,
     )

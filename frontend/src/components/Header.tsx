@@ -8,6 +8,8 @@ interface HeaderProps {
   label: string | null
   canClear: boolean
   relaxed: boolean
+  /** What the DJ gave up to fill the queue (see Queue.dropped). */
+  dropped?: string[]
   clearing: boolean
   onClear: () => void
   onOpenHistory: () => void
@@ -51,10 +53,34 @@ function GoogleButton({ clientId, onCredential }: { clientId: string; onCredenti
   return <div ref={hostRef} className="google-btn" aria-label="Sign in with Google" />
 }
 
+/** Plain words for the soft rules a mood word turns into. */
+const RULE_WORDS: Record<string, string> = {
+  energy: 'energy',
+  valence: 'mood',
+  danceability: 'danceability',
+  acousticness: 'acoustic feel',
+  instrumentalness: 'instrumental feel',
+  speechiness: 'vocals',
+  liveness: 'live feel',
+  loudness: 'loudness',
+  tempo: 'tempo',
+  popularity: 'popularity',
+  duration_ms: 'length',
+}
+
+function relaxedText(dropped: string[]): string {
+  const soft = dropped.filter((d) => d !== 'recent').map((d) => RULE_WORDS[d] ?? d)
+  const parts: string[] = []
+  if (soft.length) parts.push(`loosened ${soft.join(', ')}`)
+  if (dropped.includes('recent')) parts.push('replaying recent tracks')
+  return parts.join(' · ') || 'relaxed match'
+}
+
 export function Header({
   label,
   canClear,
   relaxed,
+  dropped = [],
   clearing,
   onClear,
   onOpenHistory,
@@ -94,8 +120,11 @@ export function Header({
           </span>
         ) : null}
         {relaxed && (
-          <span className="steer__notice" title="Not enough exact matches, so the DJ loosened the filters">
-            relaxed match
+          <span
+            className="steer__notice"
+            title="Not enough exact matches. Your hard rules (genre, artist, year, clean) were kept; this is what gave way."
+          >
+            {relaxedText(dropped)}
           </span>
         )}
       </div>

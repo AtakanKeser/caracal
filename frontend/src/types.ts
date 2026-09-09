@@ -95,6 +95,8 @@ export interface Queue {
   label: string
   filters: Filter[]
   relaxed: boolean
+  /** What had to give to fill the queue: soft rule names, or "recent" when replays were allowed. */
+  dropped: string[]
   pool_size: number
   cold_start: boolean
 }

@@ -47,7 +47,7 @@ frontend (React + Vite)                     backend (FastAPI, Python 3.12)
   [`scripts/fetch_new_releases.py`](backend/scripts/fetch_new_releases.py). Those rows carry a
   real release year, a store genre and a preview but no audio features: they are marked
   `has_features = false`, sit at the origin of the feature space so they score 0 against every
-  taste profile rather than a misleading similarity, and are reachable by name, genre and year.
+  taste profile rather than a misleading similarity, are reachable by name, genre and year, and take at most a quarter of any queue until features exist for them.
   The stores also answer the gaps the datasets left — 90% of the catalog has no year — so every
   preview the app resolves records what it learned in `track_facts`, which the next rebuild
   folds in. Text search runs on a SQLite FTS5 index with diacritic folding, so
