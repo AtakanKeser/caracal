@@ -109,6 +109,8 @@ class Interpreter:
         intent = self.rules.interpret(text)
         if intent.kind == "play" and intent.query:
             return intent
+        if len(self.rules._find_genres(self.rules.normalise(text))) > 1:
+            return None  # "turkish jazz": one genre, both, or a style? the model decides, not a first match
         if intent.kind != "recommend" or not intent.filters:
             return None  # "chat" means the parser gave up; controls already went through quick_control
         label = describe_filters([f.model_dump() for f in intent.filters]).replace(" · ", ", ")

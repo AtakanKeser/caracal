@@ -76,8 +76,21 @@ def test_reset_and_chat(rules):
 
 
 def test_era_variants(rules):
-    assert rules._find_era("some 1980s stuff") == 1980
-    assert rules._find_era("the 2000s") == 2000
-    assert rules._find_era("from 1994") == 1990
-    assert rules._find_era("eighties") == 1980
+    assert rules._find_era("some 1980s stuff") == (1980, 1989)
+    assert rules._find_era("the 2000s") == (2000, 2009)
+    assert rules._find_era("eighties") == (1980, 1989)
+    # a bare year is that year: "2026" asks for this year's music, not the whole decade
+    assert rules._find_era("from 1994") == (1994, 1994)
+    assert rules._find_era("2026 pop") == (2026, 2026)
     assert rules._find_era("nothing here") is None
+
+
+def test_keywords_match_whole_words_only(rules):
+    # "sadece" (Turkish for "only") contains "sad"; it must not turn a request into a sad-songs filter
+    assert not [f for f in rules.interpret("sadece tarkan sarkilari").filters if f.feature == "valence"]
+    assert [f for f in rules.interpret("sad songs").filters if f.feature == "valence"]
+
+
+def test_every_genre_word_is_seen(rules):
+    assert rules._find_genres(rules.normalise("sad turkish jazz")) == ["turkish", "jazz"]
+    assert rules._find_genres(rules.normalise("just pop")) == ["pop"]

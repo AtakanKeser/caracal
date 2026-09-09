@@ -94,7 +94,7 @@ class RulesInterpreter:
 
     # ------------------------------------------------------------ fast path
     def quick_control(self, text: str) -> Intent | None:
-        low = text.lower().strip()
+        low = self.normalise(text)
         if len(low.split()) > 4:
             return None  # long sentences go to the LLM
         for pat, action in CONTROL_PATTERNS:
@@ -105,8 +105,12 @@ class RulesInterpreter:
         return None
 
     # ------------------------------------------------------------ full parse
+    @staticmethod
+    def normalise(text: str) -> str:
+        return text.lower().strip()
+
     def interpret(self, text: str) -> Intent:
-        low = text.lower().strip()
+        low = self.normalise(text)
         ctrl = self.quick_control(low)
         if ctrl:
             return ctrl
@@ -122,7 +126,7 @@ class RulesInterpreter:
         seen: set[str] = set()
 
         for word, fs in MOODS.items():
-            if word in low:
+            if _has_word(word, low):  # "sad" must not fire inside "sadece"
                 for f in fs:
                     if f.feature not in seen:
                         filters.append(f.model_copy())
@@ -134,7 +138,7 @@ class RulesInterpreter:
 
         era = self._find_era(low)
         if era:
-            filters.append(Filter(feature="year", op="between", value=[float(era), float(era + 9)]))
+            filters.append(Filter(feature="year", op="between", value=[float(era[0]), float(era[1])]))
 
         # "play X by Y" with no recognised descriptors -> a specific request
         m = PLAY_RE.match(text.strip())
@@ -151,16 +155,25 @@ class RulesInterpreter:
         return Intent(kind="recommend", filters=filters, reply="On it.")
 
     def _find_genre(self, low: str) -> str | None:
+        return (self._find_genres(low) or [None])[0]
+
+    def _find_genres(self, low: str) -> list[str]:
+        """Every genre word in the sentence, canonical, in order of appearance."""
+        found: list[str] = []
         for w in self.genre_words:
             if re.search(rf"(?<![\w&]){re.escape(w)}(?![\w&])", low):
-                return FAMILY_ALIASES.get(w, w)  # canonical family name when we know it
-        return None
+                canon = FAMILY_ALIASES.get(w, w)  # canonical family name when we know it
+                if canon not in found:
+                    found.append(canon)
+        return found
 
     @staticmethod
-    def _find_era(low: str) -> int | None:
+    def _find_era(low: str) -> tuple[int, int] | None:
+        """A decade word or token -> its ten years; a bare year -> that year alone, because someone
+        asking for 2026 wants what came out this year, not the whole decade."""
         for word, decade in ERA_WORDS.items():
-            if word in low:
-                return decade
+            if _has_word(word, low):
+                return decade, decade + 9
         m = ERA_RE.search(low)
         if not m:
             return None
@@ -169,9 +182,17 @@ class RulesInterpreter:
             digits = token[:-1]
             if len(digits) == 2:  # 80s
                 d = int(digits[0])
-                return 1900 + d * 10 if d >= 3 else 2000 + d * 10
-            return int(digits)  # 1980s
-        return int(token) // 10 * 10  # 1994 -> 1990s
+                decade = 1900 + d * 10 if d >= 3 else 2000 + d * 10
+            else:
+                decade = int(digits)  # 1980s
+            return decade, decade + 9
+        year = int(token)
+        return year, year
+
+
+def _has_word(word: str, low: str) -> bool:
+    """Whole-word match: a keyword must not fire inside another word ("sad" in "sadece")."""
+    return re.search(rf"(?<![\w&]){re.escape(word)}(?![\w&])", low) is not None
 
 
 def _control_reply(action: str) -> str:

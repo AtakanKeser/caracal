@@ -99,3 +99,12 @@ def test_a_new_prompt_version_invalidates_old_entries(app_client, llm):
     llm.system = "a different system prompt"  # e.g. the prompt was edited or the model swapped
     again = _command(app_client, pid, message)
     assert again["provider"] == "fake-llm" and llm.calls == 2
+
+
+def test_the_fast_path_declines_what_it_cannot_fully_understand(app_client, llm):
+    """A keyword hiding inside another word, or two genre words, is the model's job, not a first match."""
+    pid = _profile(app_client, "Careful")
+    intent = _command(app_client, pid, "sadece Tarkan şarkıları")  # "sad" inside "sadece"
+    assert intent["provider"] == "fake-llm" and llm.calls == 1
+    intent = _command(app_client, pid, "sad turkish jazz")  # two genres: which one, or both?
+    assert intent["provider"] == "fake-llm" and llm.calls == 2
