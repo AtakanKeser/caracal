@@ -87,6 +87,15 @@ frontend (React + Vite)                     backend (FastAPI, Python 3.12)
   embed still refuses are remembered and replaced. `scripts/audit_youtube.py` measures the
   match rate on a stratified sample (last run: 43/45 matched, 100 % of them embeddable).
   The player itself handles blocked autoplay, stalls, media keys and remembers the volume.
+- **Knowledge cards** ([`backend/scripts/build_cards.py`](backend/scripts/build_cards.py),
+  [`backend/caracal/cards.py`](backend/caracal/cards.py)): filters can match values, never meaning,
+  so every track also has a card — its metadata written as a sentence, plus, where a model knew the
+  song, what its lyrics are about, when it fits and how it feels
+  ([`enrich_cards.py`](backend/scripts/enrich_cards.py), which keeps the model's own confidence and
+  drops what it admitted was a guess). The cards are embedded with `multilingual-e5-small`, so a
+  Turkish request reaches an English card with nothing translating in between, and the match rides
+  with the request into the queue next to audio similarity. The index is optional: without it the
+  app runs on filters and audio alone.
 
 The full HTTP contract is in [`docs/api.md`](docs/api.md).
 
@@ -102,6 +111,7 @@ uv sync                                     # installs Python 3.12 + dependencie
 uv run python scripts/fetch_sources.py      # ~200 MB of public datasets → data/raw/
 uv run python scripts/fetch_new_releases.py  # current chart songs → data/raw/new_releases.json
 uv run python scripts/build_catalog.py      # ~110 s → data/catalog.parquet, features.npy, search.sqlite
+uv run --group ml python scripts/build_cards.py --tier hot   # ~9 min → the semantic index (optional)
 uv run uvicorn caracal.main:app --reload --port 8010
 
 # 2. frontend (second terminal)
@@ -135,10 +145,17 @@ Google needs an OAuth client id. Step by step: [`docs/deploy.md`](docs/deploy.md
 
 ```bash
 cd backend
-uv run pytest                 # 69 tests over a synthetic catalog, no network
+uv run pytest                 # 104 tests over a synthetic catalog, no network
 uv run ruff check . && uv run ruff format --check .
 uv run python scripts/smoke.py          # end-to-end against a running backend (real catalog + YouTube)
 uv run python scripts/audit_youtube.py  # YouTube match quality on 45 sampled tracks (network)
+
+# what the numbers in docs/evals.md come from
+uv run python scripts/eval_chat.py            # 128 scenarios in 13 kinds of request, per-kind pass rate
+uv run python scripts/eval_recommender.py     # does the queue learn from likes, dislikes and skips?
+uv run --group ml python scripts/eval_cards.py  # can a request reach the right song through its card?
+uv run python scripts/eval_spaces.py          # genre-family purity of an embedding space
+uv run python scripts/metrics.py --days 14    # what became of the recommendations that were shown
 ```
 
 ## Layout

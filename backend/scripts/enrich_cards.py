@@ -1,0 +1,230 @@
+"""Write the model's half of each song's card: language, themes, occasions, moods, one sentence.
+
+The catalog knows a song's name, artist, year and genres; it does not know that a song is about
+Istanbul, that it belongs at a wedding, or that its lyrics are in Turkish. A model knows that for
+music it actually knows, and the contract here is that it must say so: cards come back with a
+confidence, and "low" with empty lists is the right answer for a song the model has never heard of.
+Those are kept out of the text index.
+
+Work is ordered the way the roadmap asks: what listeners asked for or played first, then what they
+liked, then new songs without audio features, then what gets recommended or charts, then the rest of
+the working set. Runs are resumable: a track that already has a card from this model and prompt
+version is skipped, so an interrupted run costs nothing to repeat.
+
+Usage:
+  uv run --directory backend python scripts/enrich_cards.py --model gpt-5-nano --limit 500
+  uv run --directory backend python scripts/enrich_cards.py --model gpt-5.4-nano --limit 500 --include-suite
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+import pandas as pd
+import yaml
+from openai import OpenAI
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from caracal.catalog import fold
+from caracal.config import get_settings
+from caracal.db import Feedback, Play, Recommendation, TrackCard, get_session
+
+ROOT = Path(__file__).resolve().parents[2]
+DATA = ROOT / "data"
+SUITE = Path(__file__).resolve().parents[1] / "evals" / "asks.yaml"
+
+SEP = "\x1f"  # the catalog joins list-valued columns with a unit separator
+PROMPT_VERSION = 1
+BATCH = 16
+# $ per million tokens, from the provider's pricing page on 2026-09-09; used only to report a cost
+PRICES = {"gpt-5.4-nano": (0.20, 1.25), "gpt-5-nano": (0.05, 0.40), "gpt-4.1-nano": (0.10, 0.40)}
+
+SYSTEM = """You write short knowledge cards for songs so a music app can match listener requests to them.
+
+For each song give:
+- language: the language of the lyrics ("Turkish", "English", …), or "Instrumental", or "Unknown".
+- themes: up to 4 things the lyrics are about (heartbreak, a named city, protest, friendship …).
+- occasions: up to 3 moments the song fits (wedding, workout, road trip, funeral, studying …).
+- moods: up to 3 mood words.
+- summary: one English sentence describing the song.
+- confidence: "high" only if you genuinely know this exact song, "medium" if you know the artist or
+  can tell from the genre, "low" if you are guessing.
+
+Never invent facts for a song you do not know: answer with empty lists, "Unknown" and "low". A gap is
+useful; a wrong theme is not. Return one card per song, with the id you were given."""
+
+
+class Card(BaseModel):
+    id: str
+    language: str = "Unknown"
+    themes: list[str] = Field(default_factory=list)
+    occasions: list[str] = Field(default_factory=list)
+    moods: list[str] = Field(default_factory=list)
+    summary: str = ""
+    confidence: str = "low"
+
+
+class Cards(BaseModel):
+    cards: list[Card]
+
+
+def suite_track_ids(df: pd.DataFrame) -> list[str]:
+    """The songs the ask suite expects to see: the pilot must cover them or it measures nothing."""
+    scenarios = yaml.safe_load(SUITE.read_text())
+    wants = [w for s in scenarios for w in s.get("expect", {}).get("queue", {}).get("any_of_tracks", [])]
+    names, artists = df["name"].map(fold), df["primary_artist"].map(fold)
+    ids: list[str] = []
+    for want in wants:
+        name, _, artist = want.partition("|")
+        mask = names.str.contains(fold(name), regex=False)
+        if artist:
+            mask &= artists.str.contains(fold(artist), regex=False)
+        hit = df.loc[mask].sort_values("popularity", ascending=False).head(3)
+        ids += list(hit["id"])
+    return ids
+
+
+def priority_ids(session, df: pd.DataFrame) -> list[str]:
+    """Roadmap order: asked for or played, then liked, then new, then recommended, then the rest."""
+    known = set(df["id"])
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def add(ids) -> None:
+        for tid in ids:
+            if tid in known and tid not in seen:
+                seen.add(tid)
+                out.append(tid)
+
+    add(t for (t,) in session.execute(select(Play.track_id).order_by(Play.started_at.desc()).limit(5000)))
+    add(t for (t,) in session.execute(select(Feedback.track_id).where(Feedback.kind == "like")))
+    add(df.loc[~df["has_features"]].sort_values("popularity", ascending=False)["id"])
+    add(t for (t,) in session.execute(select(Recommendation.track_id).order_by(Recommendation.created_at.desc()).limit(20000)))
+    add(df.sort_values("popularity", ascending=False)["id"])
+    return out
+
+
+def ask(client: OpenAI, model: str, rows: pd.DataFrame) -> tuple[list[Card], tuple[int, int]]:
+    listing = "\n".join(
+        f"id={r.id} | {r.name} — {r.primary_artist}"
+        + (f" ({int(r.year)})" if r.year > 0 else "")
+        + (f" genres={', '.join(str(r.genres).split(SEP)[:3])}" if r.genres else "")
+        for r in rows.itertuples()
+    )
+    resp = client.responses.parse(
+        model=model,
+        input=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": listing}],
+        text_format=Cards,
+    )
+    parsed = resp.output_parsed
+    return (parsed.cards if parsed else []), (resp.usage.input_tokens, resp.usage.output_tokens)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", default=None, help="defaults to the configured OPENAI_MODEL")
+    ap.add_argument("--limit", type=int, default=500, help="how many tracks to card in this run")
+    ap.add_argument("--include-suite", action="store_true", help="cover the ask suite's expected songs first")
+    ap.add_argument("--obscure", type=int, default=0, help="add N little-known tracks: does the model admit it?")
+    ap.add_argument("--workers", type=int, default=8, help="batches in flight at once")
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args()
+
+    settings = get_settings()
+    model = args.model or settings.openai_model
+    df = pd.read_parquet(
+        DATA / "catalog.parquet",
+        columns=["id", "name", "primary_artist", "year", "genres", "popularity", "pop_known", "has_features"],
+    )
+    df = df[df["pop_known"]].reset_index(drop=True)
+    session = next(get_session())
+    done = {
+        t
+        for (t,) in session.execute(
+            select(TrackCard.track_id).where(TrackCard.model == model, TrackCard.prompt_version == PROMPT_VERSION)
+        )
+    }
+
+    wanted: list[str] = []
+    if args.include_suite:
+        wanted += suite_track_ids(df)
+    if args.obscure:
+        quiet = df[df["popularity"] <= df["popularity"].median()]
+        wanted += list(quiet.sample(min(args.obscure, len(quiet)), random_state=7)["id"])
+    wanted += priority_ids(session, df)
+    todo, seen = [], set(done)
+    for tid in wanted:
+        if tid not in seen:
+            seen.add(tid)
+            todo.append(tid)
+        if len(todo) >= args.limit:
+            break
+
+    by_id = df.set_index("id")
+    print(f"model {model}, prompt v{PROMPT_VERSION}: {len(done):,} cards already written, {len(todo):,} to write")
+    if args.dry_run or not todo:
+        for tid in todo[:5]:
+            r = by_id.loc[tid]
+            print(f"  {r['name'][:34]:<34} {r['primary_artist'][:18]:<18} {int(r['year']) or '-'}")
+        return 0
+
+    client = OpenAI(api_key=settings.openai_api_key, timeout=180, max_retries=3)
+    t0, tok_in, tok_out, kept, asked = time.time(), 0, 0, 0, 0
+    batches = [by_id.loc[todo[i : i + BATCH]].reset_index() for i in range(0, len(todo), BATCH)]
+
+    def work(rows: pd.DataFrame):
+        return rows, ask(client, model, rows)
+
+    # one batch at a time is a round trip per 16 songs; the whole hot tier would take days. The
+    # requests are independent, so they go out together; only the writes are serialised, because
+    # SQLite takes one writer.
+    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+        for future in as_completed([pool.submit(work, b) for b in batches]):
+            try:
+                rows, (cards, (ti, to)) = future.result()
+            except Exception as exc:  # a batch that fails is left for the next run, never half-written
+                print(f"  a batch failed ({type(exc).__name__}: {str(exc)[:80]})", flush=True)
+                continue
+            tok_in, tok_out, asked = tok_in + ti, tok_out + to, asked + len(rows)
+            valid = set(rows["id"])
+            for c in cards:
+                if c.id not in valid:
+                    continue  # a card for a song we did not ask about is not evidence of anything
+                session.merge(
+                    TrackCard(
+                        track_id=c.id,
+                        model=model,
+                        prompt_version=PROMPT_VERSION,
+                        language=c.language[:24],
+                        themes=c.themes[:4],
+                        occasions=c.occasions[:3],
+                        moods=c.moods[:3],
+                        summary=c.summary[:300],
+                        confidence=c.confidence if c.confidence in ("high", "medium", "low") else "low",
+                    )
+                )
+                kept += 1
+            session.commit()
+            if asked % (BATCH * 16) < BATCH or asked >= len(todo):
+                rate = asked / max(1e-9, time.time() - t0)
+                eta = (len(todo) - asked) / max(rate, 0.1) / 60
+                print(f"  {kept:,}/{len(todo):,} cards  {rate:.1f} songs/s  eta {eta:.0f} min", flush=True)
+
+    p_in, p_out = PRICES.get(model, (0.0, 0.0))
+    cost = tok_in / 1e6 * p_in + tok_out / 1e6 * p_out
+    print(f"\n{kept:,} cards in {time.time() - t0:.0f}s")
+    print(f"  tokens: {tok_in:,} in + {tok_out:,} out  ({tok_in / max(kept, 1):.0f} + {tok_out / max(kept, 1):.0f} per song)")
+    print(f"  cost: ${cost:.3f} for this run; ${cost / max(kept, 1) * 283_000:.0f} for the 283k hot tier at this rate")
+    rows = session.execute(select(TrackCard).where(TrackCard.model == model)).scalars().all()
+    conf = pd.Series([r.confidence for r in rows]).value_counts()
+    print(f"  confidence: {json.dumps(conf.to_dict())}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

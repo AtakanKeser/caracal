@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from caracal.cards import get_card_index
 from caracal.catalog import get_catalog
 from caracal.config import get_settings
 from caracal.db import get_engine
@@ -24,12 +26,23 @@ log = logging.getLogger("caracal")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+    settings = get_settings()
     cat = get_catalog()
     get_engine()
     interp = get_interpreter()
     videos = get_video_service()
     log.info("catalog: %d tracks · interpreter: %s · youtube: %s", cat.size, interp.provider, videos.active)
+    threading.Thread(target=_warm_cards, args=(settings.data_dir, cat), daemon=True).start()
     yield
+
+
+def _warm_cards(data_dir, catalog) -> None:
+    """Load the card index and its model off the request path: the first query would otherwise wait
+    the ~20 s it takes to load the sentence model, which the listener would feel as a hung chat."""
+    index = get_card_index(data_dir, catalog)
+    if index is not None:
+        index.search("warm up", keep=1)
+        log.info("card index ready: %d cards", len(index.rows))
 
 
 def create_app() -> FastAPI:

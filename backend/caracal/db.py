@@ -54,6 +54,9 @@ class Profile(Base):
     # the filter set currently steering the queue (set by chat commands), plus a human label
     active_filters: Mapped[list | None] = mapped_column(JSON, nullable=True)
     active_label: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # what the card index made of the same request: {"query": str, "ids": [...], "scores": [...]}.
+    # Kept with the request so a refill continues it without asking the text index again.
+    active_text: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     feedback: Mapped[list[Feedback]] = relationship(back_populates="profile", cascade="all, delete-orphan")
     plays: Mapped[list[Play]] = relationship(back_populates="profile", cascade="all, delete-orphan")
@@ -87,6 +90,29 @@ class Play(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     profile: Mapped[Profile] = relationship(back_populates="plays")
+
+
+class TrackCard(Base):
+    """The model-written half of a song's card: what it is about, when it fits, how it feels.
+
+    Keyed by track and model, so two models' cards can sit side by side while one is being chosen.
+    `confidence` is the model's own: "low" means it was guessing and the card is kept out of the
+    index rather than pretending. Nothing here is a sourced fact; it is model inference, and the
+    field names say so.
+    """
+
+    __tablename__ = "track_cards"
+
+    track_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    model: Mapped[str] = mapped_column(String(40), primary_key=True)
+    prompt_version: Mapped[int] = mapped_column(Integer, default=1)
+    language: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    themes: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    occasions: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    moods: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    summary: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    confidence: Mapped[str] = mapped_column(String(8), default="low")  # high | medium | low
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class Recommendation(Base):
@@ -222,6 +248,7 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("profiles", "avatar_url", "VARCHAR(500)"),
     ("profiles", "llm_day", "VARCHAR(10)"),
     ("profiles", "llm_used", "INTEGER DEFAULT 0"),
+    ("profiles", "active_text", "JSON"),
     ("feedback", "progress", "FLOAT"),
     ("feedback", "source", "VARCHAR(16)"),
     ("preview_links", "provider", "VARCHAR(16)"),

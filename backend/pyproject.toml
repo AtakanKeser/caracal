@@ -20,6 +20,11 @@ dependencies = [
 ]
 
 [dependency-groups]
+# The text index: only the card builder and the API's semantic search need these, and torch is a
+# 500 MB dependency, so they stay out of the default install. `uv run --group ml …` pulls them in.
+ml = [
+    "sentence-transformers>=3.0",
+]
 dev = [
     "pytest>=8",
     "pyyaml>=6.0.3",

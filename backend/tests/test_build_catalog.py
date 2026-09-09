@@ -120,3 +120,57 @@ def test_track_facts_are_optional(tmp_path):
         {"id": ["a"], "year": [0], "genres": [[]], "known": [False], "explicit": [False], "explicit_known": [False]}
     )
     assert apply_track_facts(df, tmp_path / "nope.sqlite3", {}).equals(df)
+
+
+def test_metadata_cards_never_invent_and_read_the_catalog_s_list_columns():
+    """List-valued columns are unit-separated strings in the parquet, not lists; a card that splits
+    them wrongly turns "Justin Bieber" into "J, u, s". Unknown values are left out, never guessed."""
+    from types import SimpleNamespace
+
+    from build_cards import SEP, metadata_card
+
+    full = SimpleNamespace(
+        name="Peaches",
+        primary_artist="Justin Bieber",
+        artists=SEP.join(["Justin Bieber", "Daniel Caesar", "Giveon"]),
+        year=2021,
+        genres=SEP.join(["r&b", "pop"]),
+        region="",
+        explicit=True,
+        explicit_known=True,
+    )
+    card = metadata_card(full)
+    assert card == '"Peaches" by Justin Bieber, Daniel Caesar, Giveon, released 2021. Style: r&b, pop. Explicit lyrics.'
+
+    bare = SimpleNamespace(
+        name="Ay", primary_artist="Hünkar", artists="", year=0, genres="", region="turkish", explicit=False, explicit_known=False
+    )
+    assert metadata_card(bare) == '"Ay" by Hünkar. Turkish music.'  # no year, no style, no explicit claim
+
+
+def test_only_cards_the_model_stood_behind_reach_the_index(tmp_path):
+    """A card the model marked "low" was a guess; a guess in the search index is worse than a gap."""
+    import json
+    import sqlite3
+
+    from build_cards import enrichment
+
+    db = tmp_path / "caracal.sqlite3"
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "CREATE TABLE track_cards (track_id TEXT, model TEXT, themes TEXT, occasions TEXT, moods TEXT, "
+            "summary TEXT, confidence TEXT)"
+        )
+        conn.executemany(
+            "INSERT INTO track_cards VALUES (?,?,?,?,?,?,?)",
+            [
+                ("a", "m", json.dumps(["heartbreak"]), json.dumps(["breakup"]), json.dumps(["sad"]), "A sad song.", "high"),
+                ("b", "m", json.dumps([]), json.dumps([]), json.dumps([]), "", "low"),
+                ("c", "m", json.dumps(["Istanbul"]), json.dumps([]), json.dumps([]), "", "medium"),
+            ],
+        )
+    out = enrichment(db)
+    assert set(out) == {"a", "c"}  # "b" was a guess and is left out
+    assert out["a"] == "A song about heartbreak. Good for breakup. It feels sad. A sad song. "
+    assert out["c"] == "A song about Istanbul. "
+    assert enrichment(tmp_path / "missing.sqlite3") == {}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import secrets
 
+import numpy as np
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -82,6 +83,18 @@ def profile_out(profile: Profile, session: Session) -> ProfileOut:
     )
 
 
+def text_scores_for(catalog: Catalog, profile: Profile) -> np.ndarray | None:
+    """The card-search result stored with the active request, as a score per catalog row."""
+    stored = profile.active_text or {}
+    ids, scores = stored.get("ids") or [], stored.get("scores") or []
+    pairs = [(catalog.id_to_idx[t], s) for t, s in zip(ids, scores, strict=False) if t in catalog.id_to_idx]
+    if not pairs:
+        return None
+    out = np.zeros(catalog.size, dtype="float32")
+    out[[i for i, _ in pairs]] = [s for _, s in pairs]
+    return out
+
+
 def record_queue(
     session: Session,
     profile_id: str,
@@ -121,7 +134,15 @@ def make_queue(
     settings = get_settings()
     tp = build_profile(catalog, session, profile, settings.recent_play_window)
     filters = profile.active_filters or []
-    result = build_queue(catalog, tp, filters, size=size, max_per_artist=settings.max_per_artist_in_queue, exclude_ids=exclude)
+    result = build_queue(
+        catalog,
+        tp,
+        filters,
+        size=size,
+        max_per_artist=settings.max_per_artist_in_queue,
+        exclude_ids=exclude,
+        text_scores=text_scores_for(catalog, profile),
+    )
     label = profile.active_label or ("Your taste" if not tp.is_cold else "Getting to know you")
     queue_id = record_queue(
         session,

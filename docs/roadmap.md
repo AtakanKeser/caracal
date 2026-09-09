@@ -47,8 +47,9 @@ Done means:
 - **Phase order follows the review**: measure and fix → semantic recommendation on the existing
   audio space → context and on-demand records → audio pilot → scale-up → learning. Bulk audio
   processing is approved, and gated on the pilot's results.
-- **The card model is chosen in the pilot**: gpt-5.4-nano against gpt-5-nano on ~500 songs; the
-  cheaper wins if quality is equal.
+- **The card model was chosen in the pilot** (run 2026-09-09): gpt-5.4-nano. The two retrieve
+  identically, and the model that is cheaper per token turned out to cost twice as much per song,
+  because it reasons: 646 output tokens against 78. See `docs/evals.md`.
 - Store previews are processed and discarded, never stored or served; the founder accepted the grey
   area of bulk processing.
 
@@ -128,8 +129,9 @@ Done means:
 | audio embedding + DSP (bpm, key, mode, LUFS, rms, spectral) | LAION CLAP 512-d, librosa, pyloudnorm, ffmpeg | 292 MB fp16 | Apache 2.0 / ISC / MIT |
 | co-listening neighbours | ListenBrainz via MusicBrainz ids, where a match exists | top-50 per track | CC0 |
 
-Evidence: e5-small matched 6 of 6 Turkish requests to the right English card and embeds 1,416
-cards/s here (the whole 2.2M catalog in 26 min); gpt-5.4-nano wrote accurate cards for well-known
+Evidence: e5-small matched 6 of 6 Turkish requests to the right English card and embeds 516 real
+cards/s here — the hot tier in 9 minutes, the whole 2.2M catalog in about 71 (an earlier 1,416/s
+came from short synthetic text); gpt-5.4-nano wrote accurate cards for well-known
 songs, Turkish included, and "low" with empty lists for pieces it did not know (70 in + 86 out
 tokens per song); ListenBrainz returned 100 co-listening neighbours per recording. Essentia's models
 are CC BY-NC-SA and therefore out; MERT is CC BY-NC.
@@ -246,6 +248,19 @@ way (`dropped` in the API, the frontend badge); single-artist requests fill the 
 keyword matching; the fast path declines two genre words; relaxed filters are no longer persisted
 onto the profile. Still open in Phase 0: the ask suite, the event log, `metrics.py`,
 `eval_spaces.py`, the language field as its own unknown-aware value.
+
+**Phase 1 progress (2026-09-09).** The card builder, the enricher and the index are written and
+measured: metadata cards for the whole hot tier (282,864), the knowledge-first wording, `e5-base`,
+and the card search wired into the queue next to audio similarity — asked only when the rules cannot
+read the message, since a request they read completely is already fully expressed as filters. The
+index is optional; without it the app runs exactly as before. What the measurements settled:
+metadata cards alone are a fuzzy title search (12% recall@5), the wording of the card matters more
+than it should because this model's cosines sit in a 0.08-wide band, `e5-base` beats `e5-small` at
+every index size, `gpt-5.4-nano` beats `gpt-5-nano` on cost and honesty at identical retrieval, and
+the writing rate had to go from one batch at a time to eight. Still open in Phase 1: enrichment
+coverage (the number that dominates all the others), and `language` as its own unknown-aware field —
+deferred to the planner in Phase 2, because a hard language filter over mostly-unknown values would
+answer "sadece türkçe" with silence while the genre mapping answers it well today.
 
 **Phase 3 details.** Pinned per analysis: preview provider and matched record, clip length, decode
 and sampling settings, CLAP checkpoint, DSP version, pipeline version, outcome. Outputs: CLAP

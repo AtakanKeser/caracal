@@ -1,0 +1,93 @@
+"""The semantic half of a request: card search, and how it reaches the queue."""
+
+import numpy as np
+
+from caracal import cards as cards_mod
+from caracal.recommender import TasteProfile, build_queue
+from caracal.routers.profiles import text_scores_for
+
+
+class FakeIndex:
+    """Stands in for the real index: the same shape of answer, no model and no vectors."""
+
+    def __init__(self, hits: list[tuple[int, float]]) -> None:
+        self.hits = hits
+        self.queries: list[str] = []
+
+    def search(self, query: str, keep: int = 1000) -> list[tuple[int, float]]:
+        self.queries.append(query)
+        return self.hits[:keep]
+
+
+def test_card_strength_is_relative_to_the_other_cards(catalog, monkeypatch):
+    """This model's cosines all sit near 0.8; what carries information is the gap between them."""
+    index = cards_mod.CardIndex.__new__(cards_mod.CardIndex)
+    index.vectors = np.array([[1.0, 0.0], [0.8, 0.6], [0.6, 0.8]], dtype="float16")
+    index.rows = np.array([5, 6, 7])
+    monkeypatch.setattr(index, "_encode", lambda text: np.array([1.0, 0.0], dtype="float32"))
+
+    hits = dict(index.search("anything", keep=3))
+    assert hits[5] == 1.0 and hits[7] == 0.0  # best and weakest of the kept set
+    assert 0.4 < hits[6] < 0.6  # in between, on the same scale the queue's weights are tuned for
+
+
+def test_stored_card_hits_become_a_score_per_track(catalog):
+    class P:
+        active_text = {"ids": [catalog.ids[3], "no-such-track", catalog.ids[9]], "scores": [1.0, 0.9, 0.4]}
+
+    scores = text_scores_for(catalog, P())
+    assert scores is not None and scores.shape == (catalog.size,)
+    assert scores[3] == 1.0 and scores[9] == 0.4  # the unknown id is skipped without shifting the rest
+    assert scores.sum() == 1.4
+
+    class Empty:
+        active_text = None
+
+    assert text_scores_for(catalog, Empty()) is None
+
+
+def test_a_matching_card_lifts_a_track_the_audio_would_not_have_chosen(catalog):
+    plain = build_queue(catalog, TasteProfile(), size=5, seed=2)
+    outsider = next(i for i in range(catalog.size) if catalog.ids[i] not in {r.track.id for r in plain.items})
+    scores = np.zeros(catalog.size, dtype="float32")
+    scores[outsider] = 1.0
+
+    lifted = build_queue(catalog, TasteProfile(), size=5, seed=2, text_scores=scores)
+    assert lifted.items[0].track.id == catalog.ids[outsider]
+
+
+def test_a_request_carries_the_card_search_with_it(app_client, catalog):
+    """The words the listener typed reach the card index, and the answer is kept with the request so
+    a refill continues it; a reset drops it."""
+    from sqlalchemy import select
+
+    from caracal.db import Profile, get_session
+
+    index = FakeIndex([(2, 1.0), (5, 0.5)])
+    cards_mod.set_card_index(index)
+    session = next(get_session())
+    try:
+        pid = app_client.post("/profiles", json={"name": "Semantic"}).json()["id"]
+        app_client.post(f"/profiles/{pid}/command", json={"message": "sad songs about the sea"})
+        assert index.queries == ["sad songs about the sea"]  # the listener's own words, not the filters
+
+        stored = session.execute(select(Profile.active_text).where(Profile.id == pid)).scalar_one()
+        assert stored["ids"] == [catalog.ids[2], catalog.ids[5]] and stored["scores"] == [1.0, 0.5]
+
+        # a request the rules read completely is already fully expressed as filters: asking the card
+        # index would only rank the pool by which titles share words with the sentence
+        app_client.post(f"/profiles/{pid}/command", json={"message": "sad 90s rock"})
+        assert index.queries == ["sad songs about the sea"]
+
+        app_client.post(f"/profiles/{pid}/command", json={"message": "reset"})
+        session.expire_all()
+        assert session.execute(select(Profile.active_text).where(Profile.id == pid)).scalar_one() is None
+    finally:
+        cards_mod.set_card_index(None)
+
+
+def test_without_an_index_everything_works_as_before(app_client):
+    cards_mod.set_card_index(None)
+    pid = app_client.post("/profiles", json={"name": "No index"}).json()["id"]
+    out = app_client.post(f"/profiles/{pid}/command", json={"message": "sad jazz"}).json()
+    assert out["queue"]["items"]

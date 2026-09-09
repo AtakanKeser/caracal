@@ -89,6 +89,100 @@ funk / disco 0.301, jazz 0.294, soundtrack 0.294, folk / acoustic 0.288, country
 embedding of the cards and an audio embedding are both expected to beat this; each will be measured
 on the same pool with the same command (`--space data/<file>.npy`).
 
+## Card retrieval, metadata-only cards, 2026-09-09
+
+`uv run --group ml --directory backend python scripts/eval_cards.py`: the ask suite's theme, occasion
+and list scenarios name songs a good answer would contain. This measurement drops the filters and the
+queue and asks only whether the text index can reach one of those songs: embed the listener's
+sentence, embed the cards, look at the nearest.
+
+With cards built from catalog metadata alone (name, artists, year, style, region — 282,864 hot-tier
+tracks, `intfloat/multilingual-e5-small`):
+
+| kind | scenarios | recall@5 | recall@20 | recall@50 |
+|---|---|---|---|---|
+| theme | 10 | 20% | 30% | 30% |
+| list | 10 | 10% | 10% | 20% |
+| occasion | 5 | 0% | 0% | 0% |
+| **all** | 25 | **12%** | **16%** | **20%** |
+
+The failures say exactly what a metadata card is: a fuzzy title search. "düğün için şarkılar"
+returns songs with wedding words in the *title* ("Evleniyor", "The Wedding Band"), "yağmur hakkında"
+returns "Kış Yağmuru" and "Yaz Yağmuru", "ayrılık şarkıları" returns songs called "Sözde Ayrılık".
+Nothing in a metadata card says what a song is about, so nothing can match a request that asks. This
+is the gap the model-written half of the card exists to close, and this table is what it has to beat.
+
+Throughput, measured on the same run: 282,864 cards embedded in 563 s (516 cards/s, 217 MB of
+float16), so the whole 2.19M-track catalog is about 71 minutes. An earlier estimate of 1,416 cards/s
+came from short synthetic cards; real cards are longer.
+
+## Designing the card, 2026-09-09
+
+Two things were tried on the same 25 knowledge scenarios, on a subsample of the hot tier that
+contains every song the suite expects, so a full 9-minute rebuild was not needed to compare.
+
+**How the card is worded** (20,429 cards, 429 of them carrying model-written knowledge,
+`multilingual-e5-small`):
+
+| card wording | recall@5 | recall@20 |
+|---|---|---|
+| metadata first, knowledge appended | 16% | 24% |
+| metadata only, no title | 8% | 20% |
+| **knowledge first, then metadata** | **28%** | **36%** |
+| knowledge first, no title | 12% | 36% |
+
+Knowledge first wins, and dropping the title hurts — several expected songs are found partly by
+their name. The reason the arrangement matters at all is that this model's cosines all sit between
+0.80 and 0.88 whatever is asked, so a small difference decides a large difference in rank: with the
+knowledge appended at the end, "Marry You" scored 0.8097 for "düğün için şarkılar" against 0.8582
+for a song merely *called* "Evleniyor", and landed 27,412th.
+
+**Which embedding model**, same cards, knowledge-first wording, four index sizes:
+
+| index | e5-small recall@5 | e5-base recall@5 | e5-small recall@20 | e5-base recall@20 |
+|---|---|---|---|---|
+| 429 cards, all carrying knowledge | 44% | 64% | 52% | 76% |
+| 5,429 cards (429 with knowledge) | 32% | 40% | 40% | 60% |
+| 20,429 cards (429 with knowledge) | 28% | 40% | 40% | 48% |
+| 60,429 cards (429 with knowledge) | 24% | 32% | 32% | 44% |
+
+`multilingual-e5-base` wins all eight comparisons, so it is what the index is built with: 768
+dimensions instead of 384 (434 MB of float16 for the hot tier, kept in float16 and multiplied in
+chunks so a query does not allocate a float32 copy) and about three times the build time.
+
+The other axis is coverage, and it is the larger one: recall falls steadily as un-enriched cards are
+added to the index, because a card with no knowledge in it can still win on its title. Every number
+above was measured with 429 of the tier's 283k cards enriched, so they are a floor, not a forecast.
+
+## Choosing the card writer, 2026-09-09
+
+Both candidates wrote cards for the same 550 songs — the ones the ask suite expects, plus 100
+little-known tracks to see whether a model admits ignorance. The decision rule agreed beforehand was
+"pick the cheaper if quality is equal", where quality means retrieval: the same cards, the same
+wording, the same index, only the writer differing.
+
+| | gpt-5.4-nano | gpt-5-nano |
+|---|---|---|
+| recall@5 / @20 on the knowledge scenarios | 40% / 48% | 40% / 48% |
+| output tokens per song | 78 | 646 |
+| cost for this run | $0.061 | $0.143 |
+| projected cost for the 283k hot tier | **$31** | **$74** |
+| time for 550 songs | 403 s | 2,188 s |
+| says "high confidence" about songs the suite asks for | 56% | 77% |
+| admits "low confidence" on little-known songs | 25% | 9% |
+| language left "Unknown" | 17% | 3% |
+
+They retrieve identically, so the tie-break is everything else, and it is not close.
+`gpt-5-nano` is the cheaper model per token and more than twice as expensive in practice, because it
+is a reasoning model: 646 output tokens per song against 78, five times the wall-clock. It is also
+markedly more willing to claim it knows a song — 9% "low" on little-known tracks against 25% — which,
+for a card that becomes a search index, is the wrong direction. **gpt-5.4-nano is what the catalog
+gets carded with.**
+
+Throughput, separately: one batch at a time is 1.4 songs/s, which is 56 hours for the hot tier. The
+requests are independent, so they now go out eight at a time (only the SQLite writes are serialised),
+which brings it to about 7 hours; the Batch API would halve the cost again for a run that can wait.
+
 ## Recommendation outcomes
 
 `uv run --directory backend python scripts/metrics.py --days 14`: impressions from the

@@ -95,6 +95,7 @@ LOCALE_REGIONS: dict[str, list[str]] = {
 W_SIM, W_NEG, W_FAM, W_ERA, W_POP, W_RAND = 1.0, 0.6, 0.5, 0.25, 0.3, 0.15
 W_REGION_BONUS, W_REGION_PENALTY = 0.25, 0.6  # own language: gentle lift; foreign regional music: firm push-back
 W_ARTIST, W_FATIGUE, W_COLD_OBSCURE = 0.45, 0.2, 0.5
+W_TEXT = 0.8  # how much a card matching the listener's words is worth next to audio similarity
 W_KNOWN = 0.15  # tracks with full metadata (year, popularity, genres) are a safer bet than the long tail
 # Tracks without audio features (current chart songs) have nothing to be similar to and a like on them
 # teaches the taste vector nothing, yet a cold pop listener does expect this year's hits. A share cap
@@ -334,7 +335,7 @@ def _by_artist(catalog: Catalog, values: dict[int, float]) -> np.ndarray:
     return table[catalog.artist_codes]
 
 
-def score_all(catalog: Catalog, tp: TasteProfile, rng: np.random.Generator) -> np.ndarray:
+def score_all(catalog: Catalog, tp: TasteProfile, rng: np.random.Generator, text_scores: np.ndarray | None = None) -> np.ndarray:
     n = catalog.size
     score = np.zeros(n, dtype="float32")
     if tp.positive is not None:
@@ -374,6 +375,9 @@ def score_all(catalog: Catalog, tp: TasteProfile, rng: np.random.Generator) -> n
         fatigue = {c: float(min(3, k)) for c, k in tp.recent_artists.items()}
         score -= W_FATIGUE * _by_artist(catalog, fatigue)
 
+    if text_scores is not None:
+        # a card the listener's words actually match; cards below the floor are silence, not dislike
+        score += W_TEXT * text_scores
     score += W_POP * catalog.pop_norm
     score += W_KNOWN * catalog.known.astype("float32")
     if tp.is_cold:
@@ -428,6 +432,7 @@ def build_queue(
     max_per_artist: int = 1,
     exclude_ids: set[str] | None = None,
     seed: int | None = None,
+    text_scores: np.ndarray | None = None,
 ) -> QueueResult:
     rng = np.random.default_rng(seed)
     filters = filters or []
@@ -455,7 +460,7 @@ def build_queue(
         if distinct < size:  # a narrow request: fill the queue rather than stop at one track per artist
             max_per_artist = max(max_per_artist, -(-size // max(1, distinct)))
 
-    score = score_all(catalog, tp, rng)
+    score = score_all(catalog, tp, rng, text_scores)
     score[~mask] = -np.inf
     k = min(pool_size, size * 12)
     cand = np.argpartition(-score, k - 1)[:k]

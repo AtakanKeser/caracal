@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import logging
+
 import numpy as np
 from fastapi import APIRouter
 from sqlalchemy.orm import Session
 
 from caracal import intent_cache
+from caracal.cards import get_card_index
 from caracal.catalog import Catalog
 from caracal.config import get_settings
 from caracal.db import Profile
@@ -15,6 +18,8 @@ from caracal.interpreter import Interpreter
 from caracal.recommender import describe_filters
 from caracal.routers.profiles import charge_llm_use, llm_budget_left, make_queue, record_queue
 from caracal.schemas import CommandIn, CommandOut, IntentOut, QueueItemOut, QueueOut, TrackOut
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/profiles", tags=["command"])
 
@@ -77,6 +82,7 @@ def command(
     if intent.kind == "reset":
         profile.active_filters = None
         profile.active_label = None
+        profile.active_text = None
         session.commit()
         return CommandOut(intent=out, queue=make_queue(catalog, session, profile, size))
 
@@ -139,12 +145,42 @@ def command(
     # recommend
     profile.active_filters = filters or None
     profile.active_label = describe_filters(filters) if filters else None
+    profile.active_text = card_hits(catalog, interpreter, body.message)
     session.commit()
     queue = make_queue(catalog, session, profile, size, source="command")
     note = relax_note(queue.dropped, len(queue.items), size)
     if note:  # the listener's rules stay in force; what gave way is said, not hidden
         out.reply = f"{out.reply} {note}".strip()
     return CommandOut(intent=out, queue=queue)
+
+
+TEXT_HITS = 1000  # how many card matches to carry with the request; a queue refill reuses them
+
+
+def card_hits(catalog: Catalog, interpreter: Interpreter, message: str) -> dict | None:
+    """What the card index makes of the listener's own words, kept with the request.
+
+    Filters can only match values; this is the half that can match meaning ("düğün için", "İstanbul
+    hakkında"). It is asked only when the message says something the filters cannot: a request the
+    rules read completely ("sad 90s rock") is already fully expressed as filters, and card
+    similarity would only rank the pool by which titles happen to share words with the sentence.
+    Without an index, or when the index fails, the request simply has no semantic half.
+    """
+    if not interpreter.rules.unexplained(message):
+        return None
+    index = get_card_index(get_settings().data_dir, catalog)
+    if index is None:
+        return None
+    try:
+        hits = index.search(message, TEXT_HITS)
+    except Exception as exc:  # a missing model file or a slow load must not cost the listener a queue
+        log.warning("card search failed: %s", exc)
+        return None
+    return {
+        "query": message[:200],
+        "ids": [str(catalog.ids[row]) for row, _ in hits],
+        "scores": [round(score, 4) for _, score in hits],
+    }
 
 
 SOFT_WORDS = {
