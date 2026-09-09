@@ -1,0 +1,557 @@
+# The ask suite: one scenario per kind of thing a listener types. scripts/eval_chat.py runs them
+# against a live backend and reports pass rates per kind, so control commands cannot hide theme
+# failures behind an average. Turkish and English, misspellings, obscure records, new songs, version
+# distinctions and missing metadata are here on purpose.
+#
+# Fields: kind, turns (messages in order on one fresh profile), expect (checks on the last answer),
+# onboarding (families, default pop+rock), decline_ok (an honest decline counts as HONEST, not FAIL).
+# Filter specs: {feature, op: lt|gt|between|"=", value, value_in}. Queue checks: min_items, max_items,
+# all_years [lo, hi], all_family, all_family_any, none_family, none_artist, all_clean,
+# any_of_tracks ["name|artist"], label_contains, all_features {tempo: [lo, hi]}.
+
+# ------------------------------------------------------------------ sound
+- id: sound-01
+  kind: sound
+  turns: ["koşu için dakikada 170 vuruş"]
+  expect: {filters_include: [{feature: tempo, op: gt}], queue: {min_items: 4, all_features: {tempo: [150, 300]}}}
+- id: sound-02
+  kind: sound
+  turns: ["akustik gitar ağırlıklı sakin şeyler"]
+  expect: {filters_include: [{feature: acousticness, op: gt}]}
+- id: sound-03
+  kind: sound
+  turns: ["çok gürültülü ve enerjik"]
+  expect: {filters_any: [{feature: energy, op: gt}, {feature: loudness, op: gt}]}
+- id: sound-04
+  kind: sound
+  turns: ["enstrümantal, sözsüz"]
+  expect: {filters_include: [{feature: instrumentalness, op: gt}]}
+- id: sound-05
+  kind: sound
+  turns: ["slow tempo ballads"]
+  expect: {filters_any: [{feature: tempo, op: lt}, {feature: energy, op: lt}]}
+- id: sound-06
+  kind: sound
+  turns: ["bass heavy electronic"]
+  expect: {filters_include: [{feature: genre, value: electronic}]}
+- id: sound-07
+  kind: sound
+  turns: ["kadın vokal pop"]
+  decline_ok: true
+  expect: {filters_include: [{feature: genre, value: pop}], filters_exclude: [artist]}
+- id: sound-08
+  kind: sound
+  turns: ["very fast punk"]
+  expect: {filters_include: [{feature: genre, value: punk}, {feature: tempo, op: gt}]}
+- id: sound-09
+  kind: sound
+  turns: ["canlı konser kayıtları"]
+  expect: {filters_include: [{feature: liveness, op: gt}]}
+- id: sound-10
+  kind: sound
+  turns: ["yumuşak, düşük sesli gece müziği"]
+  expect: {filters_any: [{feature: loudness, op: lt}, {feature: energy, op: lt}]}
+
+# ------------------------------------------------------------------ mood
+- id: mood-01
+  kind: mood
+  turns: ["hüzünlü şarkılar"]
+  expect: {filters_include: [{feature: valence, op: lt}]}
+- id: mood-02
+  kind: mood
+  turns: ["mutlu, neşeli"]
+  expect: {filters_include: [{feature: valence, op: gt}]}
+- id: mood-03
+  kind: mood
+  turns: ["romantik bir akşam"]
+  expect: {filters_any: [{feature: valence}, {feature: energy, op: lt}]}
+- id: mood-04
+  kind: mood
+  turns: ["öfkeli, agresif"]
+  expect: {filters_include: [{feature: energy, op: gt}]}
+- id: mood-05
+  kind: mood
+  turns: ["melancholic evening"]
+  expect: {filters_include: [{feature: valence, op: lt}]}
+- id: mood-06
+  kind: mood
+  turns: ["chill"]
+  expect: {filters_include: [{feature: energy, op: lt}]}
+- id: mood-07
+  kind: mood
+  turns: ["party mode"]
+  expect: {filters_any: [{feature: danceability, op: gt}, {feature: energy, op: gt}]}
+- id: mood-08
+  kind: mood
+  turns: ["nostaljik"]
+  decline_ok: true
+  expect: {filters_any: [{feature: year}, {feature: valence}]}
+- id: mood-09
+  kind: mood
+  turns: ["motivasyon"]
+  expect: {filters_include: [{feature: energy, op: gt}]}
+- id: mood-10
+  kind: mood
+  turns: ["huzurlu, sakin"]
+  expect: {filters_include: [{feature: energy, op: lt}]}
+
+# ------------------------------------------------------------------ occasion
+- id: occasion-01
+  kind: occasion
+  turns: ["düğün için şarkılar"]
+  expect: {filters_exclude: [artist], queue: {any_of_tracks: ["marry you|bruno mars", "perfect|ed sheeran", "thinking out loud|ed sheeran", "can't help falling in love|elvis", "şımarık|tarkan", "all of me|john legend"]}}
+- id: occasion-02
+  kind: occasion
+  turns: ["yılbaşı gecesi"]
+  expect: {queue: {any_of_tracks: ["last christmas|wham", "all i want for christmas|mariah carey", "jingle bell rock|bobby helms", "santa tell me|ariana grande"]}}
+- id: occasion-03
+  kind: occasion
+  turns: ["road trip"]
+  expect: {queue: {any_of_tracks: ["life is a highway|rascal flatts", "hotel california|eagles", "country roads|john denver", "shut up and drive|rihanna", "on the road again|willie nelson"]}}
+- id: occasion-04
+  kind: occasion
+  turns: ["bayram sabahı aile kahvaltısı için"]
+  decline_ok: true
+  expect: {filters_exclude: [artist], filters_any: [{feature: energy, op: lt}, {feature: valence, op: gt}, {feature: genre, value: turkish}]}
+- id: occasion-05
+  kind: occasion
+  turns: ["iş yerinde arka planda çalacak şeyler"]
+  expect: {filters_any: [{feature: energy, op: lt}, {feature: instrumentalness, op: gt}]}
+- id: occasion-06
+  kind: occasion
+  turns: ["doğum günü partisi"]
+  expect: {queue: {any_of_tracks: ["happy birthday|stevie wonder", "birthday|katy perry", "celebration|kool", "birthday|the beatles"]}}
+- id: occasion-07
+  kind: occasion
+  turns: ["spor salonu"]
+  expect: {filters_include: [{feature: energy, op: gt}]}
+- id: occasion-08
+  kind: occasion
+  turns: ["akşam yemeği davetinde arka fon"]
+  expect: {filters_any: [{feature: energy, op: lt}, {feature: acousticness, op: gt}, {feature: instrumentalness, op: gt}, {feature: genre, value: jazz}]}
+- id: occasion-09
+  kind: occasion
+  turns: ["sevgililer günü"]
+  expect: {queue: {any_of_tracks: ["perfect|ed sheeran", "all of me|john legend", "thinking out loud|ed sheeran", "can't help falling in love|elvis", "at last|etta james"]}}
+- id: occasion-10
+  kind: occasion
+  turns: ["anma töreni için sakin ve saygılı"]
+  decline_ok: true
+  expect: {filters_any: [{feature: valence, op: lt}, {feature: energy, op: lt}]}
+
+# ------------------------------------------------------------------ theme (what the lyrics are about)
+- id: theme-01
+  kind: theme
+  turns: ["İstanbul hakkında şarkılar"]
+  expect: {filters_exclude: [artist], queue: {any_of_tracks: ["istanbul'da sonbahar|teoman", "istanbul (not constantinople)|they might be giants", "istanbul istanbul olalı|sezen aksu"]}}
+- id: theme-02
+  kind: theme
+  turns: ["ayrılık şarkıları"]
+  expect: {queue: {any_of_tracks: ["someone like you|adele", "back to black|amy winehouse", "somebody that i used to know|gotye", "cevapsız sorular|manga", "gülümse|sezen aksu"]}}
+- id: theme-03
+  kind: theme
+  turns: ["yağmur hakkında şarkılar"]
+  expect: {queue: {any_of_tracks: ["purple rain|prince", "set fire to the rain|adele", "november rain|guns n' roses", "umbrella|rihanna", "have you ever seen the rain|creedence"]}}
+- id: theme-04
+  kind: theme
+  turns: ["anneler için, anne hakkında"]
+  expect: {queue: {any_of_tracks: ["dear mama|2pac", "mama|spice girls", "mother|pink floyd", "anne|barış manço"]}}
+- id: theme-05
+  kind: theme
+  turns: ["para ve zenginlik hakkında şarkılar"]
+  expect: {queue: {any_of_tracks: ["money|pink floyd", "money, money, money|abba", "rich girl|gwen stefani", "billionaire|travie mccoy", "money|cardi b"]}}
+- id: theme-06
+  kind: theme
+  turns: ["araba ve hız hakkında"]
+  expect: {queue: {any_of_tracks: ["fast car|tracy chapman", "drive|incubus", "mustang sally|wilson pickett", "highway to hell|ac/dc", "araba|mustafa sandal"]}}
+- id: theme-07
+  kind: theme
+  turns: ["deniz, yaz tatili şarkıları"]
+  expect: {queue: {any_of_tracks: ["summer|calvin harris", "summer of '69|bryan adams", "surfin' u.s.a.|the beach boys", "kokomo|the beach boys", "yaz yaz yaz|"]}}
+- id: theme-08
+  kind: theme
+  turns: ["özgürlük ve isyan"]
+  expect: {queue: {any_of_tracks: ["freedom|george michael", "rebel rebel|david bowie", "fight the power|public enemy", "we're not gonna take it|twisted sister", "rebel yell|billy idol"]}}
+- id: theme-09
+  kind: theme
+  turns: ["arkadaşlık üzerine şarkılar"]
+  expect: {queue: {any_of_tracks: ["count on me|bruno mars", "you've got a friend|carole king", "lean on me|bill withers", "with a little help from my friends|the beatles", "arkadaşım eşek|barış manço"]}}
+- id: theme-10
+  kind: theme
+  turns: ["gece ve uykusuzluk hakkında"]
+  expect: {queue: {any_of_tracks: ["insomnia|faithless", "nightcall|kavinsky", "midnight city|m83", "boulevard of broken dreams|green day", "gece|"]}}
+
+# ------------------------------------------------------------------ seed ("like this one")
+- id: seed-01
+  kind: seed
+  turns: ["Tarkan'ın Şımarık'ı gibi şarkılar"]
+  expect: {not_chat: true, queue: {min_items: 4, all_family_any: [pop, turkish, latin, funk / disco]}}
+- id: seed-02
+  kind: seed
+  turns: ["Bohemian Rhapsody gibi epik rock"]
+  expect: {not_chat: true, queue: {min_items: 4, all_family_any: [rock, metal, indie / alternative, punk]}}
+- id: seed-03
+  kind: seed
+  turns: ["Daft Punk tarzında elektronik"]
+  expect: {not_chat: true, queue: {min_items: 4, all_family_any: [electronic, funk / disco, pop]}}
+- id: seed-04
+  kind: seed
+  turns: ["Sezen Aksu gibi ama daha yeni"]
+  expect: {not_chat: true, queue: {min_items: 4, all_family_any: [turkish, pop, world]}}
+- id: seed-05
+  kind: seed
+  turns: ["Nirvana Smells Like Teen Spirit'e benzer"]
+  expect: {not_chat: true, queue: {min_items: 4, all_family_any: [rock, punk, indie / alternative, metal]}}
+- id: seed-06
+  kind: seed
+  turns: ["Adele Someone Like You gibi ağır balladlar"]
+  expect: {not_chat: true, queue: {min_items: 4, all_features: {energy: [0, 0.6]}}}
+- id: seed-07
+  kind: seed
+  turns: ["Ceza gibi hızlı Türkçe rap"]
+  expect: {not_chat: true, queue: {min_items: 4, all_family_any: [hip hop, turkish]}}
+- id: seed-08
+  kind: seed
+  turns: ["Tarkan Şımarık çal", "buna benzer şeyler çal"]
+  expect: {not_chat: true, queue: {min_items: 4, all_family_any: [pop, turkish, latin, funk / disco]}}
+- id: seed-09
+  kind: seed
+  turns: ["Hotel California tadında"]
+  expect: {not_chat: true, queue: {min_items: 4, all_family_any: [rock, folk / acoustic, country, indie / alternative]}}
+- id: seed-10
+  kind: seed
+  turns: ["sagopa kajmer gibi"]
+  expect: {not_chat: true, queue: {min_items: 4, all_family_any: [hip hop, turkish]}}
+
+# ------------------------------------------------------------------ list (factual knowledge)
+- id: list-01
+  kind: list
+  turns: ["Eurovision kazananları"]
+  expect: {queue: {any_of_tracks: ["waterloo|abba", "euphoria|loreen", "arcade|duncan laurence", "toy|netta", "tattoo|loreen", "heroes|måns zelmerlöw"]}}
+- id: list-02
+  kind: list
+  turns: ["Türkiye'nin Eurovision şarkıları"]
+  expect: {queue: {any_of_tracks: ["every way that i can|sertab erener", "dinle|şebnem paker", "düm tek tek|hadise", "we could be the same|manga"]}}
+- id: list-03
+  kind: list
+  turns: ["Beatles'ın en ünlü şarkıları"]
+  expect: {queue: {any_of_tracks: ["hey jude|the beatles", "let it be|the beatles", "yesterday|the beatles", "come together|the beatles", "here comes the sun|the beatles"]}}
+- id: list-04
+  kind: list
+  turns: ["Oscar kazanan film şarkıları"]
+  expect: {queue: {any_of_tracks: ["my heart will go on|celine dion", "skyfall|adele", "let it go|idina menzel", "shallow|lady gaga", "lose yourself|eminem"]}}
+- id: list-05
+  kind: list
+  turns: ["90'ların en büyük Türkçe pop hitleri"]
+  expect: {queue: {any_of_tracks: ["şımarık|tarkan", "şıkıdım|tarkan", "araba|mustafa sandal", "hadi bakalım|sezen aksu", "aşkın olayım|mustafa sandal"]}}
+- id: list-06
+  kind: list
+  turns: ["Queen'in Live Aid setlisti"]
+  expect: {queue: {any_of_tracks: ["bohemian rhapsody|queen", "radio ga ga|queen", "we will rock you|queen", "we are the champions|queen", "hammer to fall|queen"]}}
+- id: list-07
+  kind: list
+  turns: ["Grammy yılın kaydı 2023"]
+  expect: {queue: {any_of_tracks: ["about damn time|lizzo"]}}
+- id: list-08
+  kind: list
+  turns: ["James Bond film şarkıları"]
+  expect: {queue: {any_of_tracks: ["skyfall|adele", "goldfinger|shirley bassey", "live and let die|wings", "no time to die|billie eilish", "diamonds are forever|shirley bassey"]}}
+- id: list-09
+  kind: list
+  turns: ["Barış Manço'nun en bilinen şarkıları"]
+  expect: {queue: {any_of_tracks: ["gülpembe|barış manço", "dönence|barış manço", "arkadaşım eşek|barış manço", "nick the chopper|barış manço"]}}
+- id: list-10
+  kind: list
+  turns: ["Michael Jackson'ın Thriller albümü"]
+  expect: {queue: {any_of_tracks: ["billie jean|michael jackson", "beat it|michael jackson", "thriller|michael jackson", "wanna be startin' somethin'|michael jackson"]}}
+
+# ------------------------------------------------------------------ era
+- id: era-01
+  kind: era
+  turns: ["90'lar rock"]
+  expect: {filters_include: [{feature: genre, value: rock}, {feature: year}], queue: {min_items: 4, all_years: [1990, 1999], all_family: rock}}
+- id: era-02
+  kind: era
+  turns: ["seksenler"]
+  expect: {queue: {min_items: 4, all_years: [1980, 1989]}}
+- id: era-03
+  kind: era
+  turns: ["1994"]
+  expect: {queue: {min_items: 4, all_years: [1994, 1994]}}
+- id: era-04
+  kind: era
+  turns: ["2026 hits"]
+  expect: {queue: {min_items: 4, all_years: [2026, 2026]}}
+- id: era-05
+  kind: era
+  turns: ["2000'lerin başı türkçe pop"]
+  expect: {filters_include: [{feature: genre, value_in: [turkish, pop]}], queue: {min_items: 3, all_years: [2000, 2009]}}
+- id: era-06
+  kind: era
+  turns: ["60s soul"]
+  expect: {queue: {min_items: 3, all_years: [1960, 1969]}}
+- id: era-07
+  kind: era
+  turns: ["yeni çıkanlar"]
+  expect: {queue: {min_items: 3, all_years: [2024, 2026]}}
+- id: era-08
+  kind: era
+  turns: ["eski, nostaljik, 70'ler"]
+  expect: {queue: {min_items: 4, all_years: [1970, 1979]}}
+- id: era-09
+  kind: era
+  turns: ["before 1980 rock"]
+  expect: {queue: {min_items: 4, all_years: [1900, 1979], all_family: rock}}
+- id: era-10
+  kind: era
+  turns: ["bu yılın popüler şarkıları"]
+  expect: {queue: {min_items: 3, all_years: [2026, 2026]}}
+
+# ------------------------------------------------------------------ language / region
+- id: language-01
+  kind: language
+  turns: ["sadece türkçe şarkılar"]
+  expect: {filters_include: [{feature: genre, value: turkish}], queue: {min_items: 4, all_family: turkish}}
+- id: language-02
+  kind: language
+  turns: ["korece pop"]
+  expect: {filters_include: [{feature: genre, value_in: [k-pop, kpop, korean, korean pop, pop]}], queue: {min_items: 3}}
+- id: language-03
+  kind: language
+  turns: ["İngilizce olmasın"]
+  decline_ok: true
+  expect: {filters_exclude: [artist]}
+- id: language-04
+  kind: language
+  turns: ["latin müzik"]
+  expect: {filters_include: [{feature: genre, value: latin}], queue: {min_items: 4, all_family: latin}}
+- id: language-05
+  kind: language
+  turns: ["arapça şarkılar"]
+  decline_ok: true
+  expect: {filters_include: [{feature: genre, value_in: [arabic, arab, arabic pop, world, turkish]}]}
+- id: language-06
+  kind: language
+  turns: ["fransızca chanson"]
+  decline_ok: true
+  expect: {filters_include: [{feature: genre, value_in: [chanson, french, french pop, world, pop]}]}
+- id: language-07
+  kind: language
+  turns: ["türkçe rap"]
+  expect: {filters_include: [{feature: genre, value: turkish}, {feature: genre, value: hip hop}], queue: {min_items: 3, all_family: turkish}}
+- id: language-08
+  kind: language
+  turns: ["japanese city pop"]
+  expect: {filters_include: [{feature: genre, value_in: [city pop, j-pop, japanese, pop]}]}
+- id: language-09
+  kind: language
+  turns: ["anadolu rock"]
+  expect: {filters_include: [{feature: genre, value_in: [anadolu rock, anatolian rock, turkish, rock]}], queue: {min_items: 3, all_family_any: [turkish, rock]}}
+- id: language-10
+  kind: language
+  turns: ["brezilya bossa nova"]
+  expect: {filters_include: [{feature: genre, value_in: [bossa nova, brazilian, latin, jazz, mpb]}]}
+
+# ------------------------------------------------------------------ activity / context
+- id: activity-01
+  kind: activity
+  turns: ["spor salonu için"]
+  expect: {filters_include: [{feature: energy, op: gt}]}
+- id: activity-02
+  kind: activity
+  turns: ["uyku için"]
+  expect: {filters_any: [{feature: energy, op: lt}, {feature: acousticness, op: gt}, {feature: instrumentalness, op: gt}, {feature: loudness, op: lt}]}
+- id: activity-03
+  kind: activity
+  turns: ["çalışırken odaklanmak için"]
+  expect: {filters_any: [{feature: instrumentalness, op: gt}, {feature: energy, op: lt}, {feature: speechiness, op: lt}]}
+- id: activity-04
+  kind: activity
+  turns: ["yemek yaparken"]
+  expect: {filters_any: [{feature: energy}, {feature: valence, op: gt}, {feature: danceability}]}
+- id: activity-05
+  kind: activity
+  turns: ["sabah koşusu"]
+  expect: {filters_any: [{feature: tempo, op: gt}, {feature: energy, op: gt}]}
+- id: activity-06
+  kind: activity
+  turns: ["yoga"]
+  expect: {filters_any: [{feature: energy, op: lt}, {feature: acousticness, op: gt}, {feature: instrumentalness, op: gt}]}
+- id: activity-07
+  kind: activity
+  turns: ["gece uzun yol sürüşü"]
+  expect: {filters_any: [{feature: energy}, {feature: valence}, {feature: tempo}]}
+- id: activity-08
+  kind: activity
+  turns: ["ev temizliği, hareketli"]
+  expect: {filters_any: [{feature: danceability, op: gt}, {feature: energy, op: gt}]}
+- id: activity-09
+  kind: activity
+  turns: ["meditasyon"]
+  expect: {filters_any: [{feature: instrumentalness, op: gt}, {feature: energy, op: lt}]}
+- id: activity-10
+  kind: activity
+  turns: ["ders çalışırken lo-fi"]
+  expect: {filters_include: [{feature: genre, value_in: [chill / lo-fi, lo-fi, lofi, chill]}]}
+
+# ------------------------------------------------------------------ negative conditions
+- id: negative-01
+  kind: negative
+  turns: ["rock ama metal olmasın"]
+  expect: {filters_include: [{feature: genre, value: rock}], queue: {min_items: 4, none_family: metal}}
+- id: negative-02
+  kind: negative
+  turns: ["pop, explicit olmasın"]
+  expect: {filters_include: [{feature: explicit, value: false}], queue: {min_items: 4, all_clean: true}}
+- id: negative-03
+  kind: negative
+  turns: ["sadece 90'lar, başka dönem olmasın"]
+  expect: {queue: {min_items: 4, all_years: [1990, 1999]}}
+- id: negative-04
+  kind: negative
+  turns: ["hip hop ama Türkçe olmasın"]
+  expect: {filters_include: [{feature: genre, value: hip hop}], queue: {min_items: 4, none_family: turkish}}
+- id: negative-05
+  kind: negative
+  turns: ["hüzünlü ama yavaş olmasın"]
+  expect: {filters_include: [{feature: valence, op: lt}], filters_any: [{feature: tempo, op: gt}, {feature: energy, op: gt}]}
+- id: negative-06
+  kind: negative
+  turns: ["Tarkan hariç türkçe pop"]
+  expect: {filters_include: [{feature: genre, value: turkish}], queue: {min_items: 4, none_artist: tarkan}}
+- id: negative-07
+  kind: negative
+  turns: ["sözsüz olmasın, vokal olsun"]
+  expect: {filters_include: [{feature: instrumentalness, op: lt}]}
+- id: negative-08
+  kind: negative
+  turns: ["çok popüler olmayan, az bilinen şeyler"]
+  expect: {filters_include: [{feature: popularity, op: lt}]}
+- id: negative-09
+  kind: negative
+  turns: ["canlı kayıt olmasın"]
+  expect: {filters_include: [{feature: liveness, op: lt}]}
+- id: negative-10
+  kind: negative
+  turns: ["4 dakikadan uzun şarkı olmasın"]
+  expect: {filters_include: [{feature: duration_ms, op: lt}]}
+
+# ------------------------------------------------------------------ conversation memory (multi-turn)
+- id: memory-01
+  kind: memory
+  turns: ["sakin türkçe pop", "aynısı ama daha hareketli"]
+  expect: {filters_include: [{feature: genre, value: turkish}], filters_any: [{feature: energy, op: gt}, {feature: danceability, op: gt}, {feature: tempo, op: gt}]}
+- id: memory-02
+  kind: memory
+  turns: ["90'lar rock", "biraz daha yeni olsun"]
+  expect: {filters_include: [{feature: genre, value: rock}], queue: {min_items: 3, all_years: [2000, 2026], all_family: rock}}
+- id: memory-03
+  kind: memory
+  turns: ["Tarkan Şımarık çal", "buna benzer şeyler"]
+  expect: {not_chat: true, queue: {min_items: 4, all_family_any: [pop, turkish, latin, funk / disco]}}
+- id: memory-04
+  kind: memory
+  turns: ["hüzünlü şarkılar", "tamam şimdi tam tersi"]
+  expect: {filters_include: [{feature: valence, op: gt}]}
+- id: memory-05
+  kind: memory
+  turns: ["jazz", "bunun gibi ama sözsüz"]
+  expect: {filters_include: [{feature: genre, value: jazz}, {feature: instrumentalness, op: gt}]}
+- id: memory-06
+  kind: memory
+  turns: ["metal", "pop", "bir önceki isteğime dön"]
+  expect: {filters_include: [{feature: genre, value: metal}], filters_exclude: []}
+- id: memory-07
+  kind: memory
+  turns: ["türkçe rap", "dün akşamki gibi bir şeyler"]
+  decline_ok: true
+  expect: {filters_exclude: [artist]}
+- id: memory-08
+  kind: memory
+  turns: ["rock", "bu sanatçıdan başka şeyler"]
+  decline_ok: true
+  expect: {filters_include: [{feature: genre, value: rock}]}
+- id: memory-09
+  kind: memory
+  turns: ["chill", "daha da sakin"]
+  expect: {filters_include: [{feature: energy, op: lt}]}
+- id: memory-10
+  kind: memory
+  turns: ["latin", "aynı tarz ama 80'ler"]
+  expect: {filters_include: [{feature: genre, value: latin}], queue: {min_items: 3, all_years: [1980, 1989]}}
+
+# ------------------------------------------------------------------ playback control
+- id: control-01
+  kind: control
+  turns: ["geç"]
+  expect: {intent_kind: control, action: skip}
+- id: control-02
+  kind: control
+  turns: ["skip this"]
+  expect: {intent_kind: control, action: skip}
+- id: control-03
+  kind: control
+  turns: ["duraklat"]
+  expect: {intent_kind: control, action: pause}
+- id: control-04
+  kind: control
+  turns: ["devam et"]
+  expect: {intent_kind: control, action: resume}
+- id: control-05
+  kind: control
+  turns: ["sesi aç"]
+  expect: {intent_kind: control, action: volume_up}
+- id: control-06
+  kind: control
+  turns: ["sesi kıs"]
+  expect: {intent_kind: control, action: volume_down}
+- id: control-07
+  kind: control
+  turns: ["sustur"]
+  expect: {intent_kind: control, action: mute}
+- id: control-08
+  kind: control
+  turns: ["bunu beğendim"]
+  expect: {intent_kind: control, action: like}
+- id: control-09
+  kind: control
+  turns: ["bunu sevmedim"]
+  expect: {intent_kind: control, action: dislike}
+- id: control-10
+  kind: control
+  turns: ["sesi geri aç"]
+  expect: {intent_kind: control, action: unmute}
+
+# ------------------------------------------------------------------ record (a specific song, with typos, versions, new releases)
+- id: record-01
+  kind: record
+  turns: ["Tarkan Şımarık çal"]
+  expect: {intent_kind: play, queue: {label_contains: "şımarık"}}
+- id: record-02
+  kind: record
+  turns: ["tarkn şımarık"]
+  expect: {intent_kind: play, queue: {label_contains: "şımarık"}}
+- id: record-03
+  kind: record
+  turns: ["BLOK3 Sebebi Yar"]
+  expect: {intent_kind: play, queue: {label_contains: "sebebi yar"}}
+- id: record-04
+  kind: record
+  turns: ["Bohemian Rhapsody canlı versiyonu"]
+  expect: {intent_kind: play, queue: {label_contains: "live"}}
+- id: record-05
+  kind: record
+  turns: ["queen bohemian rapsody"]
+  expect: {intent_kind: play, queue: {label_contains: "bohemian"}}
+- id: record-06
+  kind: record
+  turns: ["Sezen Aksu Gülümse akustik"]
+  expect: {intent_kind: play, queue: {label_contains: "gülümse"}}
+- id: record-07
+  kind: record
+  turns: ["play hotel california by eagles"]
+  expect: {intent_kind: play, queue: {label_contains: "hotel california"}}
+- id: record-08
+  kind: record
+  turns: ["Ahmet Kaya Kum Gibi"]
+  expect: {intent_kind: play, queue: {label_contains: "kum gibi"}}

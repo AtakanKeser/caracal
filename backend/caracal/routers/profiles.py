@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import secrets
+
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from caracal.catalog import Catalog
 from caracal.config import get_settings
-from caracal.db import FEEDBACK_KINDS, Feedback, Play, Profile, as_utc
+from caracal.db import FEEDBACK_KINDS, Feedback, Play, Profile, Recommendation, as_utc
 from caracal.deps import CatalogDep, ProfileDep, SessionDep
 from caracal.recommender import build_profile, build_queue, describe_filters
 from caracal.schemas import (
@@ -80,14 +82,60 @@ def profile_out(profile: Profile, session: Session) -> ProfileOut:
     )
 
 
-def make_queue(catalog: Catalog, session: Session, profile: Profile, size: int, exclude: set[str] | None = None) -> QueueOut:
+def record_queue(
+    session: Session,
+    profile_id: str,
+    entries: list[tuple[str, float | None, str, bool]],
+    *,
+    source: str,
+    label: str | None,
+    dropped: list[str] | None,
+    catalog_size: int,
+) -> str:
+    """Log every slot of a queue as an impression (track id, score, reason, explore) and return the
+    queue id. What became of each impression is read back from feedback and plays later."""
+    queue_id = secrets.token_hex(8)
+    session.add_all(
+        Recommendation(
+            profile_id=profile_id,
+            queue_id=queue_id,
+            position=i,
+            track_id=track_id,
+            source=source,
+            explore=explore,
+            score=score,
+            reason=(reason or "")[:120] or None,
+            label=(label or "")[:200] or None,
+            dropped=dropped or None,
+            catalog_size=catalog_size,
+        )
+        for i, (track_id, score, reason, explore) in enumerate(entries)
+    )
+    session.commit()
+    return queue_id
+
+
+def make_queue(
+    catalog: Catalog, session: Session, profile: Profile, size: int, exclude: set[str] | None = None, source: str = "queue"
+) -> QueueOut:
     settings = get_settings()
     tp = build_profile(catalog, session, profile, settings.recent_play_window)
     filters = profile.active_filters or []
     result = build_queue(catalog, tp, filters, size=size, max_per_artist=settings.max_per_artist_in_queue, exclude_ids=exclude)
+    label = profile.active_label or ("Your taste" if not tp.is_cold else "Getting to know you")
+    queue_id = record_queue(
+        session,
+        profile.id,
+        [(r.track.id, r.score, r.reason, r.explore) for r in result.items],
+        source=source,
+        label=label,
+        dropped=result.dropped,
+        catalog_size=catalog.size,
+    )
     return QueueOut(
         items=[QueueItemOut(track=TrackOut(**r.track.to_dict()), reason=r.reason, explore=r.explore) for r in result.items],
-        label=profile.active_label or ("Your taste" if not tp.is_cold else "Getting to know you"),
+        queue_id=queue_id,
+        label=label,
         filters=result.applied_filters,
         relaxed=result.relaxed,
         dropped=result.dropped,

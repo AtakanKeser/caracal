@@ -89,6 +89,32 @@ class Play(Base):
     profile: Mapped[Profile] = relationship(back_populates="plays")
 
 
+class Recommendation(Base):
+    """One slot of one queue as it was shown: what was recommended, where, from which path and why.
+
+    Joined with Feedback and Play by (profile, track, time) to learn what became of each
+    recommendation; that link is what an outcome metric or a learned ranker is built on. Being
+    recommended is not being heard: a row here is an impression, nothing more.
+    """
+
+    __tablename__ = "recommendations"
+    __table_args__ = (Index("ix_recs_profile_time", "profile_id", "created_at"), Index("ix_recs_track", "track_id"))
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    profile_id: Mapped[str] = mapped_column(ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False)
+    queue_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    track_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)  # queue | command | play
+    explore: Mapped[bool] = mapped_column(Boolean, default=False)
+    score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    label: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    dropped: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    catalog_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class VideoLink(Base):
     """Cached mapping from a catalog track to a YouTube video."""
 

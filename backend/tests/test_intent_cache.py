@@ -108,3 +108,22 @@ def test_the_fast_path_declines_what_it_cannot_fully_understand(app_client, llm)
     assert intent["provider"] == "fake-llm" and llm.calls == 1
     intent = _command(app_client, pid, "sad turkish jazz")  # two genres: which one, or both?
     assert intent["provider"] == "fake-llm" and llm.calls == 2
+
+
+def test_words_the_rules_cannot_read_go_to_the_model(app_client, llm):
+    pid = _profile(app_client, "Leftover")
+    intent = _command(app_client, pid, "bu yılın popüler şarkıları")  # "popüler" is a keyword, "bu yılın" is not
+    assert intent["provider"] == "fake-llm" and llm.calls == 1
+
+
+def test_a_control_beats_a_stale_cached_answer(app_client, llm):
+    """The cache holds model answers; a control or a fully understood request is answered before it."""
+    from caracal import intent_cache
+    from caracal.db import get_session
+
+    interpreter = deps.get_interpreter()
+    session = next(get_session())
+    intent_cache.store(session, intent_cache.key_for("sustur", interpreter.cache_version), Intent(kind="chat", reply="?"))
+    intent = _command(app_client, _profile(app_client, "Stale"), "sustur")
+    assert intent["kind"] == "control" and intent["action"] == "mute" and intent["provider"] != "cache"
+    assert llm.calls == 0

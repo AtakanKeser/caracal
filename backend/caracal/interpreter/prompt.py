@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 
 from caracal.interpreter.schema import Intent
 
@@ -65,7 +66,8 @@ EXAMPLES: list[tuple[str, dict]] = [
 ]
 
 
-def system_prompt(families: list[str]) -> str:
+def system_prompt(families: list[str], year: int | None = None) -> str:
+    year = year or date.today().year  # only the year: the prompt is part of the cache key, and a date would void it daily
     fams = ", ".join(families) if families else "pop, rock, hip hop, electronic, jazz"
     shots = "\n".join(f"User: {u}\nJSON: {json.dumps(a, ensure_ascii=False)}" for u, a in EXAMPLES)
     return f"""You are the intent parser for Caracal, a music DJ app. Convert one user message into one JSON object
@@ -80,6 +82,8 @@ Feature cheat-sheet (all in raw units):
   specific sub-genre that clearly belongs to a family, use the family.
 - artist filter: {{"feature": "artist", "op": "=", "value": "<name>"}} when the user wants music BY an artist
   in general. If they name a specific song, use kind "play" with a query instead.
+- The current year is {year}: "this year" means {year}, "new releases" means {year - 1}..{year},
+  "last year" means {year - 1}. Never guess the year from your training data.
 - Only add filters the user implied. Two or three filters is typical; never invent numbers for
   things the user did not mention.
 - kind "control" for player actions, "reset" when they want to go back to their normal taste,

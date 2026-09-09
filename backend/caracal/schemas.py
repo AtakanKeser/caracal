@@ -66,6 +66,7 @@ class QueueItemOut(BaseModel):
 
 class QueueOut(BaseModel):
     items: list[QueueItemOut]
+    queue_id: str | None = None  # the impression record this queue was logged under
     label: str
     filters: list[dict[str, Any]]
     relaxed: bool

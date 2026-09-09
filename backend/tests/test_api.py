@@ -152,3 +152,24 @@ def test_relax_note_says_what_gave_way():
     assert relax_note(["recent"], 8, 8) == "(some of these you heard recently.)"
     assert relax_note([], 3, 8) == "(only 3 match.)"
     assert relax_note([], 0, 8) == "(nothing in the catalog matches all of that.)"
+
+
+def test_every_queue_is_logged_as_impressions(app_client):
+    """What was recommended, where and from which path is recorded, so outcomes can be joined later."""
+    from sqlalchemy import select
+
+    from caracal.db import Recommendation, get_session
+
+    pid = app_client.post("/profiles", json={"name": "Logged"}).json()["id"]
+    q = app_client.post(f"/profiles/{pid}/queue", json={"size": 4, "exclude_ids": []}).json()
+    assert q["queue_id"]
+    session = next(get_session())
+    rows = session.execute(select(Recommendation).where(Recommendation.queue_id == q["queue_id"])).scalars().all()
+    assert [r.position for r in rows] == list(range(len(q["items"])))
+    assert [r.track_id for r in rows] == [it["track"]["id"] for it in q["items"]]
+    assert {r.source for r in rows} == {"queue"} and all(r.profile_id == pid for r in rows)
+
+    c = app_client.post(f"/profiles/{pid}/command", json={"message": "sad jazz"}).json()
+    cq = c["queue"]
+    rows = session.execute(select(Recommendation).where(Recommendation.queue_id == cq["queue_id"])).scalars().all()
+    assert rows and {r.source for r in rows} == {"command"} and rows[0].label == cq["label"]

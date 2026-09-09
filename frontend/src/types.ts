@@ -92,6 +92,8 @@ export interface Filter {
 
 export interface Queue {
   items: QueueItem[]
+  /** The impression record this queue was logged under. */
+  queue_id?: string | null
   label: string
   filters: Filter[]
   relaxed: boolean

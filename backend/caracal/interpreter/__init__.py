@@ -81,13 +81,9 @@ class Interpreter:
         text = text.strip()
         if not text:
             return Intent(kind="chat", reply="Say something like “play some 80s rock” or “skip”."), "rules"
-        quick = self.rules.quick_control(text)
-        if quick:
-            return quick, "rules"
-        if self.settings.rules_fast_path:
-            confident = self._confident_rules(text)
-            if confident is not None:
-                return _sanitise(confident), "rules-fast"
+        free = self.interpret_free(text)
+        if free is not None:
+            return free
         if allow_llm and self.llm is not None and time.monotonic() >= self._llm_paused_until:
             try:
                 intent = self.llm.interpret(text)
@@ -95,6 +91,20 @@ class Interpreter:
             except Exception as exc:  # network, auth, schema … fall back, never break playback
                 self._pause_llm(exc)
         return _sanitise(self.rules.interpret(text)), "rules"
+
+    def interpret_free(self, text: str) -> tuple[Intent, str] | None:
+        """The answers that cost nothing and need no memory: player controls, and requests the rules
+        read completely. Callers ask this before any cache, so a stale model answer for "sustur" can
+        never outrank the control it plainly is."""
+        text = text.strip()
+        quick = self.rules.quick_control(text)
+        if quick:
+            return quick, "rules"
+        if self.settings.rules_fast_path:
+            confident = self._confident_rules(text)
+            if confident is not None:
+                return _sanitise(confident), "rules-fast"
+        return None
 
     def _confident_rules(self, text: str) -> Intent | None:
         """A rule parse trustworthy enough to skip the model: a short sentence, no negation, and
@@ -111,6 +121,8 @@ class Interpreter:
             return intent
         if len(self.rules._find_genres(self.rules.normalise(text))) > 1:
             return None  # "turkish jazz": one genre, both, or a style? the model decides, not a first match
+        if self.rules.unexplained(text):
+            return None  # a name, "before 1980", "calmer": meaning the rules cannot see
         if intent.kind != "recommend" or not intent.filters:
             return None  # "chat" means the parser gave up; controls already went through quick_control
         label = describe_filters([f.model_dump() for f in intent.filters]).replace(" · ", ", ")

@@ -94,3 +94,25 @@ def test_keywords_match_whole_words_only(rules):
 def test_every_genre_word_is_seen(rules):
     assert rules._find_genres(rules.normalise("sad turkish jazz")) == ["turkish", "jazz"]
     assert rules._find_genres(rules.normalise("just pop")) == ["pop"]
+
+
+def test_turkish_decades_and_controls(rules):
+    assert rules._find_era("90'lar rock") == (1990, 1999)
+    assert rules._find_era("seksenler") == (1980, 1989)
+    assert rules._find_era("2000'ler pop") == (2000, 2009)
+    for text, action in [("sustur", "mute"), ("sesi geri aç", "unmute"), ("bunu beğendim", "like"), ("bunu sevmedim", "dislike")]:
+        assert rules.interpret(text).action == action, text
+
+
+def test_words_no_rule_can_read_are_left_over(rules):
+    assert rules.unexplained("sad 90s rock") == []
+    assert rules.unexplained("hüzünlü şarkılar çal") == []
+    assert rules.unexplained("before 1980 rock") == ["before"]
+    assert rules.unexplained("bu yılın popüler şarkıları") == ["bu", "yılın"]
+    assert rules.unexplained("Sezen Aksu Gülümse akustik") == ["sezen", "aksu", "gülümse"]
+
+
+def test_the_model_is_told_the_current_year():
+    from caracal.interpreter.prompt import system_prompt
+
+    assert "The current year is 2026" in system_prompt(["pop"], year=2026)

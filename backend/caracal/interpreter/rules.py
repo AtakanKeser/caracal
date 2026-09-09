@@ -10,14 +10,14 @@ from caracal.interpreter.schema import Filter, Intent
 
 CONTROL_PATTERNS: list[tuple[str, str]] = [
     (r"\b(skip|next|sonraki|geç|atla)\b", "skip"),
-    (r"\b(pause|stop|hold on|dur|durdur)\b", "pause"),
+    (r"\b(pause|stop|hold on|dur|durdur|duraklat)\b", "pause"),
     (r"\b(resume|continue|unpause|devam)\b", "resume"),
-    (r"\b(louder|volume up|turn it up|sesi aç|sesi yükselt)\b", "volume_up"),
-    (r"\b(quieter|volume down|turn it down|sesi kıs|sesi azalt)\b", "volume_down"),
-    (r"\b(mute|sessiz)\b", "mute"),
-    (r"\b(unmute)\b", "unmute"),
-    (r"^(like|love (this|it)|beğendim|süper)\b", "like"),
-    (r"^(dislike|hate (this|it)|beğenmedim)\b", "dislike"),
+    (r"\b(unmute|sesi geri aç|sesi geri getir|sesi geri ver)\b", "unmute"),
+    (r"\b(louder|volume up|turn it up|sesi aç|sesi yükselt|sesi artır)\b", "volume_up"),
+    (r"\b(quieter|volume down|turn it down|sesi kıs|sesi azalt|sesi düşür)\b", "volume_down"),
+    (r"\b(mute|sessiz|sustur|sesi kapat)\b", "mute"),
+    (r"^(like|love (this|it))\b|\b(beğendim|bunu sevdim|bayıldım|süper)\b", "like"),
+    (r"^(dislike|hate (this|it))\b|\b(beğenmedim|sevmedim|hoşlanmadım)\b", "dislike"),
 ]
 
 RESET_PATTERNS = r"\b(reset|surprise me|anything|whatever|back to normal|normal mode|my taste|şaşırt|karışık|normal)\b"
@@ -70,13 +70,28 @@ MOODS: dict[str, list[Filter]] = {
     "non-explicit": [Filter(feature="explicit", op="=", value=False)],
     "family friendly": [Filter(feature="explicit", op="=", value=False)],
     "küfürsüz": [Filter(feature="explicit", op="=", value=False)],
-    "motivat": [Filter(feature="energy", op=">", value=0.7), Filter(feature="valence", op=">", value=0.55)],
+    "motivation": [Filter(feature="energy", op=">", value=0.7), Filter(feature="valence", op=">", value=0.55)],
+    "motivating": [Filter(feature="energy", op=">", value=0.7), Filter(feature="valence", op=">", value=0.55)],
+    "motivasyon": [Filter(feature="energy", op=">", value=0.7), Filter(feature="valence", op=">", value=0.55)],
     "romantic": [Filter(feature="valence", op="between", value=[0.35, 0.7]), Filter(feature="energy", op="<", value=0.55)],
     "romantik": [Filter(feature="valence", op="between", value=[0.35, 0.7]), Filter(feature="energy", op="<", value=0.55)],
 }
 
-ERA_RE = re.compile(r"\b(?:(19|20)(\d)0s|(\d)0s|(?:19|20)\d\d)\b")
-ERA_WORDS = {"sixties": 1960, "seventies": 1970, "eighties": 1980, "nineties": 1990, "oldies": 1960, "retro": 1980}
+# 80s, 1980s, 1994, and the Turkish forms 80'ler, 90'lar, 2000'ler
+ERA_RE = re.compile(r"\b(?:(?:19|20)?\d0'?(?:lar|ler)|(?:19|20)\d0s|\d0s|(?:19|20)\d\d)\b")
+ERA_WORDS = {
+    "sixties": 1960,
+    "seventies": 1970,
+    "eighties": 1980,
+    "nineties": 1990,
+    "oldies": 1960,
+    "retro": 1980,
+    "altmışlar": 1960,
+    "yetmişler": 1970,
+    "seksenler": 1980,
+    "doksanlar": 1990,
+    "ikibinler": 2000,
+}
 PLAY_RE = re.compile(r"^(?:play|put on|çal|aç)\s+(?:me\s+)?(?:some\s+|a\s+|the\s+)?(.+?)$", re.IGNORECASE)
 BY_RE = re.compile(r"^(.+?)\s+(?:by|from|-)\s+(.+)$", re.IGNORECASE)
 
@@ -157,6 +172,27 @@ class RulesInterpreter:
     def _find_genre(self, low: str) -> str | None:
         return (self._find_genres(low) or [None])[0]
 
+    def explained_words(self, low: str) -> set[str]:
+        """The words of `low` that a rule accounted for: mood keys, genre words, era words and tokens."""
+        words: set[str] = set()
+        for key in list(MOODS) + list(ERA_WORDS):
+            if _has_word(key, low):
+                words.update(key.split())
+        for w in self.genre_words:
+            if _has_word(w, low):
+                words.update(w.split())
+        for m in ERA_RE.finditer(low):
+            words.add(m.group(0))
+        return words
+
+    def unexplained(self, text: str) -> list[str]:
+        """Content words no rule accounted for. When there are any, the sentence carries meaning the
+        rules cannot see (a name, a qualifier like "before", a relative "calmer"), and the model
+        must read it rather than a keyword match pretending to."""
+        low = self.normalise(text)
+        explained = self.explained_words(low)
+        return [w for w in re.findall(r"[\w'&]+", low) if w not in explained and w.strip("'") not in FILLER]
+
     def _find_genres(self, low: str) -> list[str]:
         """Every genre word in the sentence, canonical, in order of appearance."""
         found: list[str] = []
@@ -177,7 +213,7 @@ class RulesInterpreter:
         m = ERA_RE.search(low)
         if not m:
             return None
-        token = m.group(0)
+        token = re.sub(r"'?(?:lar|ler)$", "s", m.group(0))  # 90'lar -> 90s, 2000'ler -> 2000s
         if token.endswith("s"):
             digits = token[:-1]
             if len(digits) == 2:  # 80s
@@ -188,6 +224,16 @@ class RulesInterpreter:
             return decade, decade + 9
         year = int(token)
         return year, year
+
+
+# words that carry no meaning a rule would need: a sentence made only of these and recognised
+# keywords is fully understood; anything else left over is the model's job
+FILLER = frozenset(
+    "play put on some something me a an the and or with for of in on to at from music musics songs song tracks track "
+    "stuff vibes vibe mood playlist list please hey hi ok okay bana biraz bir şey şeyler şarkı şarkılar şarkıları "
+    "müzik müzikler parça parçalar çal aç lütfen ve ile için olsun istiyorum isterim dinlemek dinle dinleyelim "
+    "çok az en tarz tarzı tarzında havasında hava biraz only just sadece bit little".split()
+)
 
 
 def _has_word(word: str, low: str) -> bool:

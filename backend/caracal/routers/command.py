@@ -13,7 +13,7 @@ from caracal.db import Profile
 from caracal.deps import CatalogDep, InterpreterDep, ProfileDep, SessionDep
 from caracal.interpreter import Interpreter
 from caracal.recommender import describe_filters
-from caracal.routers.profiles import charge_llm_use, llm_budget_left, make_queue
+from caracal.routers.profiles import charge_llm_use, llm_budget_left, make_queue, record_queue
 from caracal.schemas import CommandIn, CommandOut, IntentOut, QueueItemOut, QueueOut, TrackOut
 
 router = APIRouter(prefix="/profiles", tags=["command"])
@@ -41,16 +41,20 @@ def command(
     interpreter: Interpreter = InterpreterDep,
 ):
     budget = llm_budget_left(profile)
-    # a message somebody already asked is answered from the cache: no tokens, no waiting, and it
-    # keeps working while the model is paused or the listener's daily budget is spent
-    key = intent_cache.key_for(body.message, interpreter.cache_version) if interpreter.llm is not None else None
-    cached = intent_cache.load(session, key) if key else None
-    if cached is not None:
-        intent, source = cached, "cache"
+    free = interpreter.interpret_free(body.message)  # controls and fully understood requests: before any cache
+    if free is not None:
+        intent, source = free
     else:
-        intent, source = interpreter.interpret_with_source(body.message, allow_llm=budget is None or budget > 0)
-        if source == "llm" and key:
-            intent_cache.store(session, key, intent)
+        # a message somebody already asked is answered from the cache: no tokens, no waiting, and it
+        # keeps working while the model is paused or the listener's daily budget is spent
+        key = intent_cache.key_for(body.message, interpreter.cache_version) if interpreter.llm is not None else None
+        cached = intent_cache.load(session, key) if key else None
+        if cached is not None:
+            intent, source = cached, "cache"
+        else:
+            intent, source = interpreter.interpret_with_source(body.message, allow_llm=budget is None or budget > 0)
+            if source == "llm" and key:
+                intent_cache.store(session, key, intent)
     if source == "llm" and budget is not None:
         charge_llm_use(profile)
         session.commit()
@@ -111,9 +115,20 @@ def command(
             items.append(QueueItemOut(track=TrackOut(**catalog.track_at(int(j)).to_dict()), reason=f"sounds like “{first.name}”"))
             if len(items) >= size:
                 break
+        label = f"{first.name} · {first.primary_artist}"
+        queue_id = record_queue(
+            session,
+            profile.id,
+            [(it.track.id, None, it.reason, False) for it in items],
+            source="play",
+            label=label,
+            dropped=None,
+            catalog_size=catalog.size,
+        )
         queue = QueueOut(
             items=items,
-            label=f"{first.name} · {first.primary_artist}",
+            queue_id=queue_id,
+            label=label,
             filters=[],
             relaxed=False,
             pool_size=len(order),
@@ -125,7 +140,7 @@ def command(
     profile.active_filters = filters or None
     profile.active_label = describe_filters(filters) if filters else None
     session.commit()
-    queue = make_queue(catalog, session, profile, size)
+    queue = make_queue(catalog, session, profile, size, source="command")
     note = relax_note(queue.dropped, len(queue.items), size)
     if note:  # the listener's rules stay in force; what gave way is said, not hidden
         out.reply = f"{out.reply} {note}".strip()
