@@ -48,11 +48,14 @@ class CardIndex:
         self._lock = threading.Lock()
 
     def _encode(self, text: str) -> np.ndarray:
-        with self._lock:  # the first query pays for loading the model (~20 s), the rest do not
+        with self._lock:  # the first query pays for loading the model, the rest do not
             if self._model is None:
                 from sentence_transformers import SentenceTransformer
 
-                self._model = SentenceTransformer(self.model_name)
+                # pinned to the CPU on purpose. Left to itself the library picks Apple's GPU, and a
+                # Metal call made from a worker thread — which is where a synchronous request runs —
+                # hangs indefinitely. On the CPU one query takes about 40 ms and always returns.
+                self._model = SentenceTransformer(self.model_name, device="cpu")
         return self._model.encode([f"query: {text}"], normalize_embeddings=True)[0].astype("float32")
 
     def _similarities(self, vector: np.ndarray) -> np.ndarray:

@@ -183,6 +183,34 @@ Throughput, separately: one batch at a time is 1.4 songs/s, which is 56 hours fo
 requests are independent, so they now go out eight at a time (only the SQLite writes are serialised),
 which brings it to about 7 hours; the Batch API would halve the cost again for a run that can wait.
 
+## Card retrieval with 18,914 knowledge cards, 2026-09-09
+
+The same measurement after the model-written half arrived for 30k tracks (18,914 of which the writer
+stood behind), on the e5-base index with the knowledge-first wording:
+
+| kind | scenarios | recall@5 | recall@20 | recall@50 |
+|---|---|---|---|---|
+| theme | 10 | 30% | 40% | 50% |
+| list | 10 | 30% | 30% | 40% |
+| occasion | 5 | 0% | 20% | 40% |
+| **all** | 25 | **24%** (was 12%) | **32%** (16%) | **44%** (20%) |
+
+Doubled, and the remaining failures are the same shape as before: titles. "düğün için şarkılar"
+now returns "Kır Düğünü", "ayrılık şarkıları" returns a song called "Ayrilik", "yağmur hakkında"
+returns "Kış Yağmuru" — all of them cards among the 264k that carry no knowledge yet and can only
+match on their name. Coverage is 6.7% of the tier; it is the variable that dominates every other
+one measured here.
+
+End to end, the ask suite is unchanged at 59%, and the reason is worth writing down rather than
+tuning away: its theme and occasion scenarios name the songs a good answer would contain, and those
+lists are Western ("Marry You", "Perfect", "Last Christmas"). Asked "düğün için şarkılar" the system
+now answers with Tarkan's "İkimizin Yerine", Kenan Doğulu's "Doktor" and Serdar Ortaç's
+"Karabiberim" — whose cards say, in order, wedding, wedding, wedding. For a listener whose region
+preference is Turkish that is the better answer, and the suite scores it as a miss. Two things
+follow: the card search does reach the queue and does what it was built for, and the suite needs
+Turkish expected answers alongside the English ones before its theme and occasion rows mean what
+they claim to.
+
 ## Recommendation outcomes
 
 `uv run --directory backend python scripts/metrics.py --days 14`: impressions from the
