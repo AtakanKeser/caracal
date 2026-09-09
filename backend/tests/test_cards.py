@@ -107,3 +107,22 @@ def test_without_an_index_everything_works_as_before(app_client):
     pid = app_client.post("/profiles", json={"name": "No index"}).json()["id"]
     out = app_client.post(f"/profiles/{pid}/command", json={"message": "sad jazz"}).json()
     assert out["queue"]["items"]
+
+
+def test_only_a_genre_the_listener_named_is_a_condition(app_client):
+    """ "türkçe rap" names its genres; "ayrılık şarkıları" does not, so whatever genre comes back is
+    the model's guess about what would suit, and a guess must not narrow the catalog."""
+    from caracal import deps
+    from caracal.routers.command import mark_inferred
+
+    interpreter = deps.get_interpreter()
+
+    def marked(message: str, values: list[str]) -> list[bool]:
+        filters = [{"feature": "genre", "op": "=", "value": v} for v in values]
+        mark_inferred(interpreter, message, filters)
+        return [f["soft"] for f in filters]
+
+    assert marked("türkçe rap", ["turkish", "hip hop"]) == [False, False]
+    assert marked("ayrılık şarkıları", ["chill / lo-fi"]) == [True]
+    assert marked("yağmur hakkında şarkılar", ["world"]) == [True]
+    assert marked("play some jazz", ["jazz"]) == [False]

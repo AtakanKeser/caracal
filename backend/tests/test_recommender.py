@@ -113,3 +113,20 @@ def test_tracks_without_audio_features_take_at_most_a_quarter_of_a_queue(catalog
 
 def test_describe_filters_shows_a_single_year_once():
     assert describe_filters([{"feature": "year", "op": "between", "value": [2026, 2026]}]) == "2026"
+
+
+def test_a_genre_the_listener_never_named_leans_the_queue_instead_of_ruling_it(catalog):
+    """Asked for something the filter language cannot express, the model answers in filters anyway.
+    Applied as a condition, its guess hides everything else; applied as a lean, it only tilts."""
+    hard = [{"feature": "genre", "op": "=", "value": "jazz"}]
+    soft = [{"feature": "genre", "op": "=", "value": "jazz", "soft": True}]
+
+    strict = build_queue(catalog, TasteProfile(), hard, size=6, max_per_artist=3, seed=0)
+    assert all(r.track.families == ["jazz"] for r in strict.items)
+
+    leaning = build_queue(catalog, TasteProfile(), soft, size=6, max_per_artist=3, seed=0)
+    fams = [r.track.families[0] for r in leaning.items]
+    assert len(leaning.items) == 6
+    assert "jazz" in fams  # the lean is felt
+    assert any(f != "jazz" for f in fams)  # but nothing else is hidden
+    assert leaning.pool_size > strict.pool_size

@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from caracal.catalog import Catalog, Track
+from caracal.config import get_settings
 from caracal.db import Feedback, Play, Profile
 
 # feedback kind -> weight when building the positive / negative taste vectors
@@ -96,6 +97,7 @@ W_SIM, W_NEG, W_FAM, W_ERA, W_POP, W_RAND = 1.0, 0.6, 0.5, 0.25, 0.3, 0.15
 W_REGION_BONUS, W_REGION_PENALTY = 0.25, 0.6  # own language: gentle lift; foreign regional music: firm push-back
 W_ARTIST, W_FATIGUE, W_COLD_OBSCURE = 0.45, 0.2, 0.5
 W_TEXT = 0.8  # how much a card matching the listener's words is worth next to audio similarity
+W_SOFT = 0.5  # a preference the listener did not ask for in so many words: a lean, not a rule
 W_KNOWN = 0.15  # tracks with full metadata (year, popularity, genres) are a safer bet than the long tail
 # Tracks without audio features (current chart songs) have nothing to be similar to and a like on them
 # teaches the taste vector nothing, yet a cold pop listener does expect this year's hits. A share cap
@@ -335,6 +337,23 @@ def _by_artist(catalog: Catalog, values: dict[int, float]) -> np.ndarray:
     return table[catalog.artist_codes]
 
 
+def soft_bonus(catalog: Catalog, filters: list[dict[str, Any]]) -> np.ndarray | None:
+    """Filters marked soft lean the scoring instead of narrowing the pool.
+
+    A genre the model inferred from a request about something else — "ayrılık şarkıları" answered
+    with `genre = chill / lo-fi` — is a guess about what would suit, not a condition the listener
+    stated. Applied as a filter it hides every breakup song that is not lo-fi; applied as a lean it
+    only tilts the order.
+    """
+    soft = [f for f in filters if f.get("soft")]
+    if not soft:
+        return None
+    bonus = np.zeros(catalog.size, dtype="float32")
+    for f in soft:
+        bonus += catalog.filter_mask([f]).astype("float32")
+    return bonus / len(soft)
+
+
 def score_all(catalog: Catalog, tp: TasteProfile, rng: np.random.Generator, text_scores: np.ndarray | None = None) -> np.ndarray:
     n = catalog.size
     score = np.zeros(n, dtype="float32")
@@ -377,7 +396,7 @@ def score_all(catalog: Catalog, tp: TasteProfile, rng: np.random.Generator, text
 
     if text_scores is not None:
         # a card the listener's words actually match; cards below the floor are silence, not dislike
-        score += W_TEXT * text_scores
+        score += get_settings().text_weight * text_scores
     score += W_POP * catalog.pop_norm
     score += W_KNOWN * catalog.known.astype("float32")
     if tp.is_cold:
@@ -405,13 +424,13 @@ def _relax(
     given up, by name, so the listener can be told."""
 
     def pool(fs: list[dict[str, Any]], ok: np.ndarray) -> np.ndarray:
-        return catalog.filter_mask(fs) & ok
+        return catalog.filter_mask([f for f in fs if not f.get("soft")]) & ok
 
     keep = list(filters)
     dropped: list[str] = []
     mask = pool(keep, allowed)
     while mask.sum() < min_pool:
-        soft = [i for i, f in enumerate(keep) if str(f.get("feature")) not in HARD_FEATURES]
+        soft = [i for i, f in enumerate(keep) if str(f.get("feature")) not in HARD_FEATURES or f.get("soft")]
         if not soft:
             break
         dropped.append(str(keep.pop(soft[-1]).get("feature")))
@@ -461,6 +480,9 @@ def build_queue(
             max_per_artist = max(max_per_artist, -(-size // max(1, distinct)))
 
     score = score_all(catalog, tp, rng, text_scores)
+    lean = soft_bonus(catalog, applied)
+    if lean is not None:
+        score += W_SOFT * lean
     score[~mask] = -np.inf
     k = min(pool_size, size * 12)
     cand = np.argpartition(-score, k - 1)[:k]

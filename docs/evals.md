@@ -236,6 +236,38 @@ whatever the mis-parse left in the pool. This is what the planner in Phase 2 is 
 meaning is semantic should carry a description, not a genre the model had to invent to have
 something to say.
 
+## What actually limits card retrieval, 2026-09-09
+
+Two hypotheses were tested against the same 30,658 knowledge cards. The first was wrong.
+
+**The title inside the card is not the problem.** Tracing one scenario made it look obvious: asked
+"ayrılık şarkıları", the index put songs *called* "Ayrilik" and "The Breakup" above Adele's "Someone
+Like You", whose card says in as many words "Good for breakup" and "A heartbreaking breakup ballad".
+Removing the title makes it worse:
+
+| card contents | recall@5 | recall@20 | recall@50 |
+|---|---|---|---|
+| **knowledge, then title and metadata (today)** | **36%** | **48%** | **52%** |
+| knowledge, artist, no title | 28% | 36% | 44% |
+| knowledge only | 36% | 40% | 48% |
+
+The title costs some scenarios and wins more of them, so it stays. This is the second wording
+hypothesis this work has produced and the second to be settled by measurement rather than argument.
+
+**The language of the request is the problem.** The same Adele card, the same index, three ways of
+asking the same thing:
+
+| query | rank of the song whose card says "Good for breakup" |
+|---|---|
+| "songs about a breakup" | 226 |
+| "breakup songs" | 344 |
+| "ayrılık şarkıları" | 3,290 |
+
+An order of magnitude, from the language alone. The cards are written in English and the model
+bridges Turkish only weakly. Two ways out: a stronger multilingual encoder, or the planner writing
+an English description of what the listener asked for — which is what the roadmap already has it
+doing, for exactly this reason.
+
 ## Recommendation outcomes
 
 `uv run --directory backend python scripts/metrics.py --days 14`: impressions from the

@@ -61,6 +61,8 @@ class Settings(BaseSettings):
     # answer short, unambiguous commands ("sad 90s rock") from the rule parser instead of the model:
     # free and instant, at the cost of a plainer reply sentence
     rules_fast_path: bool = True
+    # how much a card matching the listener's own words outweighs the general taste terms
+    text_weight: float = 0.8
 
     # recommendation
     queue_size: int = 8

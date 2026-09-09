@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 import numpy as np
 from fastapi import APIRouter
@@ -10,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from caracal import intent_cache
 from caracal.cards import get_card_index
-from caracal.catalog import Catalog
+from caracal.catalog import Catalog, fold
 from caracal.config import get_settings
 from caracal.db import Profile
 from caracal.deps import CatalogDep, InterpreterDep, ProfileDep, SessionDep
@@ -143,6 +144,7 @@ def command(
         return CommandOut(intent=out, queue=queue)
 
     # recommend
+    mark_inferred(interpreter, body.message, filters)
     profile.active_filters = filters or None
     profile.active_label = describe_filters(filters) if filters else None
     profile.active_text = card_hits(catalog, interpreter, body.message)
@@ -152,6 +154,22 @@ def command(
     if note:  # the listener's rules stay in force; what gave way is said, not hidden
         out.reply = f"{out.reply} {note}".strip()
     return CommandOut(intent=out, queue=queue)
+
+
+def mark_inferred(interpreter: Interpreter, message: str, filters: list[dict[str, Any]]) -> None:
+    """Mark a genre the listener never named as soft, so it leans the queue instead of ruling it.
+
+    Asked for something the filter language has no word for, the model still has to answer in
+    filters, and what comes back is a guess: "ayrılık şarkıları" became `genre = chill / lo-fi`,
+    "yağmur hakkında şarkılar" became `genre = world`. Applied as conditions those hide the songs
+    that were asked for. A genre the listener did name — "türkçe rap" — stays a condition.
+    """
+    named = set(interpreter.rules._find_genres(interpreter.rules.normalise(message)))
+    low = fold(message)
+    for f in filters:
+        if str(f.get("feature")) in ("genre", "family"):
+            value = str(f.get("value", ""))
+            f["soft"] = value not in named and fold(value) not in low
 
 
 TEXT_HITS = 1000  # how many card matches to carry with the request; a queue refill reuses them
