@@ -111,7 +111,9 @@ uv sync                                     # installs Python 3.12 + dependencie
 uv run python scripts/fetch_sources.py      # ~200 MB of public datasets → data/raw/
 uv run python scripts/fetch_new_releases.py  # current chart songs → data/raw/new_releases.json
 uv run python scripts/build_catalog.py      # ~110 s → data/catalog.parquet, features.npy, search.sqlite
-uv run --group ml python scripts/build_cards.py --tier hot   # ~9 min → the semantic index (optional)
+uv run python scripts/enrich_cards.py --model gpt-5.4-nano --limit 260000 --batch  # ~$12, back within a day
+uv run python scripts/enrich_cards.py --collect              # writes the cards the batch returned
+uv run --group ml python scripts/build_cards.py --tier hot   # the semantic index (optional)
 uv run uvicorn caracal.main:app --reload --port 8010
 
 # 2. frontend (second terminal)

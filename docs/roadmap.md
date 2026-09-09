@@ -319,7 +319,9 @@ and verification):
 | 285k | ≈ $35 | ≈ $17 | ≈ $11 | ≈ $5.5 |
 | 2.2M | ≈ $268 | ≈ $134 | ≈ $85 | ≈ $43 |
 
-Batching 12–20 songs per call and the Batch API are separate optimisations.
+Batching 16 songs per call and the Batch API are separate optimisations, and both are now in
+`enrich_cards.py`: live at eight requests at a time when the cards are wanted now, or `--batch` to
+send the work at half price and `--collect` to write down what came back.
 
 **Privacy.** Standing preferences visible and deletable; the structured data needed for conversation
 context defined explicitly; no unnecessary raw conversation text kept; retention configurable;

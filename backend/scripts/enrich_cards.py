@@ -11,9 +11,14 @@ liked, then new songs without audio features, then what gets recommended or char
 the working set. Runs are resumable: a track that already has a card from this model and prompt
 version is skipped, so an interrupted run costs nothing to repeat.
 
+There are two ways to run it. Live, eight requests at a time, when the cards are wanted now; or
+through the Batch API, which costs half as much and answers within a day — the right choice for a
+run that covers the catalog, and the reason submitting and collecting are separate commands.
+
 Usage:
-  uv run --directory backend python scripts/enrich_cards.py --model gpt-5-nano --limit 500
-  uv run --directory backend python scripts/enrich_cards.py --model gpt-5.4-nano --limit 500 --include-suite
+  uv run --directory backend python scripts/enrich_cards.py --model gpt-5.4-nano --limit 500
+  uv run --directory backend python scripts/enrich_cards.py --model gpt-5.4-nano --limit 260000 --batch
+  uv run --directory backend python scripts/enrich_cards.py --collect
 """
 
 from __future__ import annotations
@@ -27,7 +32,7 @@ from pathlib import Path
 import pandas as pd
 import yaml
 from openai import OpenAI
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
 
 from caracal.catalog import fold
@@ -112,20 +117,171 @@ def priority_ids(session, df: pd.DataFrame) -> list[str]:
     return out
 
 
-def ask(client: OpenAI, model: str, rows: pd.DataFrame) -> tuple[list[Card], tuple[int, int]]:
-    listing = "\n".join(
+def listing_for(rows: pd.DataFrame) -> str:
+    return "\n".join(
         f"id={r.id} | {r.name} — {r.primary_artist}"
         + (f" ({int(r.year)})" if r.year > 0 else "")
         + (f" genres={', '.join(str(r.genres).split(SEP)[:3])}" if r.genres else "")
         for r in rows.itertuples()
     )
+
+
+def text_format() -> dict:
+    """The structured-output block for one Cards answer.
+
+    Built by the SDK's own converter rather than by hand: strict mode wants every property required
+    and additionalProperties false at every level, and a schema the API rejects would only be found
+    out a day later, when the batch came back empty.
+    """
+    from openai.lib._parsing._responses import type_to_text_format_param
+
+    return dict(type_to_text_format_param(Cards))
+
+
+def ask(client: OpenAI, model: str, rows: pd.DataFrame) -> tuple[list[Card], tuple[int, int]]:
     resp = client.responses.parse(
         model=model,
-        input=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": listing}],
+        input=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": listing_for(rows)}],
         text_format=Cards,
     )
     parsed = resp.output_parsed
     return (parsed.cards if parsed else []), (resp.usage.input_tokens, resp.usage.output_tokens)
+
+
+def request_line(custom_id: str, model: str, rows: pd.DataFrame) -> dict:
+    """One line of a batch file: the same question the live path asks, of the same endpoint."""
+    return {
+        "custom_id": custom_id,
+        "method": "POST",
+        "url": "/v1/responses",
+        "body": {
+            "model": model,
+            "input": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": listing_for(rows)}],
+            "text": {"format": text_format()},
+        },
+    }
+
+
+def answer_of(line: dict) -> tuple[list[Card], tuple[int, int]]:
+    """The cards in one line of a finished batch's output, or nothing when that request failed."""
+    if line.get("error") or (line.get("response") or {}).get("status_code") != 200:
+        return [], (0, 0)
+    body = line["response"]["body"]
+    text = "".join(
+        part.get("text", "")
+        for item in body.get("output", [])
+        for part in item.get("content", [])
+        if part.get("type") == "output_text"
+    )
+    usage = body.get("usage") or {}
+    tokens = (int(usage.get("input_tokens", 0)), int(usage.get("output_tokens", 0)))
+    if not text:
+        return [], tokens
+    try:
+        return Cards.model_validate_json(text).cards, tokens
+    except ValidationError:
+        return [], tokens
+
+
+def store(session, model: str, cards: list[Card], valid: set[str]) -> int:
+    """Write the cards for songs we actually asked about; a card for anything else is not evidence."""
+    kept = 0
+    for c in cards:
+        if c.id not in valid:
+            continue
+        session.merge(
+            TrackCard(
+                track_id=c.id,
+                model=model,
+                prompt_version=PROMPT_VERSION,
+                language=c.language[:24],
+                themes=c.themes[:4],
+                occasions=c.occasions[:3],
+                moods=c.moods[:3],
+                summary=c.summary[:300],
+                confidence=c.confidence if c.confidence in ("high", "medium", "low") else "low",
+            )
+        )
+        kept += 1
+    return kept
+
+
+# ----------------------------------------------------------------------------- the batch path
+
+BATCH_STATE = DATA / "enrich_batches.json"
+MAX_REQUESTS = 50_000  # the provider's limit for one batch file
+
+
+def batches_on_file() -> list[dict]:
+    return json.loads(BATCH_STATE.read_text()) if BATCH_STATE.exists() else []
+
+
+def remember_batch(entry: dict) -> None:
+    BATCH_STATE.write_text(json.dumps(batches_on_file() + [entry], indent=1))
+
+
+def submit(client: OpenAI | None, model: str, by_id: pd.DataFrame, todo: list[str], out_dir: Path) -> int:
+    """Send the work as batch jobs: half the price, answered within a day.
+
+    The file, the batch id and which songs went into it are written down before anything is sent, so
+    a collect run later needs nothing but the state file.
+    """
+    groups = [todo[i : i + BATCH] for i in range(0, len(todo), BATCH)]
+    for part, start in enumerate(range(0, len(groups), MAX_REQUESTS)):
+        chunk = groups[start : start + MAX_REQUESTS]
+        path = out_dir / f"enrich_{model}_{PROMPT_VERSION}_{part}.jsonl"
+        songs: list[str] = []
+        with path.open("w") as fh:
+            for i, ids in enumerate(chunk):
+                fh.write(json.dumps(request_line(f"r{i}", model, by_id.loc[ids].reset_index()), ensure_ascii=False) + "\n")
+                songs += ids
+        if client is None:  # --dry-run: the file is the thing worth reading before spending anything
+            print(f"  {path.name}: {len(chunk):,} requests, {len(songs):,} songs, {path.stat().st_size / 1e6:.1f} MB")
+            continue
+        uploaded = client.files.create(file=path.open("rb"), purpose="batch")
+        batch = client.batches.create(input_file_id=uploaded.id, endpoint="/v1/responses", completion_window="24h")
+        remember_batch({"id": batch.id, "model": model, "prompt_version": PROMPT_VERSION, "songs": songs, "file": str(path)})
+        print(f"  batch {batch.id}: {len(chunk):,} requests, {len(songs):,} songs, status {batch.status}")
+    if client is not None:
+        print("\nSent. Collect them with:  uv run --directory backend python scripts/enrich_cards.py --collect")
+    return 0
+
+
+def collect(client: OpenAI, session) -> int:
+    """Write the cards from every batch that has finished, and say where the others stand."""
+    pending: list[dict] = []
+    total, tok_in, tok_out, models = 0, 0, 0, set()
+    for entry in batches_on_file():
+        batch = client.batches.retrieve(entry["id"])
+        if batch.status != "completed":
+            pending.append(entry)
+            counts = getattr(batch, "request_counts", None)
+            done = f", {counts.completed:,}/{counts.total:,} done" if counts else ""
+            print(f"  {entry['id']}: {batch.status}{done}")
+            continue
+        models.add(entry["model"])
+        valid, kept = set(entry["songs"]), 0
+        for raw in client.files.content(batch.output_file_id).text.splitlines():
+            if not raw.strip():
+                continue
+            cards, (ti, to) = answer_of(json.loads(raw))
+            tok_in, tok_out = tok_in + ti, tok_out + to
+            kept += store(session, entry["model"], cards, valid)
+        session.commit()
+        total += kept
+        failed = ""
+        if batch.error_file_id:
+            n = len(client.files.content(batch.error_file_id).text.strip().splitlines())
+            failed = f", {n} requests failed and are left for a later run"  # nothing is half-written
+        print(f"  {entry['id']}: completed, {kept:,} cards{failed}")
+    # written before the cost is worked out, so a crash below cannot make a finished batch look pending
+    BATCH_STATE.write_text(json.dumps(pending, indent=1))
+    print(f"\n{total:,} cards written, {len(pending)} batch(es) still running")
+    if total:
+        p_in, p_out = PRICES.get(next(iter(models)), (0.0, 0.0))
+        cost = (tok_in / 1e6 * p_in + tok_out / 1e6 * p_out) / 2  # batch work is charged at half
+        print(f"  tokens: {tok_in:,} in + {tok_out:,} out; about ${cost:.2f} at the batch rate")
+    return 0
 
 
 def main() -> int:
@@ -134,12 +290,16 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=500, help="how many tracks to card in this run")
     ap.add_argument("--include-suite", action="store_true", help="cover the ask suite's expected songs first")
     ap.add_argument("--obscure", type=int, default=0, help="add N little-known tracks: does the model admit it?")
-    ap.add_argument("--workers", type=int, default=8, help="batches in flight at once")
+    ap.add_argument("--workers", type=int, default=8, help="requests in flight at once (the live path)")
+    ap.add_argument("--batch", action="store_true", help="send the work to the Batch API: half price, within a day")
+    ap.add_argument("--collect", action="store_true", help="write the cards from batches that have finished")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
 
     settings = get_settings()
     model = args.model or settings.openai_model
+    if args.collect:
+        return collect(OpenAI(api_key=settings.openai_api_key, timeout=180), next(get_session()))
     df = pd.read_parquet(
         DATA / "catalog.parquet",
         columns=["id", "name", "primary_artist", "year", "genres", "popularity", "pop_known", "has_features"],
@@ -170,6 +330,8 @@ def main() -> int:
 
     by_id = df.set_index("id")
     print(f"model {model}, prompt v{PROMPT_VERSION}: {len(done):,} cards already written, {len(todo):,} to write")
+    if args.batch and args.dry_run and todo:
+        return submit(None, model, by_id, todo, DATA / "raw")
     if args.dry_run or not todo:
         for tid in todo[:5]:
             r = by_id.loc[tid]
@@ -177,6 +339,8 @@ def main() -> int:
         return 0
 
     client = OpenAI(api_key=settings.openai_api_key, timeout=180, max_retries=3)
+    if args.batch:
+        return submit(client, model, by_id, todo, DATA / "raw")
     t0, tok_in, tok_out, kept, asked = time.time(), 0, 0, 0, 0
     batches = [by_id.loc[todo[i : i + BATCH]].reset_index() for i in range(0, len(todo), BATCH)]
 
@@ -204,24 +368,7 @@ def main() -> int:
                 continue
             failures = 0
             tok_in, tok_out, asked = tok_in + ti, tok_out + to, asked + len(rows)
-            valid = set(rows["id"])
-            for c in cards:
-                if c.id not in valid:
-                    continue  # a card for a song we did not ask about is not evidence of anything
-                session.merge(
-                    TrackCard(
-                        track_id=c.id,
-                        model=model,
-                        prompt_version=PROMPT_VERSION,
-                        language=c.language[:24],
-                        themes=c.themes[:4],
-                        occasions=c.occasions[:3],
-                        moods=c.moods[:3],
-                        summary=c.summary[:300],
-                        confidence=c.confidence if c.confidence in ("high", "medium", "low") else "low",
-                    )
-                )
-                kept += 1
+            kept += store(session, model, cards, set(rows["id"]))
             session.commit()
             if asked % (BATCH * 16) < BATCH or asked >= len(todo):
                 rate = asked / max(1e-9, time.time() - t0)
