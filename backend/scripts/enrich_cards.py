@@ -41,6 +41,9 @@ SUITE = Path(__file__).resolve().parents[1] / "evals" / "asks.yaml"
 SEP = "\x1f"  # the catalog joins list-valued columns with a unit separator
 PROMPT_VERSION = 1
 BATCH = 16
+# an exhausted account or a revoked key answers instantly and forever; without this the run would
+# burn through every remaining batch printing the same error
+GIVE_UP_AFTER = 20
 # $ per million tokens, from the provider's pricing page on 2026-09-09; used only to report a cost
 PRICES = {"gpt-5.4-nano": (0.20, 1.25), "gpt-5-nano": (0.05, 0.40), "gpt-4.1-nano": (0.10, 0.40)}
 
@@ -183,13 +186,23 @@ def main() -> int:
     # one batch at a time is a round trip per 16 songs; the whole hot tier would take days. The
     # requests are independent, so they go out together; only the writes are serialised, because
     # SQLite takes one writer.
+    failures = 0
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        for future in as_completed([pool.submit(work, b) for b in batches]):
+        futures = [pool.submit(work, b) for b in batches]
+        for future in as_completed(futures):
+            if failures >= GIVE_UP_AFTER:
+                for f in futures:
+                    f.cancel()
+                break
             try:
                 rows, (cards, (ti, to)) = future.result()
             except Exception as exc:  # a batch that fails is left for the next run, never half-written
+                failures += 1
                 print(f"  a batch failed ({type(exc).__name__}: {str(exc)[:80]})", flush=True)
+                if failures == GIVE_UP_AFTER:
+                    print(f"  {failures} batches in a row failed; stopping. Re-run to continue where this left off.", flush=True)
                 continue
+            failures = 0
             tok_in, tok_out, asked = tok_in + ti, tok_out + to, asked + len(rows)
             valid = set(rows["id"])
             for c in cards:
@@ -215,6 +228,8 @@ def main() -> int:
                 eta = (len(todo) - asked) / max(rate, 0.1) / 60
                 print(f"  {kept:,}/{len(todo):,} cards  {rate:.1f} songs/s  eta {eta:.0f} min", flush=True)
 
+    if failures >= GIVE_UP_AFTER:
+        print("  stopped early: the provider kept refusing. Nothing was lost; re-run when it is available again.")
     p_in, p_out = PRICES.get(model, (0.0, 0.0))
     cost = tok_in / 1e6 * p_in + tok_out / 1e6 * p_out
     print(f"\n{kept:,} cards in {time.time() - t0:.0f}s")

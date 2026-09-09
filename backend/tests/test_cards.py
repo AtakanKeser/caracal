@@ -19,16 +19,32 @@ class FakeIndex:
         return self.hits[:keep]
 
 
+def _index(vectors, rows, searchable, monkeypatch, query=(1.0, 0.0)):
+    index = cards_mod.CardIndex.__new__(cards_mod.CardIndex)
+    index.vectors = np.array(vectors, dtype="float16")
+    index.rows = np.array(rows)
+    index.searchable = np.array(searchable)
+    monkeypatch.setattr(index, "_encode", lambda text: np.array(query, dtype="float32"))
+    return index
+
+
 def test_card_strength_is_relative_to_the_other_cards(catalog, monkeypatch):
     """This model's cosines all sit near 0.8; what carries information is the gap between them."""
-    index = cards_mod.CardIndex.__new__(cards_mod.CardIndex)
-    index.vectors = np.array([[1.0, 0.0], [0.8, 0.6], [0.6, 0.8]], dtype="float16")
-    index.rows = np.array([5, 6, 7])
-    monkeypatch.setattr(index, "_encode", lambda text: np.array([1.0, 0.0], dtype="float32"))
+    index = _index([[1.0, 0.0], [0.8, 0.6], [0.6, 0.8]], [5, 6, 7], [0, 1, 2], monkeypatch)
 
     hits = dict(index.search("anything", keep=3))
     assert hits[5] == 1.0 and hits[7] == 0.0  # best and weakest of the kept set
     assert 0.4 < hits[6] < 0.6  # in between, on the same scale the queue's weights are tuned for
+
+
+def test_only_cards_that_carry_knowledge_answer_a_question(catalog, monkeypatch):
+    """A card with nothing but a name can match nothing but a name, and FTS5 already does that. The
+    best-matching card is skipped here because it has no knowledge in it."""
+    index = _index([[1.0, 0.0], [0.8, 0.6], [0.6, 0.8]], [5, 6, 7], [1, 2], monkeypatch)
+
+    hits = index.search("anything", keep=3)
+    assert [row for row, _ in hits] == [6, 7]  # row 5 was never searched
+    assert dict(hits)[6] == 1.0
 
 
 def test_stored_card_hits_become_a_score_per_track(catalog):

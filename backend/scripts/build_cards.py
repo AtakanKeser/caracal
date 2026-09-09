@@ -177,7 +177,8 @@ def main() -> int:
     vectors.flush()
     side_path.write_text(json.dumps(state))
 
-    pd.DataFrame({"id": df["id"].to_numpy(), "card": cards}).to_parquet(card_path, index=False)
+    knowledge = np.array([tid in extra for tid in df["id"]], dtype=bool)
+    pd.DataFrame({"id": df["id"].to_numpy(), "card": cards, "knowledge": knowledge}).to_parquet(card_path, index=False)
     (DATA / "cards_meta.json").write_text(
         json.dumps({"model": MODEL, "dim": dim, "card_version": CARD_VERSION, "tier": args.tier, "rows": len(cards)})
     )

@@ -195,7 +195,7 @@ stood behind), on the e5-base index with the knowledge-first wording:
 | occasion | 5 | 0% | 20% | 40% |
 | **all** | 25 | **24%** (was 12%) | **32%** (16%) | **44%** (20%) |
 
-Doubled, and the remaining failures are the same shape as before: titles. "düğün için şarkılar"
+Doubled, and the remaining failures were the same shape as before: titles. "düğün için şarkılar"
 now returns "Kır Düğünü", "ayrılık şarkıları" returns a song called "Ayrilik", "yağmur hakkında"
 returns "Kış Yağmuru" — all of them cards among the 264k that carry no knowledge yet and can only
 match on their name. Coverage is 6.7% of the tier; it is the variable that dominates every other
@@ -210,6 +210,31 @@ preference is Turkish that is the better answer, and the suite scores it as a mi
 follow: the card search does reach the queue and does what it was built for, and the suite needs
 Turkish expected answers alongside the English ones before its theme and occasion rows mean what
 they claim to.
+
+## A question is asked only of cards that can answer it, 2026-09-09
+
+Adding more knowledge did not help: 18,914 knowledge cards gave 24% recall@5, and 30,658 gave the
+same 24%. The prediction that coverage dominates was wrong in that range, and the reason is in the
+earlier table — what hurts is not the absence of knowledge but the presence of 252k cards that have
+none and can still win on their titles. So the search now skips them: a card without the
+model-written half can match nothing but a name, and name search is what the FTS5 index is for.
+
+| searched | recall@5 | recall@20 | recall@50 |
+|---|---|---|---|
+| every card (282,864) | 24% | 28% | 44% |
+| only cards carrying knowledge (30,658) | **36%** | **44%** | **52%** |
+
+Theme scenarios go from 30% to 50% at 5, and the search touches ten times fewer vectors. As
+enrichment covers the tier the two rows converge, so this costs nothing later.
+
+End to end the ask suite is still 59%, and the reason is now specific rather than general: the
+retrieval is no longer what fails. The parses are. "İstanbul hakkında şarkılar" is parsed as
+`artist = İstanbul`, which narrows the pool to 62 tracks by bands with Istanbul in their name;
+"ayrılık şarkıları" becomes `genre = chill / lo-fi`; "yağmur hakkında şarkılar" becomes
+`genre = world`. A hard filter is never relaxed, by design, so the card search can only reorder
+whatever the mis-parse left in the pool. This is what the planner in Phase 2 is for: a request whose
+meaning is semantic should carry a description, not a genre the model had to invent to have
+something to say.
 
 ## Recommendation outcomes
 

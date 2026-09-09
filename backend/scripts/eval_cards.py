@@ -60,7 +60,11 @@ def main() -> int:
     cat = cat.set_index("id").loc[cards["id"]].reset_index()
     cat["name_folded"] = cat["name"].map(fold)
     cat["artist_folded"] = cat["primary_artist"].map(fold)
-    print(f"index: {len(cards):,} cards, {meta['model']}, card version {meta['card_version']}")
+    # the same rule the app applies: a question about what a song is about is asked only of cards
+    # that say what a song is about
+    known = cards["knowledge"].to_numpy(dtype=bool) if "knowledge" in cards.columns else np.ones(len(cards), bool)
+    searchable = np.flatnonzero(known) if known.any() else np.arange(len(cards))
+    print(f"index: {len(cards):,} cards, {len(searchable):,} of them carrying knowledge, {meta['model']} v{meta['card_version']}")
 
     scenarios = [s for s in yaml.safe_load(args.suite.read_text()) if s["kind"] in set(args.kinds.split(","))]
     scenarios = [s for s in scenarios if "any_of_tracks" in s.get("expect", {}).get("queue", {})]
@@ -70,8 +74,7 @@ def main() -> int:
     model = SentenceTransformer(meta["model"])
     queries = [s["turns"][-1] for s in scenarios]
     Q = model.encode([f"query: {q}" for q in queries], normalize_embeddings=True).astype("float32")
-    Xf = np.asarray(X, dtype="float32")
-    sims = Q @ Xf.T
+    sims = Q @ np.asarray(X[searchable], dtype="float32").T
 
     hits: dict[str, dict[int, int]] = defaultdict(lambda: dict.fromkeys(ks, 0))
     totals: dict[str, int] = defaultdict(int)
@@ -79,7 +82,7 @@ def main() -> int:
     for s, row in zip(scenarios, sims, strict=True):
         wanted = expected_rows(cat, s["expect"]["queue"]["any_of_tracks"])
         totals[s["kind"]] += 1
-        order = np.argsort(-row)
+        order = searchable[np.argsort(-row)]
         found_at = None
         if wanted:
             targets = np.concatenate(list(wanted.values()))
