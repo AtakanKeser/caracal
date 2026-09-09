@@ -268,6 +268,36 @@ bridges Turkish only weakly. Two ways out: a stronger multilingual encoder, or t
 an English description of what the listener asked for — which is what the roadmap already has it
 doing, for exactly this reason.
 
+## Where the ask suite stands, 2026-09-09 (end of the day)
+
+Three identical runs scored 61%, 61% and 62%, and only one kind moved between them, by one scenario:
+that is the noise floor, and nothing smaller than two scenarios should be read as a change.
+
+| kind | at the start of the day | now |
+|---|---|---|
+| control | 60% | 100% |
+| era | 50% | 100% |
+| sound | 100% | 100% |
+| mood | 80% | 90% |
+| record | 75% | 88% |
+| seed | 50% | 80% |
+| language | 90% | 70% |
+| activity | 30% | 60% |
+| negative | 30% | 50% |
+| list | 20% | 30–40% |
+| memory | 20% | 20% |
+| occasion | 20% | 10% |
+| theme | 0% | 0% |
+| **all** | **48%** | **61%** |
+
+The last three rows are the honest state of the work: theme, occasion and memory are what the cards
+and the planner exist to fix, and only the first half of that is built. Retrieval reaches the right
+song for 36% of knowledge scenarios at 5 and 52% at 50, but the queue cannot use it while the parse
+imposes a genre the listener never asked for or answers a music request with conversation instead of
+a queue — five of those scenarios come back with no queue at all. Language slipped because the rules
+now answer more requests themselves, and one of them ("korece pop") they answer worse than the model
+did; that is a rule to fix, not a measurement to explain away.
+
 ## Recommendation outcomes
 
 `uv run --directory backend python scripts/metrics.py --days 14`: impressions from the

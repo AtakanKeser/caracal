@@ -116,3 +116,18 @@ def test_the_model_is_told_the_current_year():
     from caracal.interpreter.prompt import system_prompt
 
     assert "The current year is 2026" in system_prompt(["pop"], year=2026)
+
+
+def test_turkish_words_for_how_a_song_should_sound(rules):
+    def features(text: str) -> set[str]:
+        return {f.feature for f in rules.interpret(text).filters}
+
+    assert features("uyku için müzik") >= {"energy", "acousticness"}
+    assert features("yoga") >= {"energy", "instrumentalness"}
+    assert features("meditasyon") >= {"instrumentalness", "energy"}
+    assert features("sabah koşusu") >= {"energy", "tempo"}
+    assert features("spor salonu için") >= {"energy", "tempo"}
+    # "koşul" is a different word, and a request the rules cannot read is left to the model
+    assert features("koşullar neler") == set()
+    # an occasion says nothing about how a song sounds; guessing one here would be inventing
+    assert features("düğün için şarkılar") == set()

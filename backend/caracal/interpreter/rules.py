@@ -47,6 +47,22 @@ MOODS: dict[str, list[Filter]] = {
     "focus": [Filter(feature="instrumentalness", op=">", value=0.5), Filter(feature="energy", op="<", value=0.6)],
     "study": [Filter(feature="instrumentalness", op=">", value=0.5), Filter(feature="energy", op="<", value=0.6)],
     "sleep": [Filter(feature="energy", op="<", value=0.3), Filter(feature="acousticness", op=">", value=0.5)],
+    # Turkish spellings of the same requests. Only words that really are a description of sound
+    # belong here: "uyku" says quiet and acoustic, "düğün" says nothing about how a song sounds and
+    # is left to the cards. Turkish glues its suffixes on, so the forms are listed rather than
+    # stemmed — "koşu" as a prefix would swallow "koşul".
+    "uyku": [Filter(feature="energy", op="<", value=0.3), Filter(feature="acousticness", op=">", value=0.5)],
+    "uykuya": [Filter(feature="energy", op="<", value=0.3), Filter(feature="acousticness", op=">", value=0.5)],
+    "uyumak": [Filter(feature="energy", op="<", value=0.3), Filter(feature="acousticness", op=">", value=0.5)],
+    "meditasyon": [Filter(feature="instrumentalness", op=">", value=0.6), Filter(feature="energy", op="<", value=0.35)],
+    "yoga": [Filter(feature="energy", op="<", value=0.4), Filter(feature="instrumentalness", op=">", value=0.5)],
+    "odaklanmak": [Filter(feature="instrumentalness", op=">", value=0.5), Filter(feature="energy", op="<", value=0.6)],
+    "koşu": [Filter(feature="energy", op=">", value=0.75), Filter(feature="tempo", op=">", value=115)],
+    "koşusu": [Filter(feature="energy", op=">", value=0.75), Filter(feature="tempo", op=">", value=115)],
+    "koşarken": [Filter(feature="energy", op=">", value=0.75), Filter(feature="tempo", op=">", value=115)],
+    "antrenman": [Filter(feature="energy", op=">", value=0.75), Filter(feature="tempo", op=">", value=115)],
+    "spor": [Filter(feature="energy", op=">", value=0.75), Filter(feature="tempo", op=">", value=115)],
+    "parti": [Filter(feature="danceability", op=">", value=0.7), Filter(feature="energy", op=">", value=0.65)],
     "acoustic": [Filter(feature="acousticness", op=">", value=0.6)],
     "akustik": [Filter(feature="acousticness", op=">", value=0.6)],
     "instrumental": [Filter(feature="instrumentalness", op=">", value=0.6)],
