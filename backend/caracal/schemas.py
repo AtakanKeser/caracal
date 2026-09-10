@@ -75,6 +75,23 @@ class QueueOut(BaseModel):
     cold_start: bool
 
 
+class HeldSet(BaseModel):
+    """Songs set aside in an earlier visit, and whether they were really waiting."""
+
+    track_ids: list[str] = []
+    note: str | None = None
+    context: dict | None = None
+    made_at: datetime | None = None
+    # True only when it was written before this visit began — the server, not the browser, decides
+    waiting: bool = False
+
+
+class HeldIn(BaseModel):
+    track_ids: list[str] = Field(default_factory=list, max_length=50)
+    note: str | None = Field(default=None, max_length=300)
+    context: dict | None = None
+
+
 class ProfileStats(BaseModel):
     likes: int = 0
     dislikes: int = 0
@@ -102,6 +119,7 @@ class ProfileOut(BaseModel):
     onboarding: dict[str, Any] | None
     active_filters: list[dict[str, Any]] | None
     active_label: str | None
+    held: HeldSet | None = None
     stats: ProfileStats
     plan: PlanOut
     signed_in: bool = False

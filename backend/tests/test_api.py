@@ -284,3 +284,27 @@ def test_the_profile_remembers_the_gap_between_visits(app_client):
     back = app_client.get(f"/profiles/{pid}").json()["stats"]
     assert back["previous_seen_at"] is not None
     assert back["away_seconds"] > 3 * 24 * 3600
+
+
+def test_a_set_only_counts_as_waiting_if_it_was_put_aside_before_this_visit(app_client):
+    """A browser can always claim a set it made a minute ago was there all along; the server cannot."""
+    from datetime import timedelta
+
+    from caracal.db import Profile, get_session, utcnow
+    from caracal.routers.profiles import VISIT_GAP
+
+    pid = app_client.post("/profiles", json={"name": "ledge"}).json()["id"]
+    app_client.get(f"/profiles/{pid}")
+    held = app_client.put(f"/profiles/{pid}/held", json={"track_ids": ["t000", "t001"], "note": "for next time"}).json()["held"]
+    assert held["track_ids"] == ["t000", "t001"]
+    assert held["waiting"] is False  # made in this very visit
+
+    session = next(get_session())
+    row = session.get(Profile, pid)
+    earlier = utcnow() - VISIT_GAP - timedelta(hours=8)
+    row.last_seen_at = earlier
+    row.held_at = earlier - timedelta(minutes=1)  # put aside just before that visit ended
+    session.commit()
+    back = app_client.get(f"/profiles/{pid}").json()["held"]
+    assert back["waiting"] is True
+    assert back["made_at"] is not None

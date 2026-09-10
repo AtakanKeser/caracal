@@ -17,6 +17,8 @@ from caracal.deps import CatalogDep, ProfileDep, SessionDep
 from caracal.recommender import build_profile, build_queue, describe_filters
 from caracal.schemas import (
     FeedbackIn,
+    HeldIn,
+    HeldSet,
     HistoryItem,
     OnboardingIn,
     PlanOut,
@@ -111,6 +113,25 @@ def _since_stats(profile: Profile, session: Session) -> dict:
     }
 
 
+def held_out(profile: Profile) -> HeldSet | None:
+    """The set put aside, and whether it was genuinely waiting.
+
+    Waiting means written before this visit began, which only the server can vouch for: a browser
+    can always claim a set it made a minute ago was there all along.
+    """
+    if not profile.held or not profile.held_at:
+        return None
+    made = as_utc(profile.held_at)
+    edge = as_utc(profile.previous_seen_at) if profile.previous_seen_at else None
+    return HeldSet(
+        track_ids=list(profile.held.get("track_ids") or [])[:50],
+        note=profile.held.get("note"),
+        context=profile.held.get("context"),
+        made_at=made,
+        waiting=edge is not None and made <= edge,
+    )
+
+
 def profile_out(profile: Profile, session: Session) -> ProfileOut:
     likes = session.scalar(select(func.count()).where(Feedback.profile_id == profile.id, Feedback.kind == "like")) or 0
     dislikes = session.scalar(select(func.count()).where(Feedback.profile_id == profile.id, Feedback.kind == "dislike")) or 0
@@ -123,6 +144,7 @@ def profile_out(profile: Profile, session: Session) -> ProfileOut:
         onboarding=profile.onboarding,
         active_filters=profile.active_filters,
         active_label=profile.active_label,
+        held=held_out(profile),
         stats=ProfileStats(
             likes=likes,
             dislikes=dislikes,
@@ -247,6 +269,15 @@ def get_profile(profile: Profile = ProfileDep, session: Session = SessionDep):
     out = profile_out(profile, session)
     session.commit()
     return out
+
+
+@router.put("/{profile_id}/held", response_model=ProfileOut)
+def put_held(body: HeldIn, profile: Profile = ProfileDep, session: Session = SessionDep):
+    """Put a set aside for next time. The stamp is the server's, so it cannot be backdated."""
+    profile.held = {"track_ids": body.track_ids, "note": body.note, "context": body.context}
+    profile.held_at = utcnow()
+    session.commit()
+    return profile_out(profile, session)
 
 
 @router.patch("/{profile_id}", response_model=ProfileOut)

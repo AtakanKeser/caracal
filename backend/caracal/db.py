@@ -80,6 +80,11 @@ class Profile(Base):
     # here" line is really a recap of the listener's own last session read back to them.
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     previous_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # A set put aside for next time: {"track_ids": [...], "note": str, "context": {...}}. Kept on the
+    # server rather than in the browser so that what was waiting is still waiting on another device,
+    # and so that "this was chosen before you got here" is something the server can vouch for.
+    held: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    held_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # ids the reranker put at the front of this request, best first
     active_picks: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
@@ -306,6 +311,8 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("profiles", "active_picks", "JSON"),
     ("profiles", "last_seen_at", "DATETIME"),
     ("profiles", "previous_seen_at", "DATETIME"),
+    ("profiles", "held", "JSON"),
+    ("profiles", "held_at", "DATETIME"),
     ("feedback", "progress", "FLOAT"),
     ("feedback", "source", "VARCHAR(16)"),
     ("preview_links", "provider", "VARCHAR(16)"),
