@@ -335,10 +335,15 @@
   turns: ["fransızca chanson"]
   decline_ok: true
   expect: {filters_include: [{feature: genre, value_in: [chanson, french, french pop, world, pop]}]}
+# written before the catalog knew what language a song is sung in: "Turkish rap" is served either
+# by the turkish family or by Turkish-language hip hop, and the second is the closer reading
 - id: language-07
   kind: language
   turns: ["türkçe rap"]
-  expect: {filters_include: [{feature: genre, value: turkish}, {feature: genre, value: hip hop}], queue: {min_items: 3, all_family: turkish}}
+  expect:
+    filters_include: [{feature: genre, value: hip hop}]
+    filters_any: [{feature: genre, value: turkish}, {feature: language, value: Turkish}]
+    queue: {min_items: 3}
 - id: language-08
   kind: language
   turns: ["japanese city pop"]

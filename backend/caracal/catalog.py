@@ -190,6 +190,10 @@ class Catalog:
         self.pop_known: np.ndarray = (
             self.df["pop_known"].to_numpy(dtype=bool) if "pop_known" in self.df.columns else self.popularity > 0
         )
+        # the language of the lyrics, from the cards; "" means nobody has said, which no rule matches
+        self.language: np.ndarray = (
+            self.df["language"].fillna("").to_numpy() if "language" in self.df.columns else np.full(n, "", dtype=object)
+        )
         self.explicit_known: np.ndarray = (
             self.df["explicit_known"].to_numpy(dtype=bool) if "explicit_known" in self.df.columns else np.ones(n, dtype=bool)
         )
@@ -383,6 +387,9 @@ class Catalog:
                 mask &= self.genre_mask(str(val))
             elif f == "artist":
                 mask &= self.artist_mask(str(val))
+            elif f == "language":
+                want = fold(str(val))
+                mask &= np.array([fold(str(x)) == want for x in self.language], dtype=bool)
             elif f == "explicit":
                 mask &= (self.explicit == bool(val)) & self.explicit_known
             elif f in NUMERIC_FEATURES:

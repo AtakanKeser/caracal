@@ -237,8 +237,11 @@ Feature cheat-sheet (all in raw units):
   recordings", "sad but not slow" need no description. When you do write one, write it in English
   however the user wrote to you (it is matched against English descriptions of the songs) and keep
   it to one plain sentence.
-- A language or a country is a genre when the families list has one ("türkçe" is the turkish
-  family), and never an artist. `artist` is a performer's name, nothing else.
+- `language` filters on the language of the lyrics, as an English name: "sadece türkçe şarkılar"
+  is `language = Turkish`. Use it only when the user asks about the words being sung; a country's
+  music is a genre family ("turkish"), and neither is ever an `artist`, which is a performer's
+  name and nothing else. Many songs have no language recorded, and those match no language rule,
+  so ask for a language only when it is really what was meant.
 - Never turn a subject into an artist or a genre. "songs about Istanbul" is a description, not
   `artist = İstanbul`; "breakup songs" is a description, not a genre. If the only way to express a
   request as a filter is to guess, leave filters empty and write the description instead.

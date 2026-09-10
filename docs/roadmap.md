@@ -257,10 +257,12 @@ index is optional; without it the app runs exactly as before. What the measureme
 metadata cards alone are a fuzzy title search (12% recall@5), the wording of the card matters more
 than it should because this model's cosines sit in a 0.08-wide band, `e5-base` beats `e5-small` at
 every index size, `gpt-5.4-nano` beats `gpt-5-nano` on cost and honesty at identical retrieval, and
-the writing rate had to go from one batch at a time to eight. Still open in Phase 1: enrichment
-coverage (the number that dominates all the others), and `language` as its own unknown-aware field —
-deferred to the planner in Phase 2, because a hard language filter over mostly-unknown values would
-answer "sadece türkçe" with silence while the genre mapping answers it well today.
+the writing rate had to go from one batch at a time to eight. `language` is now its own field, filled from
+the cards — 29,982 tracks and 56 languages from the first 53k cards, with the region tag left doing
+its own job, since plenty of Turkish artists sing in English. A song with no language recorded
+matches no language rule, so "türkçe rap" is answered as Turkish-language hip hop where that is
+known and by the turkish family where it is not. What remains in Phase 1 is enrichment coverage,
+which dominates every other number measured.
 
 **Phase 3 details.** Pinned per analysis: preview provider and matched record, clip length, decode
 and sampling settings, CLAP checkpoint, DSP version, pipeline version, outcome. Outputs: CLAP

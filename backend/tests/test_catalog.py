@@ -73,3 +73,19 @@ def test_unknown_values_satisfy_no_rule(catalog):
     finally:
         catalog.year[0], catalog.pop_known[0], catalog.explicit_known[0] = year0, exp0, True
         catalog.popularity[0] = pop0
+
+
+def test_a_language_nobody_recorded_matches_no_language_rule(catalog):
+    """The language of the lyrics is not the region a song comes from, and most of the catalog has
+    neither. A song with no language recorded must not answer "only Turkish"."""
+    import numpy as np
+
+    saved = catalog.language.copy()
+    try:
+        catalog.language = np.array(["Turkish", "English", ""] * (catalog.size // 3 + 1), dtype=object)[: catalog.size]
+        turkish = catalog.filter_mask([{"feature": "language", "op": "=", "value": "Turkish"}])
+        assert turkish[0] and not turkish[1] and not turkish[2]
+        assert turkish.sum() == sum(1 for x in catalog.language if x == "Turkish")
+        assert not catalog.filter_mask([{"feature": "language", "op": "=", "value": "turkish"}])[2]  # "" is unknown
+    finally:
+        catalog.language = saved

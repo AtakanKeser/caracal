@@ -151,7 +151,7 @@ class Interpreter:
 
 # names a model reaches for that the catalog calls something else, and the unit it means them in
 ALIASES = {"duration": ("duration_ms", 1000.0), "length": ("duration_ms", 1000.0), "bpm": ("tempo", 1.0)}
-KNOWN_FEATURES = set(NUMERIC_FEATURES) | {"genre", "family", "artist", "explicit"}
+KNOWN_FEATURES = set(NUMERIC_FEATURES) | {"genre", "family", "artist", "explicit", "language"}
 
 
 def _families() -> set[str]:

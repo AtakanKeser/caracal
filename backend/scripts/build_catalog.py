@@ -489,6 +489,7 @@ KEEP_COLUMNS = [
     "duration_ms",
     "explicit",
     "explicit_known",
+    "language",
     "genres",
     *SIMILARITY_FEATURES,
     "key",
@@ -520,6 +521,7 @@ def load_base(csv: Path, genres_json: Path, stats: dict) -> pd.DataFrame:
     df["name"] = df["name"].astype(str).str.strip()
     df["explicit"] = df["explicit"].fillna(0).astype(int).astype(bool)
     df["explicit_known"] = True
+    df["language"] = ""  # nobody has said yet; the cards fill this in
     artist_to_genres, crawled = load_genre_map(genres_json, df)
     stats["genre_crawl_rows"] = crawled
     stats["genre_known_artists"] = len(artist_to_genres)
@@ -563,6 +565,7 @@ def load_extra(parquet: Path, genre_rows: pd.DataFrame | None, base: pd.DataFram
     x["primary_artist"] = x["artists"].map(lambda a: a[0] if a else "Unknown")
     x["explicit_known"] = x["explicit"].notna()  # 30% of this set never had the flag: unknown, not clean
     x["explicit"] = x["explicit"].fillna(0).astype(int).astype(bool)
+    x["language"] = ""
     x["year"] = 0
     x["known"] = False
     x["popularity"] = 0
@@ -623,11 +626,36 @@ def load_new_releases(path: Path, stats: dict) -> pd.DataFrame | None:
     df["known"] = df["year"].gt(0) & df["genres"].map(len).gt(0)
     df["has_features"] = False
     df["explicit_known"] = True
+    df["language"] = ""
     for col in SIMILARITY_FEATURES:
         df[col] = np.nan
     df["key"] = -1
     df["mode"] = -1
     return df[KEEP_COLUMNS]
+
+
+def apply_card_languages(df: pd.DataFrame, db: Path, stats: dict) -> pd.DataFrame:
+    """The language of the lyrics, from the cards a model wrote (enrich_cards.py).
+
+    Nowhere else in the catalog knows it: a region tag is about where music comes from, and plenty
+    of Turkish artists sing in English. Only cards the writer stood behind are used, and "Unknown"
+    stays unknown rather than becoming a value a filter could match.
+    """
+    if not db.exists():
+        return df
+    with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as conn:
+        try:
+            cards = pd.read_sql_query("SELECT track_id, language, confidence FROM track_cards", conn)
+        except pd.errors.DatabaseError:
+            return df
+    cards = cards[(cards["confidence"] != "low") & cards["language"].notna()]
+    known = cards[~cards["language"].str.strip().str.lower().isin(["", "unknown"])]
+    lookup = known.drop_duplicates("track_id").set_index("track_id")["language"].str.strip().str.title()
+    filled = df["id"].map(lookup)
+    df.loc[filled.notna(), "language"] = filled[filled.notna()]
+    stats["languages_from_cards"] = int(filled.notna().sum())
+    stats["language_values"] = int(filled.dropna().nunique())
+    return df
 
 
 def apply_track_facts(df: pd.DataFrame, db: Path, stats: dict) -> pd.DataFrame:
@@ -713,6 +741,7 @@ def main() -> int:
         print(f"  {len(fresh)} current chart songs from {args.new_releases.name}")
     df = pd.concat(frames, ignore_index=True)
     df = apply_track_facts(df, args.db, stats)
+    df = apply_card_languages(df, args.db, stats)
     print(f"  {len(df)} rows before de-duplication ({time.time() - t0:.0f}s)")
 
     # de-duplicate remasters / re-releases / the same song from several sources: keep the row with
@@ -765,6 +794,7 @@ def main() -> int:
             "duration_ms": df["duration_ms"].astype("int32"),
             "explicit": df["explicit"].astype(bool),
             "explicit_known": df["explicit_known"].astype(bool),
+            "language": df["language"].fillna("").astype(str),
             "genres": df["genres"].map(lambda g: SEP.join(g)),
             "family_bits": bits,
             "region": region.astype(str),
