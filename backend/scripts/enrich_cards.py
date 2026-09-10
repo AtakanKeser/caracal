@@ -50,7 +50,7 @@ BATCH = 16
 # burn through every remaining batch printing the same error
 GIVE_UP_AFTER = 20
 # $ per million tokens, from the provider's pricing page on 2026-09-09; used only to report a cost
-PRICES = {"gpt-5.4-nano": (0.20, 1.25), "gpt-5-nano": (0.05, 0.40), "gpt-4.1-nano": (0.10, 0.40)}
+PRICES = {"gpt-5.4-nano": (0.20, 1.25), "gpt-5.4-mini": (0.75, 4.50), "gpt-5-nano": (0.05, 0.40), "gpt-4.1-nano": (0.10, 0.40)}
 
 SYSTEM = """You write short knowledge cards for songs so a music app can match listener requests to them.
 
@@ -95,6 +95,22 @@ def suite_track_ids(df: pd.DataFrame) -> list[str]:
         hit = df.loc[mask].sort_values("popularity", ascending=False).head(3)
         ids += list(hit["id"])
     return ids
+
+
+def unknown_to(session, df: pd.DataFrame, model: str, min_popularity: int) -> list[str]:
+    """The songs `model` said it did not know, best known first.
+
+    A "low" card is an honest answer, not a failure, but it is an answer about a model as much as
+    about a song: gpt-5.4-nano calls M83's "Midnight City" unknown, and a larger writer does not.
+    Asking a better model only about those is where the money buys the most coverage per song.
+    """
+    low = {
+        t for (t,) in session.execute(select(TrackCard.track_id).where(TrackCard.model == model, TrackCard.confidence == "low"))
+    }
+    pool = df[df["id"].isin(low)]
+    if min_popularity:
+        pool = pool[pool["popularity"] >= min_popularity]
+    return list(pool.sort_values("popularity", ascending=False)["id"])
 
 
 def priority_ids(session, df: pd.DataFrame) -> list[str]:
@@ -290,6 +306,8 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=500, help="how many tracks to card in this run")
     ap.add_argument("--include-suite", action="store_true", help="cover the ask suite's expected songs first")
     ap.add_argument("--obscure", type=int, default=0, help="add N little-known tracks: does the model admit it?")
+    ap.add_argument("--redo-low", default="", help="ask only about the songs THIS model said it did not know")
+    ap.add_argument("--min-popularity", type=int, default=0, help="with --redo-low: skip songs less popular than this")
     ap.add_argument("--workers", type=int, default=8, help="requests in flight at once (the live path)")
     ap.add_argument("--batch", action="store_true", help="send the work to the Batch API: half price, within a day")
     ap.add_argument("--collect", action="store_true", help="write the cards from batches that have finished")
@@ -319,7 +337,12 @@ def main() -> int:
     if args.obscure:
         quiet = df[df["popularity"] <= df["popularity"].median()]
         wanted += list(quiet.sample(min(args.obscure, len(quiet)), random_state=7)["id"])
-    wanted += priority_ids(session, df)
+    if args.redo_low:
+        # only the gaps the other model left: the usual priority order would spend the run on songs
+        # that already have a card
+        wanted += unknown_to(session, df, args.redo_low, args.min_popularity)
+    else:
+        wanted += priority_ids(session, df)
     todo, seen = [], set(done)
     for tid in wanted:
         if tid not in seen:
