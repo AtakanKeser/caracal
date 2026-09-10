@@ -38,7 +38,10 @@ CLAP = "laion/clap-htsat-unfused"  # Apache 2.0; the MTG models are CC BY-NC-SA 
 SAMPLE_RATE = 48_000  # what CLAP expects
 DSP_VERSION = 1
 PIPELINE = f"clap1-dsp{DSP_VERSION}"  # bump either and old rows stop matching, which is the point
-GIVE_UP_AFTER = 25  # consecutive failures that mean the provider, not the song
+# Consecutive provider refusals that mean the provider is down rather than the song being obscure.
+# A song with no clip anywhere is an ordinary outcome — over a quarter of a million songs there will
+# be long stretches of them — so it does not count towards this.
+GIVE_UP_AFTER = 40
 
 
 def decode(raw: bytes) -> np.ndarray:
@@ -247,7 +250,7 @@ def main() -> int:
                     continue
                 if measured is None:
                     session.merge(TrackAudio(track_id=tid, pipeline=PIPELINE, ok=False, note=note))
-                    failed, streak = failed + 1, streak + 1
+                    failed += 1  # no clip exists: written down, and not a sign the provider is down
                     continue
                 session.merge(TrackAudio(track_id=tid, pipeline=PIPELINE, ok=True, **measured))
                 done, streak = done + 1, 0

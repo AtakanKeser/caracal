@@ -62,5 +62,9 @@ def load(session: Session, key: str) -> Intent | None:
 
 
 def store(session: Session, key: str, intent: Intent) -> None:
-    session.merge(IntentCache(key=key, intent=intent.model_dump(mode="json"), hits=0, last_hit_at=utcnow()))
+    # `unsupported` is left out of the model-facing serialisation on purpose — the model never
+    # writes it — but it is part of what was understood, and the listener who asks the same thing
+    # tomorrow deserves the same admission that a condition could not be applied.
+    payload = intent.model_dump(mode="json") | {"unsupported": list(intent.unsupported)}
+    session.merge(IntentCache(key=key, intent=payload, hits=0, last_hit_at=utcnow()))
     session.commit()

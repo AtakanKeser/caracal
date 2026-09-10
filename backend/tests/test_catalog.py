@@ -83,9 +83,11 @@ def test_a_language_nobody_recorded_matches_no_language_rule(catalog):
     saved = catalog.language.copy()
     try:
         catalog.language = np.array(["Turkish", "English", ""] * (catalog.size // 3 + 1), dtype=object)[: catalog.size]
+        catalog.index_languages()
         turkish = catalog.filter_mask([{"feature": "language", "op": "=", "value": "Turkish"}])
         assert turkish[0] and not turkish[1] and not turkish[2]
         assert turkish.sum() == sum(1 for x in catalog.language if x == "Turkish")
         assert not catalog.filter_mask([{"feature": "language", "op": "=", "value": "turkish"}])[2]  # "" is unknown
     finally:
         catalog.language = saved
+        catalog.index_languages()

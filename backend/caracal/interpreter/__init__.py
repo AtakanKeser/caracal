@@ -169,10 +169,19 @@ def _sanitise(intent: Intent) -> Intent:
     A filter over a feature the catalog does not have used to be dropped without a word, so
     "4 dakikadan uzun olmasın" came back as `duration <= 240` and simply did not happen. Names the
     catalog knows under another name are translated; anything left is recorded so the answer can
-    admit it rather than pretend.
+    admit it rather than pretend. Exclusions go through the same check: left unchecked, "no sad
+    ones" over a feature we do not have negated a rule that matched everything and emptied the
+    catalog.
     """
+    intent.filters = _apply_to(intent.filters, intent)
+    intent.exclude = _apply_to(intent.exclude, intent)
+    intent.limit = max(1, min(int(intent.limit or 8), 20))
+    return intent
+
+
+def _apply_to(filters: list[Filter], intent: Intent) -> list[Filter]:
     cleaned: list[Filter] = []
-    for f in intent.filters:
+    for f in filters:
         feat = f.feature.lower().strip()
         if feat in ALIASES:
             feat, scale = ALIASES[feat]
@@ -197,9 +206,7 @@ def _sanitise(intent: Intent) -> Intent:
             f.value = [lo, hi]
         f.feature = feat
         cleaned.append(f)
-    intent.filters = cleaned
-    intent.limit = max(1, min(int(intent.limit or 8), 20))
-    return intent
+    return cleaned
 
 
 __all__ = ["Interpreter", "Intent", "Filter", "RulesInterpreter"]

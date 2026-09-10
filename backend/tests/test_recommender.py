@@ -156,3 +156,30 @@ def test_the_songs_a_request_named_lead_the_queue(catalog):
     # and what sounds like them comes with: the rest of the queue is not the cold-start queue
     plain = {r.track.id for r in build_queue(catalog, TasteProfile(), size=6, seed=3).items}
     assert {r.track.id for r in q.items} != plain
+
+
+def test_keeping_an_artist_out_is_not_asking_for_one(catalog):
+    """Asking *for* an artist lifts the one-track-per-artist rule; asking to keep one *out* does not.
+    "rock ama Queen olmasın" was coming back with the limit lifted, so one remaining artist could
+    take the whole queue."""
+    excluded = catalog.track_at(0).primary_artist
+    rock = {"feature": "genre", "op": "=", "value": "rock"}
+    keep_out = [rock, {"feature": "artist", "op": "=", "value": excluded, "exclude": True}]
+    ask_for = [rock, {"feature": "artist", "op": "=", "value": excluded}]
+
+    q = build_queue(catalog, TasteProfile(), keep_out, size=4, seed=0)
+    artists = [r.track.primary_artist for r in q.items]
+    assert excluded not in artists
+    assert len(set(artists)) > 1  # the limit still spreads the queue over what is left
+    assert max(artists.count(a) for a in artists) <= 2  # the narrow-pool allowance, not the whole queue
+
+    # the inclusive form still does lift it, which is the behaviour worth keeping
+    asked = build_queue(catalog, TasteProfile(), ask_for, size=4, seed=0)
+    assert {r.track.primary_artist for r in asked.items} == {excluded}
+
+
+def test_a_year_the_model_got_wrong_does_not_break_the_label():
+    """A label is not worth failing a request over."""
+    assert describe_filters([{"feature": "year", "op": "between", "value": [1990]}]) == "[1990]"
+    assert describe_filters([{"feature": "year", "op": "=", "value": "the 90s"}]) == "the 90s"
+    assert describe_filters([{"feature": "year", "op": "=", "value": 1994}]) == "1994"

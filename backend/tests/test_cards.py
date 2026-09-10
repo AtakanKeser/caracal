@@ -174,3 +174,51 @@ def test_a_queue_built_from_named_songs_says_so(app_client, catalog):
     first = catalog.track_at(4)
     assert seed_label(catalog, profile) == f"{first.name} · {first.primary_artist} and 1 more"
     assert app_client.post(f"/profiles/{pid}/queue", json={"size": 3, "exclude_ids": []}).json()["label"].startswith(first.name)
+
+
+def test_the_shortlist_comes_back_in_order(catalog, monkeypatch):
+    """argpartition promises membership, not order. With a thousand kept and two hundred read, an
+    unsorted answer hands the reader two hundred arbitrary cards instead of the two hundred best."""
+    import numpy as np
+
+    rng = np.random.default_rng(0)
+    n = 500
+    vectors = rng.normal(size=(n, 8)).astype("float16")
+    index = _index(vectors, np.arange(n), np.arange(n), monkeypatch, query=tuple(rng.normal(size=8)))
+
+    hits = index.search("anything", keep=100)
+    scores = [score for _, score in hits]
+    assert scores == sorted(scores, reverse=True)
+    assert scores[0] == 1.0 and scores[-1] == 0.0
+
+
+def test_clearing_the_steering_clears_all_of_it(app_client, catalog):
+    """Five fields steer a queue. Clearing one left the reranker's picks — the largest single term
+    in the score — driving the queue the listener had just dismissed."""
+    from sqlalchemy import select
+
+    from caracal.db import Profile, get_session
+    from caracal.routers.profiles import clear_steering
+
+    pid = app_client.post("/profiles", json={"name": "Steered"}).json()["id"]
+    session = next(get_session())
+    profile = session.execute(select(Profile).where(Profile.id == pid)).scalar_one()
+    profile.active_filters = [{"feature": "genre", "op": "=", "value": "jazz"}]
+    profile.active_label = "jazz"
+    profile.active_text = {"query": "q", "ids": [catalog.ids[1]], "scores": [1.0]}
+    profile.active_seeds = [catalog.ids[2]]
+    profile.active_picks = [catalog.ids[3]]
+    session.commit()
+
+    app_client.post(f"/profiles/{pid}/command", json={"message": "reset"})
+    session.expire_all()
+    profile = session.execute(select(Profile).where(Profile.id == pid)).scalar_one()
+    assert (profile.active_filters, profile.active_label, profile.active_text) == (None, None, None)
+    assert (profile.active_seeds, profile.active_picks) == (None, None)
+
+    profile.active_picks = [catalog.ids[3]]
+    session.commit()
+    app_client.delete(f"/profiles/{pid}/filters")  # the "clear" button takes the same path
+    session.expire_all()
+    assert session.execute(select(Profile.active_picks).where(Profile.id == pid)).scalar_one() is None
+    clear_steering(profile)  # and it is safe to call twice

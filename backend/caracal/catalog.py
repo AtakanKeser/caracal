@@ -25,6 +25,26 @@ SEP = "\x1f"
 
 # words users type -> catalog family names (see scripts/build_catalog.py FAMILY_PATTERNS)
 FAMILY_ALIASES: dict[str, str] = {
+    # Turkish names for the same music. Without these a genre the listener plainly named — "klasik
+    # müzik aç" — is read as a genre the model guessed, demoted to a lean, and a hip-hop listener
+    # asking for classical gets eight hip-hop tracks. The table is the one place both the rule
+    # parser and the soft/hard decision read, so one entry fixes both.
+    "caz": "jazz",
+    "klasik": "classical",
+    "klasik muzik": "classical",
+    "senfoni": "classical",
+    "senfonik": "classical",
+    "elektronik": "electronic",
+    "halk": "folk / acoustic",
+    "halk muzigi": "folk / acoustic",
+    "turku": "folk / acoustic",
+    "turkuler": "folk / acoustic",
+    "yerli": "turkish",
+    "film muzigi": "soundtrack",
+    "film muzikleri": "soundtrack",
+    "oyun havasi": "turkish",
+    "drum and bass": "electronic",
+    "dnb": "electronic",
     "rap": "hip hop",
     "hiphop": "hip hop",
     "hip-hop": "hip hop",
@@ -194,6 +214,9 @@ class Catalog:
         self.language: np.ndarray = (
             self.df["language"].fillna("").to_numpy() if "language" in self.df.columns else np.full(n, "", dtype=object)
         )
+        self._nothing: np.ndarray = np.zeros(n, dtype=bool)
+        self.language_masks: dict[str, np.ndarray] = {}
+        self.index_languages()
         self.explicit_known: np.ndarray = (
             self.df["explicit_known"].to_numpy(dtype=bool) if "explicit_known" in self.df.columns else np.ones(n, dtype=bool)
         )
@@ -373,12 +396,25 @@ class Catalog:
             self._genre_cache[w] = cached
         return cached
 
+    def index_languages(self) -> None:
+        """One mask per language, built once from `self.language`.
+
+        The same comparison done row by row cost nine tenths of a second over 2.19M tracks. A
+        language nobody recorded still matches no rule, because the blank never becomes a key.
+        """
+        folded = np.array([fold(str(x)) for x in self.language], dtype=object)
+        self.language_masks = {name: folded == name for name in {x for x in folded.tolist() if x}}
+
     def filter_mask(self, filters: list[dict[str, Any]]) -> np.ndarray:
         """Apply a list of {feature, op, value} rules and return a boolean mask."""
         mask = np.ones(self.size, dtype=bool)
         for rule in filters:
             if rule.get("exclude"):  # "rock but no metal": the rule says what must not be there
-                mask &= ~self.filter_mask([{k: v for k, v in rule.items() if k != "exclude"}])
+                keep_out = self.filter_mask([{k: v for k, v in rule.items() if k != "exclude"}])
+                # a rule the catalog could not apply matches everything, and negating that empties
+                # the catalog and then blames the listener's request for the silence
+                if not keep_out.all():
+                    mask &= ~keep_out
                 continue
             f = str(rule.get("feature", "")).lower()
             op = str(rule.get("op", "="))
@@ -388,8 +424,7 @@ class Catalog:
             elif f == "artist":
                 mask &= self.artist_mask(str(val))
             elif f == "language":
-                want = fold(str(val))
-                mask &= np.array([fold(str(x)) == want for x in self.language], dtype=bool)
+                mask &= self.language_masks.get(fold(str(val)), self._nothing)
             elif f == "explicit":
                 mask &= (self.explicit == bool(val)) & self.explicit_known
             elif f in NUMERIC_FEATURES:

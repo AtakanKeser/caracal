@@ -566,6 +566,44 @@ is the only one of the three worth quoting.
 Cost of the full pass at the measured 2.5 songs a second: **31.8 hours** for the working set, with
 the lookups serial and the listening eight at a time.
 
+## What an independent audit found, 2026-09-10
+
+Ten commits and two thousand lines had been written overnight by one author with no review, so six
+reviewers went over them independently — the request path, the offline scripts, the measurements,
+data handling, resources, and the design rules in this document. Every finding then went to three
+refuters, each told to default to "refuted", one reading the code, one arguing the behaviour was
+intended, one trying to reproduce the failure. Sixteen of sixty-one survived two of three.
+
+The one that mattered most: **a genre named in Turkish was being demoted to a preference.** The test
+for "did the listener name this genre?" reads an English-and-loanword alias table, so "klasik müzik
+aç" and "biraz caz dinleyelim" looked like genres the model had invented. Demoted, they lose to the
+listener's own taste — a hip-hop listener asking for classical got eight hip-hop tracks, labelled
+with a description rather than "classical", with nothing in the answer saying the genre had stopped
+being a condition. The app's first audience is Turkish. Fixed by widening the one table both the
+rule parser and the soft/hard test already read; verified after: eight of eight classical, and
+"biraz caz" returns jazz-rap.
+
+The rest, in the order they would bite:
+
+| what | where it went wrong |
+|---|---|
+| An exclusion over a feature the catalog has no column for emptied the catalog | `_sanitise` checked `filters` and never `exclude`, and negating a rule that matched everything leaves nothing. The reply then blamed the request: "nothing in the catalog matches all of that", for a catalog full of rock |
+| The reranker's "best two hundred" were two hundred arbitrary cards | `np.argpartition` promises membership, not order, and nothing sorted afterwards. Simulated at scale, 67 of the true top 200 were in the 200 handed over — the reranker was reading a random sample of ranks 1–1000, and its own calibration was measured on a shortlist it never received |
+| A malformed year crashed the request | `describe_filters` trusted the value; a one-ended `between` or a year written as words raised out of the endpoint |
+| A cache hit dropped "I have no way to filter by X" | the field is excluded from the model-facing serialisation, so it was never stored — every later listener asking the same thing got silence instead of the admission, for ninety days |
+| `reset` left the reranker's picks steering the queue | five fields steer a queue and the reset cleared four; the picks carry the largest single term in the score, so "back to your own taste" returned the request just dismissed. The clear button cleared two of the five |
+| Excluding an artist switched off one-track-per-artist | "rock ama Nirvana olmasın" came back as four songs by Queen |
+| A `language` filter was a 0.9 s Python loop over 2.19M rows | measured at 913 ms against 0.6 ms for a genre; now a mask built once at load, 0.7 ms |
+
+Two more were real and deliberately left: the reranker has no implementation on the Anthropic
+provider (unreachable in this configuration, now guarded so it fails loudly rather than quietly),
+and a YouTube key could reach a log line in a file this work never touched.
+
+Forty-five of the sixty-one findings did not survive, and the refutations were as useful as the
+findings: one reviewer's "the parser is not deterministic" was already fixed, another's alarm about
+GIL stalls turned out to measure a spin loop rather than a stall, and a third's claim about provider
+selection rested on a config that does not exist here.
+
 ## Recommendation outcomes
 
 `uv run --directory backend python scripts/metrics.py --days 14`: impressions from the

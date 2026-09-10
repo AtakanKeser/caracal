@@ -274,10 +274,23 @@ def history(
     return out
 
 
-@router.delete("/{profile_id}/filters", response_model=ProfileOut)
-def clear_filters(profile: Profile = ProfileDep, session: Session = SessionDep):
+def clear_steering(profile: Profile) -> None:
+    """Forget the request that was steering the queue — all of it.
+
+    Five fields steer a queue, and clearing one leaves the other four in charge: the button that
+    says "clear" was leaving the card matches, the seeds and the reranker's picks — the largest
+    single term in the score — still driving the queue the listener had just dismissed.
+    """
     profile.active_filters = None
     profile.active_label = None
+    profile.active_text = None
+    profile.active_seeds = None
+    profile.active_picks = None
+
+
+@router.delete("/{profile_id}/filters", response_model=ProfileOut)
+def clear_filters(profile: Profile = ProfileDep, session: Session = SessionDep):
+    clear_steering(profile)
     session.commit()
     return profile_out(profile, session)
 

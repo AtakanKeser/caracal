@@ -481,8 +481,10 @@ def build_queue(
     pool_size = int(mask.sum())
     if pool_size == 0:
         return QueueResult([], applied, relaxed, 0, dropped)
-    if any(str(f.get("feature")) == "artist" for f in applied):
-        max_per_artist = size  # the listener asked for this artist: one-per-artist would defeat the request
+    if any(str(f.get("feature")) == "artist" and not f.get("exclude") for f in applied):
+        # asking *for* an artist lifts the one-per-artist rule; asking to keep one *out* does not,
+        # or "rock ama Nirvana olmasın" comes back as four songs by Queen
+        max_per_artist = size
     elif pool_size <= size * 20:
         distinct = int(np.unique(catalog.artist_codes[mask]).size)
         if distinct < size:  # a narrow request: fill the queue rather than stop at one track per artist
@@ -675,7 +677,10 @@ def describe_filters(filters: list[dict[str, Any]]) -> str:
         elif feat == "year" and op == "between" and isinstance(val, list) and len(val) == 2:
             parts.append(f"{int(val[0])}–{int(val[1])}" if int(val[0]) != int(val[1]) else f"{int(val[0])}")
         elif feat == "year":
-            parts.append(f"{int(float(val))}" if val is not None else "year")
+            try:
+                parts.append(f"{int(float(val))}")
+            except (TypeError, ValueError):  # a label is not worth failing a request over
+                parts.append(str(val) if val is not None else "year")
         elif feat == "explicit":
             parts.append("clean" if not val else "explicit")
         elif (feat, direction) in FILTER_WORDS:

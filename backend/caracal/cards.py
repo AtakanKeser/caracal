@@ -89,6 +89,10 @@ class CardIndex:
         sims = self._similarities(self._encode(query))
         keep = min(keep, len(sims))
         top = np.argpartition(-sims, keep - 1)[:keep]
+        # argpartition promises membership, not order. Without this the reranker's "best two hundred"
+        # was two hundred arbitrary cards out of the thousand kept — a third of the true top two
+        # hundred — and the shortlist it was calibrated on was not the shortlist it received.
+        top = top[np.argsort(-sims[top])]
         best, worst = float(sims[top].max()), float(sims[top].min())
         span = max(best - worst, 1e-6)
         return [(int(self.rows[self.searchable[i]]), (float(sims[i]) - worst) / span) for i in top]

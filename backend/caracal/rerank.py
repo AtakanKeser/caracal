@@ -54,7 +54,9 @@ def shortlist_text(catalog: Catalog, rows: list[int], cards: dict[str, str]) -> 
 
 def pick(llm, description: str, catalog: Catalog, rows: list[int], cards: dict[str, str]) -> list[str]:
     """The ids worth leading with, best first. An empty list means the shortlist held no good answer."""
-    if not rows or llm is None:
+    if not rows or llm is None or not hasattr(llm, "choose"):
+        # only the OpenAI provider can be asked a one-off question today. Without this the day an
+        # Anthropic key is configured the reranker would go quiet behind a log line nobody reads.
         return []
     listing = shortlist_text(catalog, rows, cards)
     try:

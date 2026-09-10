@@ -187,3 +187,37 @@ def test_a_language_is_not_a_performer(catalog):
         )
     )
     assert [(f.feature, f.value) for f in intent.filters] == [("genre", "turkish"), ("artist", "Tarkan")]
+
+
+def test_an_exclusion_the_catalog_cannot_check_is_named_not_applied(catalog):
+    """An exclusion is a condition too. "no sad ones" over a feature the catalog does not have was
+    negating a rule that matched everything, which emptied the catalog and then blamed the request."""
+    from caracal.interpreter import _sanitise
+    from caracal.interpreter.schema import Filter, Intent
+
+    intent = _sanitise(
+        Intent(
+            kind="recommend",
+            filters=[Filter(feature="genre", op="=", value="rock")],
+            exclude=[Filter(feature="mood_colour", op="=", value="sad")],
+        )
+    )
+    assert [f.feature for f in intent.exclude] == []
+    assert intent.unsupported == ["mood_colour"]
+
+    # and even if one slips through, the catalog refuses to read "matched nothing" as "exclude all"
+    everything = catalog.filter_mask([{"feature": "mood_colour", "op": "=", "value": "sad", "exclude": True}])
+    assert everything.all()
+
+
+def test_turkish_genre_words_are_the_genres_they_name():
+    from caracal.catalog import FAMILY_ALIASES, fold
+
+    for word, family in [
+        ("caz", "jazz"),
+        ("klasik", "classical"),
+        ("elektronik", "electronic"),
+        ("türkü", "folk / acoustic"),
+        ("film müziği", "soundtrack"),
+    ]:
+        assert FAMILY_ALIASES[fold(word)] == family, word

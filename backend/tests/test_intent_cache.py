@@ -159,3 +159,20 @@ def test_the_conversation_reaches_back_past_the_current_request(app_client, llm)
     _command(app_client, pid, "reset")
     _command(app_client, pid, "aynısı olsun")
     assert "Earlier requests" not in llm.contexts[-1]  # a reset clears the conversation too
+
+
+def test_the_admission_survives_the_cache(app_client, llm):
+    """ "I have no way to filter by X" is part of what was understood. It was being left out of the
+    stored intent, so the second listener to ask the same thing was told nothing."""
+    from caracal.interpreter.schema import Filter
+
+    llm.interpret = lambda text, context="": Intent(
+        kind="recommend", filters=[Filter(feature="mood_colour", op="=", value="blue")], reply="Rock."
+    )
+    pid = _profile(app_client, "Admission")
+    first = _command(app_client, pid, "songs in a blue mood colour")
+    assert "no way to filter by mood_colour" in first["reply"]
+
+    second = _command(app_client, _profile(app_client, "Second"), "songs in a blue mood colour")
+    assert second["provider"] == "cache"
+    assert "no way to filter by mood_colour" in second["reply"]

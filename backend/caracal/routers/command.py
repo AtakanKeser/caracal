@@ -21,7 +21,7 @@ from caracal.interpreter.rules import references_earlier
 from caracal.interpreter.schema import Intent
 from caracal.recommender import describe_filters
 from caracal.rerank import SHORTLIST, pick
-from caracal.routers.profiles import charge_llm_use, llm_budget_left, make_queue, record_queue
+from caracal.routers.profiles import charge_llm_use, clear_steering, llm_budget_left, make_queue, record_queue
 from caracal.schemas import CommandIn, CommandOut, IntentOut, QueueItemOut, QueueOut, TrackOut
 
 log = logging.getLogger(__name__)
@@ -95,10 +95,7 @@ def command(
         return CommandOut(intent=out)
 
     if intent.kind == "reset":
-        profile.active_filters = None
-        profile.active_label = None
-        profile.active_text = None
-        profile.active_seeds = None
+        clear_steering(profile)
         profile.recent_requests = None
         session.commit()
         return CommandOut(intent=out, queue=make_queue(catalog, session, profile, size))
