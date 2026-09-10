@@ -25,7 +25,7 @@ import { useVolume } from './hooks/useVolume'
 import { useYouTubePlayer } from './hooks/useYouTubePlayer'
 import { APP_NAME } from './lib/constants'
 import { detectCountry } from './lib/locale'
-import { mediaKindFor, playerFor, sourceFor, type Media, type PlayerControls } from './lib/playback'
+import { mediaKindFor, playerFor, sourceFor, type Media, type PlaybackMode, type PlayerControls } from './lib/playback'
 import { toast } from './lib/toast'
 import { volumeStore } from './lib/volume'
 import type { CommandResponse, ControlAction, OnboardingRequest, Profile } from './types'
@@ -33,6 +33,8 @@ import { UNPLAYABLE_ERROR_CODES } from './youtube'
 
 /** iTunes storefront for previews, from the browser language. */
 const COUNTRY = detectCountry()
+/** Songs the embed refused in a row before the app stops trying and goes back to previews. */
+const REFUSALS_BEFORE_PREVIEW = 3
 
 type HealthStatus = 'checking' | 'ok' | 'offline'
 
@@ -121,10 +123,30 @@ export default function App() {
     queueRef.current?.skipUnplayable(message)
   }, [])
 
+  // Songs in a row the embed would not play. A browser that refuses every video would otherwise
+  // send the queue skipping through the whole catalog in silence.
+  const refusedRef = useRef({ track: '', songs: 0 })
+  const setModeRef = useRef<(mode: PlaybackMode) => void>(() => {})
+
   /** The YouTube embed reported an error code. */
   const handleVideoError = useCallback((code: number) => {
-    if (UNPLAYABLE_ERROR_CODES.has(code)) void queueRef.current?.reportUnplayable()
-    else toast.error(`YouTube player error (${code})`)
+    if (!UNPLAYABLE_ERROR_CODES.has(code)) {
+      toast.error(`YouTube player error (${code})`)
+      return
+    }
+    const trackId = queueRef.current?.current?.track.id ?? ''
+    const refused = refusedRef.current
+    if (refused.track !== trackId) {
+      refused.track = trackId
+      refused.songs += 1
+    }
+    if (refused.songs >= REFUSALS_BEFORE_PREVIEW) {
+      refused.songs = 0
+      toast.info('YouTube will not play videos in this browser — back to previews')
+      setModeRef.current('preview')
+      return
+    }
+    void queueRef.current?.reportUnplayable()
   }, [])
 
   const apple = useAppleMusicPlayer({ onEnded: handleEnded, onError: handleMediaError, onStalled: handleStalled })
@@ -139,6 +161,7 @@ export default function App() {
   useEffect(() => {
     modeRef.current = mode
     appleConnectedRef.current = appleConnected
+    setModeRef.current = setMode
   })
   const sourceForMedia = useCallback(
     (media: Media | null) => sourceFor(playerFor(modeRef.current, appleConnectedRef.current, media)),
@@ -208,9 +231,12 @@ export default function App() {
     }
   }, [media, activePlayerKind, loadClip, stopClip, loadVideo, stopVideo, loadSong, stopSong])
 
-  // Log a play once the active player actually starts.
+  // Log a play once the active player actually starts. A video that plays also clears the run of
+  // refusals: whatever the embed disliked, it was not this browser.
   useEffect(() => {
-    if (activeState === 'playing') onPlaybackStarted()
+    if (activeState !== 'playing') return
+    refusedRef.current = { track: '', songs: 0 }
+    onPlaybackStarted()
   }, [activeState, onPlaybackStarted])
 
   // A listener who chose Apple Music last time: reconnect quietly, fall back to previews if that fails.

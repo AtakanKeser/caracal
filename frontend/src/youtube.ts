@@ -34,9 +34,18 @@ export interface YTPlayerOptions {
   width?: string | number
   height?: string | number
   videoId?: string
+  /** Which YouTube domain serves the embed; see EMBED_HOSTS. */
+  host?: string
   playerVars?: YTPlayerVars
   events?: YTPlayerEvents
 }
+
+/**
+ * The two domains the same player is served from. The second stores nothing until a video is
+ * actually played, which is what a browser blocking third-party cookies wants; the embed refuses
+ * videos with "error 152" in some of those browsers, and the same video plays from there.
+ */
+export const EMBED_HOSTS = ['https://www.youtube.com', 'https://www.youtube-nocookie.com'] as const
 
 export interface YTPlayer {
   loadVideoById(videoId: string): void
@@ -96,8 +105,13 @@ export function toPlayerState(code: number): PlayerState {
   }
 }
 
-/** Error codes for which the embed refused the video; the client should ask for an alternative. */
-export const UNPLAYABLE_ERROR_CODES: ReadonlySet<number> = new Set([2, 5, 100, 101, 150])
+/**
+ * Error codes for which the embed refused this particular video; the client should ask for an
+ * alternative. 150 and 152 are both "the owner will not have it played here", 101 its older
+ * spelling, 100 a video that is gone, 2 and 5 a video id the player would not take at all.
+ * Not 153, which is about where the page is served from rather than about the video.
+ */
+export const UNPLAYABLE_ERROR_CODES: ReadonlySet<number> = new Set([2, 5, 100, 101, 150, 152])
 
 const API_SRC = 'https://www.youtube.com/iframe_api'
 

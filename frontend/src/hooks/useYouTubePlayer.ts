@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import type { PlayerControls } from '../lib/playback'
 import { volumeStore } from '../lib/volume'
-import { loadYouTubeApi, toPlayerState, type PlayerState, type YTPlayer } from '../youtube'
+import { EMBED_HOSTS, loadYouTubeApi, toPlayerState, UNPLAYABLE_ERROR_CODES, type PlayerState, type YTPlayer } from '../youtube'
 import { useVolume } from './useVolume'
 
 export interface YouTubePlayerOptions {
@@ -60,6 +60,8 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
   const playerRef = useRef<YTPlayer | null>(null)
   const optionsRef = useRef(options)
   const pendingVideoRef = useRef<string | null>(null)
+  const playingVideoRef = useRef<string | null>(null)
+  const hostRef = useRef(0)
   const { volume, muted } = useVolume()
   const levelRef = useRef({ volume, muted })
   const stateRef = useRef<PlayerState>('unstarted')
@@ -81,6 +83,8 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
   // without one loads youtube.com/embed/, which paints "this video is unavailable" behind
   // everything until a video arrives — so the player waits for a video instead.
   const [seed, setSeed] = useState<string | null>(null)
+  // Which of EMBED_HOSTS serves the embed. A refusal moves to the next one once and stays there.
+  const [hostIndex, setHostIndex] = useState(0)
 
   useEffect(() => {
     optionsRef.current = options
@@ -99,6 +103,8 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
     if (!enabled || !seed) return
     const container = containerRef.current
     if (!container) return
+    // After a host switch the player is rebuilt around whatever was playing, not the first song.
+    const startAt = pendingVideoRef.current ?? seed
 
     let cancelled = false
     let player: YTPlayer | null = null
@@ -116,7 +122,8 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
         player = new YT.Player(host, {
           width: '100%',
           height: '100%',
-          videoId: seed,
+          videoId: startAt,
+          host: EMBED_HOSTS[hostIndex],
           playerVars: { ...PLAYER_VARS, origin: window.location.origin },
           events: {
             onReady: (event) => {
@@ -129,9 +136,12 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
               // A video queued while the API was still loading replaces the seed.
               const pending = pendingVideoRef.current
               pendingVideoRef.current = null
+              playingVideoRef.current = startAt
               loadedAtRef.current = Date.now()
-              if (pending && pending !== seed) event.target.loadVideoById(pending)
-              else event.target.playVideo()
+              if (pending && pending !== startAt) {
+                playingVideoRef.current = pending
+                event.target.loadVideoById(pending)
+              } else event.target.playVideo()
             },
             onStateChange: (event) => {
               if (cancelled) return
@@ -150,6 +160,14 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
               loadedAtRef.current = null
               mutedAtRef.current = null
               setBlocked(false)
+              // Before believing the video is at fault, serve the same one from the other domain.
+              const again = playingVideoRef.current
+              if (UNPLAYABLE_ERROR_CODES.has(event.data) && hostRef.current === 0 && again) {
+                hostRef.current = 1
+                pendingVideoRef.current = again
+                setHostIndex(1)
+                return
+              }
               optionsRef.current.onError?.(event.data)
             },
           },
@@ -177,7 +195,7 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
       }
       host.remove()
     }
-  }, [enabled, seed])
+  }, [enabled, seed, hostIndex])
 
   /** Give the sound back at the first touch of the page, then keep playing. */
   const unsilence = useCallback(() => {
@@ -296,6 +314,7 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
     if (player) {
       loadedAtRef.current = Date.now()
       mutedAtRef.current = null
+      playingVideoRef.current = videoId
       player.loadVideoById(videoId)
       return
     }
