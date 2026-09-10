@@ -460,6 +460,42 @@ Oscar-winning songs it names nothing at all, while naming the Bond themes and th
 correctly. Seeds are resolved to one recording per song now, since the catalog offers Billie Jean
 three times and a queue of remixes of one song is not what was asked for.
 
+## What covering the catalog did, 2026-09-10
+
+The batch finished: 231,713 cards for $10.35, so the working set went from 30,658 songs the model
+had something to say about to 113,665, and 107,388 songs now have a language recorded rather than
+29,982.
+
+The retrieval measurement got worse. Sharply.
+
+| | 30,658 knowledge cards | 113,665 |
+|---|---|---|
+| recall@5 | 36% | **20%** |
+| recall@20 | 44% | 28% |
+| recall@50 | 52% | 40% |
+| recall@200 | 76% | 52% |
+
+Nothing was lost; the field grew. Four times as many cards can plausibly answer "songs about rain",
+so the particular five the suite names sit further down. The earlier numbers were flattered by a
+small pool, and "coverage dominates every other variable" — written here twice — was wrong twice:
+first when adding cards changed nothing, and now when adding four times as many made the proxy fall.
+
+The product went the other way. The ask suite is unchanged at 83% (84% before, inside the noise
+band), and the judge, which reads what actually played, scores occasions 18% → 32% and themes 64% →
+70%. The three requests that answered nothing at all now answer well:
+
+| request | what plays |
+|---|---|
+| anma töreni için sakin ve saygılı | Ave Maria (Pavarotti), Mozart's Requiem, Supermarket Flowers, Peace Be Still |
+| akşam yemeği davetinde arka fon | Strangers In The Night, Fascination, Love's Theme |
+| gece ve uykusuzluk hakkında | Insomnia, Narcolepsy, Losing Sleep, Jag kan inte sova |
+
+The two measurements came apart because the pipeline never needed the card ranking to be right at
+position five: the model reads two hundred candidates and the listener's conditions cut the pool
+first. A proxy that falls by half while the thing it stands for improves is a proxy that was being
+read too literally — recall@k over a growing corpus measures the corpus as much as the ranking. It
+stays in the table as a diagnostic, not as a target.
+
 ## Recommendation outcomes
 
 `uv run --directory backend python scripts/metrics.py --days 14`: impressions from the
