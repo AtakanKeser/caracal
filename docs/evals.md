@@ -496,6 +496,40 @@ first. A proxy that falls by half while the thing it stands for improves is a pr
 read too literally — recall@k over a growing corpus measures the corpus as much as the ranking. It
 stays in the table as a diagnostic, not as a target.
 
+## Listening to the previews: the first pilot, 2026-09-10
+
+Phase 3 exists to answer one question before a day of machine time is spent on it — is what a
+thirty-second clip measures better than the nine features the datasets came with? The pipeline is
+built (`scripts/extract_audio.py`, table `track_audio`) and the first answer is not encouraging.
+
+**Speed.** With fourteen songs in flight: 4.5 a second, which is 17.7 hours for the working set.
+Per song, inside its thread: 386 ms fetching, 257 ms decoding, 342 ms in CLAP, 781 ms in librosa.
+`chroma_stft` replaced `chroma_cqt` after both named the same key on the clips tried at a third of
+the cost.
+
+**Quality, over the 514 songs measured so far that have a genre family:**
+
+| space | purity@10 | chance |
+|---|---|---|
+| nine dataset features | **0.805** | 0.499 |
+| CLAP audio embedding | 0.779 | 0.499 |
+
+CLAP is not better here. The sample is not representative — chance is 0.499 against 0.193 on the
+hot tier, so these 514 songs are crowded into a few families — and the comparison is on the same
+songs in both rows, so it is fair as far as it goes. It does not yet justify the full pass.
+
+CLAP itself is working: asked to match four clips against four descriptions it puts a Bach passion
+at 0.88 on "a classical orchestral piece" and a rap track at 0.98 on "a hip hop track with rapping".
+It is much less sure on anything in between, and the stored vectors are exactly what the model's own
+forward pass uses — verified by cosine 1.0 against `audio_embeds`.
+
+**An operational fact that changes the plan.** Deezer's preview URLs expire: every one tried a day
+after it was found answers 403, while iTunes' URLs still serve. The roadmap had Deezer as the bulk
+resolver because it is not rate-limited, but its links cannot be found now and used later — the
+resolve and the download have to be one step. iTunes' links are durable and its lookup allows about
+twenty requests a minute, which is 237 hours for the working set. Neither is free; a full pass is a
+one-to-two day job whichever way round.
+
 ## Recommendation outcomes
 
 `uv run --directory backend python scripts/metrics.py --days 14`: impressions from the

@@ -6,7 +6,21 @@ import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Index, Integer, String, create_engine, event, inspect, text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    LargeBinary,
+    String,
+    create_engine,
+    event,
+    inspect,
+    text,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
 
 from caracal.config import get_settings
@@ -118,6 +132,33 @@ class TrackCard(Base):
     moods: Mapped[list | None] = mapped_column(JSON, nullable=True)
     summary: Mapped[str | None] = mapped_column(String(300), nullable=True)
     confidence: Mapped[str] = mapped_column(String(8), default="low")  # high | medium | low
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class TrackAudio(Base):
+    """What listening to a song's thirty-second preview measured.
+
+    Every row records the clip it came from and the versions of everything that read it, because a
+    number without those is not reproducible: change the checkpoint or the clip length and the
+    numbers move, and nothing here is worth keeping if it cannot be compared with what replaces it.
+    Nothing of the audio itself is kept — only what was measured from it.
+    """
+
+    __tablename__ = "track_audio"
+
+    track_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    pipeline: Mapped[str] = mapped_column(String(24), primary_key=True)  # what produced these numbers
+    provider: Mapped[str | None] = mapped_column(String(16), nullable=True)  # where the clip came from
+    clip_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)  # float16, CLAP audio space
+    tempo: Mapped[float | None] = mapped_column(Float, nullable=True)
+    key: Mapped[int | None] = mapped_column(Integer, nullable=True)  # pitch class 0-11, -1 unknown
+    mode: Mapped[int | None] = mapped_column(Integer, nullable=True)  # 1 major, 0 minor, -1 unknown
+    loudness: Mapped[float | None] = mapped_column(Float, nullable=True)  # LUFS over the clip
+    rms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    centroid: Mapped[float | None] = mapped_column(Float, nullable=True)  # spectral centroid, Hz
+    ok: Mapped[bool] = mapped_column(Boolean, default=True)
+    note: Mapped[str | None] = mapped_column(String(120), nullable=True)  # why not, when not ok
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

@@ -1,0 +1,235 @@
+"""Listen to each song's preview and write down what it measured.
+
+Spotify closed the endpoints that used to answer this, so the nine features the catalog carries stop
+at 2021 and cover nothing added since. Every song has a thirty-second clip at a store, though, and
+thirty seconds is enough to say how fast it is, what key it is in, how loud, and — through CLAP,
+which puts audio and English in one space — what it sounds like.
+
+The audio is decoded, measured and thrown away; only the numbers are kept. Each row records the clip
+it came from and the version of everything that read it, because a measurement that cannot be
+compared with the one that replaces it is not worth keeping.
+
+Usage:
+  uv run --group ml --directory backend python scripts/extract_audio.py --limit 200
+  uv run --group ml --directory backend python scripts/extract_audio.py --limit 200 --measure
+"""
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+import httpx
+import numpy as np
+import pandas as pd
+from sqlalchemy import select
+
+from caracal.db import Feedback, Play, PreviewLink, Recommendation, TrackAudio, get_session
+
+ROOT = Path(__file__).resolve().parents[2]
+DATA = ROOT / "data"
+
+CLAP = "laion/clap-htsat-unfused"  # Apache 2.0; the MTG models are CC BY-NC-SA and cannot be used here
+SAMPLE_RATE = 48_000  # what CLAP expects
+DSP_VERSION = 1
+PIPELINE = f"clap1-dsp{DSP_VERSION}"  # bump either and old rows stop matching, which is the point
+GIVE_UP_AFTER = 25  # consecutive failures that mean the provider, not the song
+
+
+def decode(raw: bytes) -> np.ndarray:
+    """One mono float32 track at 48 kHz, whatever the store sent."""
+    if len(raw) < 10_000:  # a refusal page, not a song
+        raise ValueError(f"clip was {len(raw)} bytes")
+    done = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", "pipe:0", "-f", "f32le", "-ac", "1", "-ar", str(SAMPLE_RATE), "-"],
+        input=raw,
+        capture_output=True,
+    )
+    if done.returncode != 0:
+        raise ValueError(f"ffmpeg: {done.stderr.decode(errors='replace').strip().splitlines()[-1][:70]}")
+    return np.frombuffer(done.stdout, dtype="float32")
+
+
+def dsp(audio: np.ndarray) -> dict:
+    """Tempo, key, loudness and brightness, from the clip alone."""
+    import librosa
+
+    if audio.size < SAMPLE_RATE:  # under a second is not a measurement
+        return {"tempo": None, "key": -1, "mode": -1, "loudness": None, "rms": None, "centroid": None}
+    tempo, _ = librosa.beat.beat_track(y=audio, sr=SAMPLE_RATE)
+    # chroma_stft rather than chroma_cqt: on the clips tried they name the same key and it costs a
+    # third as much, which over a quarter of a million songs is the difference between days
+    chroma = librosa.feature.chroma_stft(y=audio, sr=SAMPLE_RATE).mean(axis=1)
+    key = int(np.argmax(chroma))
+    # Krumhansl's profiles, correlated against the chroma: which of the two fits better decides major or minor
+    major = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
+    minor = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
+    rolled = np.roll(chroma, -key)
+    mode = int(np.corrcoef(rolled, major)[0, 1] >= np.corrcoef(rolled, minor)[0, 1])
+    rms = float(np.sqrt(np.mean(audio.astype("float64") ** 2)))
+    centroid = float(librosa.feature.spectral_centroid(y=audio, sr=SAMPLE_RATE).mean())
+    return {
+        "tempo": float(tempo if np.isscalar(tempo) else tempo[0]),
+        "key": key,
+        "mode": mode,
+        "loudness": float(20 * np.log10(rms)) if rms > 0 else None,
+        "rms": rms,
+        "centroid": centroid,
+    }
+
+
+class Ear:
+    """CLAP, loaded once and shared: it is the slow part to start and the cheap part to run.
+
+    Inference reads the weights and writes nothing, so several threads may listen at once; each is
+    given one thread of its own inside torch, since the work is already spread across songs.
+    """
+
+    def __init__(self, threads: int = 1) -> None:
+        import torch
+        from transformers import ClapModel, ClapProcessor
+
+        torch.set_num_threads(max(1, threads))
+        self.torch = torch
+        self.model = ClapModel.from_pretrained(CLAP).eval()
+        self.proc = ClapProcessor.from_pretrained(CLAP)
+
+    def embed(self, audio: np.ndarray) -> np.ndarray:
+        inputs = self.proc(audio=audio, sampling_rate=SAMPLE_RATE, return_tensors="pt")
+        with self.torch.no_grad():
+            pooled = self.model.get_audio_features(**inputs).pooler_output[0].numpy()
+        norm = float(np.linalg.norm(pooled))
+        return (pooled / norm).astype("float16") if norm else pooled.astype("float16")
+
+
+def todo_ids(session, df: pd.DataFrame, limit: int) -> list[str]:
+    """Roadmap order: what listeners asked for or played, then liked, then songs with no features at
+    all, then what gets recommended, then the rest of the working set."""
+    done = {t for (t,) in session.execute(select(TrackAudio.track_id).where(TrackAudio.pipeline == PIPELINE))}
+    known, out, seen = set(df["id"]), [], set(done)
+
+    def add(ids) -> None:
+        for tid in ids:
+            if tid in known and tid not in seen and len(out) < limit:
+                seen.add(tid)
+                out.append(tid)
+
+    add(t for (t,) in session.execute(select(Play.track_id).order_by(Play.started_at.desc()).limit(5000)))
+    add(t for (t,) in session.execute(select(Feedback.track_id).where(Feedback.kind == "like")))
+    add(df.loc[~df["has_features"]].sort_values("popularity", ascending=False)["id"])
+    add(t for (t,) in session.execute(select(Recommendation.track_id).order_by(Recommendation.created_at.desc()).limit(20000)))
+    add(df.sort_values("popularity", ascending=False)["id"])
+    return out
+
+
+def preview_urls(session, ids: list[str]) -> dict[str, tuple[str, str]]:
+    """Clips already found, which cost nothing to reuse."""
+    found: dict[str, tuple[str, str]] = {}
+    for start in range(0, len(ids), 900):  # SQLite takes a limited number of bound parameters
+        rows = session.execute(
+            select(PreviewLink.track_id, PreviewLink.preview_url, PreviewLink.provider).where(
+                PreviewLink.track_id.in_(ids[start : start + 900]), PreviewLink.preview_url.is_not(None)
+            )
+        ).all()
+        found.update({t: (url, provider or "?") for t, url, provider in rows})
+    return found
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--limit", type=int, default=200)
+    ap.add_argument("--workers", type=int, default=8, help="songs in flight; each downloads, decodes and listens")
+    ap.add_argument("--measure", action="store_true", help="report where the time goes and stop")
+    args = ap.parse_args()
+
+    df = pd.read_parquet(DATA / "catalog.parquet", columns=["id", "popularity", "pop_known", "has_features"])
+    df = df[df["pop_known"]].reset_index(drop=True)
+    session = next(get_session())
+    wanted = todo_ids(session, df, args.limit * 20)
+    cached = preview_urls(session, wanted)
+    ids = [t for t in wanted if t in cached][: args.limit]
+    print(f"{len(ids):,} songs have a clip to listen to ({len(cached):,} clips known of {len(wanted):,} songs wanted)")
+    if not ids:
+        print("nothing to do; run scripts/resolve_previews.py to find clips first")
+        return 0
+
+    client = httpx.Client(timeout=30.0, follow_redirects=True, headers={"User-Agent": "Caracal/1.0"})
+    ear = Ear(threads=1)
+    t0, times = time.time(), {"download": 0.0, "decode": 0.0, "clap": 0.0, "dsp": 0.0}
+    done = failed = streak = 0
+
+    def clip_of(tid: str) -> tuple[bytes, str] | None:
+        # only clips already found: finding one means a database write, and a session belongs to one
+        # thread. scripts/resolve_previews.py fills them in, and playing a song fills one in too.
+        url, provider = cached.get(tid, (None, "?"))
+        if url is None:
+            return None
+        t = time.time()
+        got = client.get(url)
+        times["download"] += time.time() - t
+        if len(got.content) < 10_000:
+            raise ValueError(f"{provider} sent {len(got.content)}B, HTTP {got.status_code}, from {url.split('/')[2][:28]}")
+        return got.content, provider
+
+    def listen(tid: str) -> tuple[str, dict | None, str]:
+        """Everything one song costs, off the main thread: fetch, decode, listen, measure."""
+        got = clip_of(tid)
+        if got is None:
+            return tid, None, "no clip"
+        raw, provider = got
+        t = time.time()
+        audio = decode(raw)
+        times["decode"] += time.time() - t
+        t = time.time()
+        vector = ear.embed(audio)
+        times["clap"] += time.time() - t
+        t = time.time()
+        measured = dsp(audio)
+        times["dsp"] += time.time() - t
+        return (
+            tid,
+            {"provider": provider, "clip_seconds": len(audio) / SAMPLE_RATE, "embedding": vector.tobytes(), **measured},
+            "",
+        )
+
+    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+        pending = {pool.submit(listen, t): t for t in ids}
+        for future in as_completed(pending):
+            if streak >= GIVE_UP_AFTER:
+                print(f"  {streak} in a row failed; stopping. Nothing is half-written, so re-running continues.")
+                break
+            tid = pending[future]
+            try:
+                tid, measured, note = future.result()
+            except Exception as exc:
+                # written down, so a song that cannot be decoded is not tried again on every run
+                session.merge(TrackAudio(track_id=tid, pipeline=PIPELINE, ok=False, note=str(exc)[:120]))
+                failed, streak = failed + 1, streak + 1
+                print(f"  {tid}: {str(exc)[:88]}", flush=True)
+                continue
+            if measured is None:
+                session.merge(TrackAudio(track_id=tid, pipeline=PIPELINE, ok=False, note=note))
+                failed, streak = failed + 1, streak + 1
+                continue
+            session.merge(TrackAudio(track_id=tid, pipeline=PIPELINE, ok=True, **measured))
+            done, streak = done + 1, 0
+            if done % 50 == 0:
+                session.commit()
+                rate = done / max(1e-9, time.time() - t0)
+                print(f"  {done:,} measured, {failed} without a clip  {rate:.1f}/s", flush=True)
+    session.commit()
+
+    elapsed = time.time() - t0
+    print(f"\n{done:,} songs measured, {failed} had no clip, in {elapsed:.0f}s ({done / max(elapsed, 1e-9):.1f}/s)")
+    if done:
+        for name, spent in times.items():
+            print(f"  {name:<9} {spent / done * 1000:6.0f} ms per song")
+        print(f"  at this rate, 285k songs on {args.workers} workers: {285_000 / max(done / elapsed, 1e-9) / 3600:.1f} h")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
