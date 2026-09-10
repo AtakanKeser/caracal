@@ -20,6 +20,7 @@ import argparse
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import timedelta
 from pathlib import Path
 
 import httpx
@@ -28,7 +29,7 @@ import pandas as pd
 from sqlalchemy import select
 
 from caracal.catalog import get_catalog
-from caracal.db import Feedback, Play, PreviewLink, Recommendation, TrackAudio, get_session
+from caracal.db import Feedback, Play, PreviewLink, Recommendation, TrackAudio, as_utc, get_session, utcnow
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
@@ -126,16 +127,32 @@ def todo_ids(session, df: pd.DataFrame, limit: int) -> list[str]:
     return out
 
 
+PERISHABLE = {"deezer"}  # iTunes' links keep serving for months; Deezer's do not
+# Measured twice: a Deezer link resolved at 11:41 was already refused at 12:10, and a link resolved
+# seconds ago downloads fine with any headers at all. So the lifetime is well under half an hour,
+# and five minutes is the window where reusing one is worth the risk of a wasted request.
+FRESH_FOR = timedelta(minutes=5)
+
+
 def preview_urls(session, ids: list[str]) -> dict[str, tuple[str, str]]:
-    """Clips already found, which cost nothing to reuse."""
+    """Clips already found and still worth trying.
+
+    A link is not a fact about a song, it is a fact about a moment: Deezer's stop working within the
+    hour, and a run that reuses yesterday's gets a page of refusals instead of music. Those are left
+    out so they are looked up again; iTunes' are kept.
+    """
     found: dict[str, tuple[str, str]] = {}
+    cutoff = utcnow() - FRESH_FOR
     for start in range(0, len(ids), 900):  # SQLite takes a limited number of bound parameters
         rows = session.execute(
-            select(PreviewLink.track_id, PreviewLink.preview_url, PreviewLink.provider).where(
+            select(PreviewLink.track_id, PreviewLink.preview_url, PreviewLink.provider, PreviewLink.resolved_at).where(
                 PreviewLink.track_id.in_(ids[start : start + 900]), PreviewLink.preview_url.is_not(None)
             )
         ).all()
-        found.update({t: (url, provider or "?") for t, url, provider in rows})
+        for t, url, provider, when in rows:
+            if (provider or "") in PERISHABLE and (when is None or as_utc(when) < cutoff):
+                continue
+            found[t] = (url, provider or "?")
     return found
 
 
@@ -160,30 +177,7 @@ def main() -> int:
         wanted = todo_ids(session, df, args.limit if args.find else args.limit * 20)
     cached = preview_urls(session, wanted)
     ids = wanted[: args.limit] if args.find else [t for t in wanted if t in cached][: args.limit]
-    if args.find:
-        # Finding a clip means writing a row, and a session belongs to one thread, so this runs here
-        # rather than in the pool — the first version put it in the workers and one poisoned session
-        # took every song after it down with it. Deezer's links expire within a day, so finding them
-        # and using them has to be one sitting, which it is.
-        from caracal.previews import get_preview_service
-
-        previews = get_preview_service()
-        missing = [t for t in ids if t not in cached]
-        print(f"looking up {len(missing):,} clips (about {len(missing) * 0.8 / 60:.0f} min)", flush=True)
-        for n, tid in enumerate(missing, 1):
-            try:
-                link = previews.resolve(catalog.track_at(catalog.id_to_idx[tid]), args.country, session)
-            except Exception as exc:
-                session.rollback()  # a failed write must not take the next song down with it
-                print(f"  {tid}: {type(exc).__name__}: {str(exc)[:70]}", flush=True)
-                continue
-            if link and link.preview_url:
-                cached[tid] = (link.preview_url, link.provider or "?")
-            if n % 100 == 0:
-                print(f"  {n:,}/{len(missing):,} looked up, {len(cached):,} clips in hand", flush=True)
-        ids = [t for t in ids if t in cached]
-
-    print(f"{len(ids):,} songs have a clip to listen to")
+    print(f"{len(ids):,} songs, {sum(1 for t in ids if t in cached):,} with a clip already known")
     if not ids:
         print("nothing to do")
         return 0
@@ -225,31 +219,68 @@ def main() -> int:
             "",
         )
 
+    # A clip is found here, in the one thread that owns the session, and handed straight to the pool:
+    # Deezer's links expire in minutes, so a pass that finds them all and then downloads them all
+    # arrives too late — that was tried, and seventy songs in a row came back 403. Finding is
+    # serial and slow; downloading and listening are not, and they overlap with the next lookup.
+    from caracal.previews import get_preview_service
+
+    previews = get_preview_service() if args.find else None
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        pending = {pool.submit(listen, t): t for t in ids}
-        for future in as_completed(pending):
+        pending: dict = {}
+
+        def collect(block: bool) -> None:
+            nonlocal done, failed, streak
+            ready = [f for f in list(pending) if f.done()] if not block else list(pending)
+            for future in as_completed(ready) if ready else []:
+                tid = pending.pop(future, None)
+                if tid is None:
+                    continue
+                try:
+                    tid, measured, note = future.result()
+                except Exception as exc:
+                    failed, streak = failed + 1, streak + 1
+                    # only a song with no clip at all is written down; a refused download or a
+                    # timeout is this minute's problem, not this song's, and must not become a
+                    # permanent verdict that stops it being tried again
+                    print(f"  {tid}: {str(exc)[:88]}", flush=True)
+                    continue
+                if measured is None:
+                    session.merge(TrackAudio(track_id=tid, pipeline=PIPELINE, ok=False, note=note))
+                    failed, streak = failed + 1, streak + 1
+                    continue
+                session.merge(TrackAudio(track_id=tid, pipeline=PIPELINE, ok=True, **measured))
+                done, streak = done + 1, 0
+                if done % 50 == 0:
+                    session.commit()
+                    rate = done / max(1e-9, time.time() - t0)
+                    print(f"  {done:,} measured, {failed} without a clip  {rate:.1f}/s", flush=True)
+
+        for tid in ids:
             if streak >= GIVE_UP_AFTER:
                 print(f"  {streak} in a row failed; stopping. Nothing is half-written, so re-running continues.")
                 break
-            tid = pending[future]
-            try:
-                tid, measured, note = future.result()
-            except Exception as exc:
-                # written down, so a song that cannot be decoded is not tried again on every run
-                session.merge(TrackAudio(track_id=tid, pipeline=PIPELINE, ok=False, note=str(exc)[:120]))
-                failed, streak = failed + 1, streak + 1
-                print(f"  {tid}: {str(exc)[:88]}", flush=True)
-                continue
-            if measured is None:
-                session.merge(TrackAudio(track_id=tid, pipeline=PIPELINE, ok=False, note=note))
-                failed, streak = failed + 1, streak + 1
-                continue
-            session.merge(TrackAudio(track_id=tid, pipeline=PIPELINE, ok=True, **measured))
-            done, streak = done + 1, 0
-            if done % 50 == 0:
-                session.commit()
-                rate = done / max(1e-9, time.time() - t0)
-                print(f"  {done:,} measured, {failed} without a clip  {rate:.1f}/s", flush=True)
+            if tid not in cached and previews is not None:
+                t = time.time()
+                try:
+                    # force: the preview service keeps its own cache and hands back the stored row
+                    # without asking how old it is, which is exactly the row we just decided not to
+                    # trust. Reaching here means there is no link worth reusing.
+                    link = previews.resolve(catalog.track_at(catalog.id_to_idx[tid]), args.country, session, force=True)
+                except Exception as exc:
+                    session.rollback()  # a failed write must not take the next song down with it
+                    print(f"  {tid}: lookup {type(exc).__name__}: {str(exc)[:60]}", flush=True)
+                    link = None
+                times["find"] += time.time() - t
+                if link and link.preview_url:
+                    cached[tid] = (link.preview_url, link.provider or "?")
+            if tid in cached:
+                pending[pool.submit(listen, tid)] = tid
+            while len(pending) >= args.workers * 2:
+                collect(block=False)
+                if len(pending) >= args.workers * 2:
+                    time.sleep(0.05)
+        collect(block=True)
     session.commit()
 
     elapsed = time.time() - t0
