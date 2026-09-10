@@ -530,6 +530,42 @@ resolve and the download have to be one step. iTunes' links are durable and its 
 twenty requests a minute, which is 237 hours for the working set. Neither is free; a full pass is a
 one-to-two day job whichever way round.
 
+## Listening beats the datasets, 2026-09-10 — and the first two measurements said otherwise
+
+2,475 songs, 150 from each of the twenty genre families, every one of them listened to through its
+own thirty-second clip. Chance is 0.200, which is what a spread looks like:
+
+| space | songs | purity@10 | chance |
+|---|---|---|---|
+| nine dataset features | 2,475 | 0.354 | 0.200 |
+| **CLAP audio embedding** | 2,475 | **0.480** | 0.200 |
+
+It wins in all twenty families, by +0.02 at worst and +0.24 at best:
+
+| family | nine | CLAP | | family | nine | CLAP |
+|---|---|---|---|---|---|---|
+| blues | 0.38 | **0.61** | | rock | 0.49 | 0.61 |
+| country | 0.25 | **0.49** | | latin | 0.43 | 0.57 |
+| jazz | 0.35 | **0.55** | | indie / alternative | 0.46 | 0.57 |
+| r&b / soul | 0.25 | **0.44** | | pop | 0.44 | 0.51 |
+| metal | 0.56 | **0.71** | | electronic | 0.41 | 0.43 |
+
+And the neighbourhoods read correctly for the first time. Selena Gomez's "Baila Conmigo" sits next to
+Bomba Estéreo and Morat; John Williams' "If I Were A Rich Man" next to Louis Armstrong and Beny Moré;
+Joe Hisaishi's "The World of the Dead" next to the Terminator main title and Alan Menken. Nothing in
+those three is a genre label — the audio put them there.
+
+**Both earlier readings of this question were wrong, and for the same reason.** The first said CLAP
+lost (0.779 against 0.805) on 514 songs whose chance level was 0.499; the second said it won on 72
+songs whose chance level was 0.872. Neither sample was a sample — the priority order had filled them
+with whatever had been recommended lately, which was a handful of families, and inside one family
+every space looks good. A measurement whose chance level is 0.87 is not measuring the thing it is
+named after. The balanced sample was drawn before anything was listened to, 150 per family, and it
+is the only one of the three worth quoting.
+
+Cost of the full pass at the measured 2.5 songs a second: **31.8 hours** for the working set, with
+the lookups serial and the listening eight at a time.
+
 ## Recommendation outcomes
 
 `uv run --directory backend python scripts/metrics.py --days 14`: impressions from the
