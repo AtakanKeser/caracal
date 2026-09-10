@@ -405,6 +405,33 @@ to fit today's output would be worth nothing tomorrow. What is needed alongside 
 reads the request and the songs that came back — names and artists only, never the cards that
 retrieved them — and says whether they answer it.
 
+## A second opinion, 2026-09-10
+
+`scripts/eval_judge.py` asks a model whether the songs that came back answer the request. It sees
+what a listener would — the request in their own words, and the titles and artists that played —
+and never the cards, which are what retrieved them; a judge reading those would be agreeing with
+itself. Reported as precision@5.
+
+| kind | strict list (ask suite) | judged |
+|---|---|---|
+| theme | 30% | **70%** |
+| occasion | 60% | 30% |
+| list | 70% | 26% |
+| **all three** | | **42%** |
+
+The two measures disagree in both directions and both disagreements are informative. Theme is far
+better than the named-song lists can show: "yağmur hakkında şarkılar" and "arkadaşlık üzerine
+şarkılar" score five out of five, and "ayrılık şarkıları" three. Occasion and factual lists are
+worse than the suite suggested: the suite is satisfied when one expected song appears anywhere in
+the queue, and the judge asks about all five. "anma töreni için" and "akşam yemeği davetinde arka
+fon" answer nothing at all.
+
+The judge is not an oracle. It marked Billie Jean as not answering "Michael Jackson'ın Thriller
+albümü", which is wrong — it is the second track on it — and it is strict about occasions in a way a
+listener might not be. It is a second opinion, not a replacement: where the two measures agree, that
+is a fact about the system; where they disagree, it is a question about which one is asking the
+right thing.
+
 ## Recommendation outcomes
 
 `uv run --directory backend python scripts/metrics.py --days 14`: impressions from the
