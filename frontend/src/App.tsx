@@ -423,6 +423,7 @@ export default function App() {
               playerError={youtube.loadError}
               state={activeState}
               blocked={active.blocked}
+              autoMuted={activePlayerKind === 'youtube' && youtube.autoMuted}
               currentTime={activeTime}
               duration={activeDuration}
               volume={volume}

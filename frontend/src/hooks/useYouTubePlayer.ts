@@ -19,12 +19,16 @@ export interface YouTubePlayerControls extends PlayerControls {
   loadError: string | null
   volume: number
   muted: boolean
+  /** The embed was silenced so it could start on its own; one gesture brings the sound back. */
+  autoMuted: boolean
   loadVideo: (videoId: string) => void
 }
 
 const POLL_INTERVAL_MS = 500
-/** After a load, no playback within this window means autoplay was blocked. */
-const AUTOPLAY_GRACE_MS = 4000
+/** After a load, no playback within this window means the browser refused a noisy start. */
+const AUTOPLAY_GRACE_MS = 3500
+/** How long the silent retry gets before we give up and ask for a press. */
+const MUTED_GRACE_MS = 4000
 /** Buffering or "playing" without the clock moving for this long = stuck. */
 const STALL_MS = 30000
 
@@ -34,6 +38,21 @@ const PLAYER_VARS = {
   rel: 0,
   modestbranding: 1,
 } as const
+
+// Browsers only let a page make noise on its own once the listener has touched it. Chrome
+// says so directly; elsewhere the first gesture of the visit is remembered here.
+let touched = false
+if (typeof window !== 'undefined') {
+  const remember = () => {
+    touched = true
+  }
+  window.addEventListener('pointerdown', remember, { once: true, capture: true })
+  window.addEventListener('keydown', remember, { once: true, capture: true })
+}
+
+function mayMakeNoise(): boolean {
+  return navigator.userActivation?.hasBeenActive ?? touched
+}
 
 export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerControls {
   const { enabled } = options
@@ -46,6 +65,8 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
   const stateRef = useRef<PlayerState>('unstarted')
   // Watchdog bookkeeping: when the current video was loaded, and when the clock last advanced.
   const loadedAtRef = useRef<number | null>(null)
+  const mutedAtRef = useRef<number | null>(null)
+  const autoMutedRef = useRef(false)
   const lastProgressRef = useRef<{ time: number; at: number } | null>(null)
   const stallReportedRef = useRef(false)
 
@@ -53,17 +74,29 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
   const [loadError, setLoadError] = useState<string | null>(null)
   const [state, setState] = useState<PlayerState>('unstarted')
   const [blocked, setBlocked] = useState(false)
+  const [autoMuted, setAutoMuted] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
+  // The first video of this session: the iframe is born pointing at it. An iframe created
+  // without one loads youtube.com/embed/, which paints "this video is unavailable" behind
+  // everything until a video arrives — so the player waits for a video instead.
+  const [seed, setSeed] = useState<string | null>(null)
 
   useEffect(() => {
     optionsRef.current = options
     levelRef.current = { volume, muted }
   })
 
-  // Create the player once the container exists; tear it down on unmount.
+  // Leaving video mode retires the seed, so the next visit is born with its own first video.
+  const [seenEnabled, setSeenEnabled] = useState(enabled)
+  if (seenEnabled !== enabled) {
+    setSeenEnabled(enabled)
+    if (!enabled) setSeed(null)
+  }
+
+  // Create the player around the first video; tear it down on unmount.
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || !seed) return
     const container = containerRef.current
     if (!container) return
 
@@ -75,6 +108,7 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
     const host = document.createElement('div')
     host.className = 'yt-host'
     container.appendChild(host)
+    loadedAtRef.current = Date.now()
 
     loadYouTubeApi()
       .then((YT) => {
@@ -82,21 +116,22 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
         player = new YT.Player(host, {
           width: '100%',
           height: '100%',
+          videoId: seed,
           playerVars: { ...PLAYER_VARS, origin: window.location.origin },
           events: {
             onReady: (event) => {
               if (cancelled) return
               playerRef.current = event.target
               event.target.setVolume(levelRef.current.volume)
-              if (levelRef.current.muted) event.target.mute()
+              if (levelRef.current.muted || autoMutedRef.current) event.target.mute()
               else event.target.unMute()
               setReady(true)
+              // A video queued while the API was still loading replaces the seed.
               const pending = pendingVideoRef.current
-              if (pending) {
-                pendingVideoRef.current = null
-                loadedAtRef.current = Date.now()
-                event.target.loadVideoById(pending)
-              }
+              pendingVideoRef.current = null
+              loadedAtRef.current = Date.now()
+              if (pending && pending !== seed) event.target.loadVideoById(pending)
+              else event.target.playVideo()
             },
             onStateChange: (event) => {
               if (cancelled) return
@@ -105,6 +140,7 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
               setState(next)
               if (next === 'playing') {
                 loadedAtRef.current = null
+                mutedAtRef.current = null
                 setBlocked(false)
               }
               if (next === 'ended') optionsRef.current.onEnded?.()
@@ -112,6 +148,7 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
             onError: (event) => {
               if (cancelled) return
               loadedAtRef.current = null
+              mutedAtRef.current = null
               setBlocked(false)
               optionsRef.current.onError?.(event.data)
             },
@@ -130,6 +167,9 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
       setState('unstarted')
       setBlocked(false)
       stateRef.current = 'unstarted'
+      pendingVideoRef.current = null
+      loadedAtRef.current = null
+      mutedAtRef.current = null
       try {
         player?.destroy()
       } catch {
@@ -137,7 +177,35 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
       }
       host.remove()
     }
-  }, [enabled])
+  }, [enabled, seed])
+
+  /** Give the sound back at the first touch of the page, then keep playing. */
+  const unsilence = useCallback(() => {
+    if (!autoMutedRef.current) return
+    autoMutedRef.current = false
+    mutedAtRef.current = null
+    setAutoMuted(false)
+    const player = playerRef.current
+    if (!player) return
+    try {
+      if (!levelRef.current.muted) player.unMute()
+      player.playVideo()
+    } catch {
+      // Player torn down between renders.
+    }
+  }, [])
+
+  // Any gesture on the page counts as permission for sound.
+  useEffect(() => {
+    if (!autoMuted) return
+    const handler = () => unsilence()
+    window.addEventListener('pointerdown', handler)
+    window.addEventListener('keydown', handler)
+    return () => {
+      window.removeEventListener('pointerdown', handler)
+      window.removeEventListener('keydown', handler)
+    }
+  }, [autoMuted, unsilence])
 
   // Apply the shared volume/mute level whenever it changes.
   useEffect(() => {
@@ -146,14 +214,14 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
     if (!player) return
     try {
       player.setVolume(volume)
-      if (muted) player.mute()
+      if (muted || autoMutedRef.current) player.mute()
       else player.unMute()
     } catch {
       // Player torn down between renders.
     }
   }, [ready, volume, muted])
 
-  // Poll position/duration while the player is live, and run the two watchdogs.
+  // Poll position/duration while the player is live, and run the three watchdogs.
   useEffect(() => {
     if (!ready) return
     const id = window.setInterval(() => {
@@ -173,9 +241,31 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
       const now = Date.now()
       const current = stateRef.current
 
-      // Autoplay blocked: loaded a while ago and still not playing, buffering, paused or ended.
+      // Loaded a while ago and still silent. If the page was never touched, the browser
+      // refused a noisy start: try again without sound — that is always allowed — and let
+      // the next gesture turn it back up. If it was touched, sound is not what stopped it.
       const loadedAt = loadedAtRef.current
       if (loadedAt !== null && now - loadedAt > AUTOPLAY_GRACE_MS && current === 'unstarted') {
+        loadedAtRef.current = null
+        if (mayMakeNoise() || autoMutedRef.current) {
+          setBlocked(true)
+        } else {
+          mutedAtRef.current = now
+          autoMutedRef.current = true
+          setAutoMuted(true)
+          try {
+            player.mute()
+            player.playVideo()
+          } catch {
+            // Player torn down between ticks.
+          }
+        }
+      }
+
+      // Even silence did not start it: nothing left but to ask for a press.
+      const mutedAt = mutedAtRef.current
+      if (mutedAt !== null && now - mutedAt > MUTED_GRACE_MS && current === 'unstarted') {
+        mutedAtRef.current = null
         setBlocked(true)
       }
 
@@ -205,15 +295,19 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
     const player = playerRef.current
     if (player) {
       loadedAtRef.current = Date.now()
+      mutedAtRef.current = null
       player.loadVideoById(videoId)
-    } else {
-      pendingVideoRef.current = videoId
+      return
     }
+    // No player yet: this video becomes the one the iframe is born with.
+    pendingVideoRef.current = videoId
+    setSeed((prev) => prev ?? videoId)
   }, [])
 
   const play = useCallback(() => {
+    unsilence()
     playerRef.current?.playVideo()
-  }, [])
+  }, [unsilence])
 
   const pause = useCallback(() => {
     playerRef.current?.pauseVideo()
@@ -224,12 +318,16 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
     if (!player) return
     const code = player.getPlayerState()
     if (code === 1 || code === 3) player.pauseVideo()
-    else player.playVideo()
-  }, [])
+    else {
+      unsilence()
+      player.playVideo()
+    }
+  }, [unsilence])
 
   const stop = useCallback(() => {
     pendingVideoRef.current = null
     loadedAtRef.current = null
+    mutedAtRef.current = null
     setBlocked(false)
     playerRef.current?.stopVideo()
     setCurrentTime(0)
@@ -255,6 +353,7 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
     loadError,
     state,
     blocked,
+    autoMuted,
     currentTime,
     duration,
     volume,

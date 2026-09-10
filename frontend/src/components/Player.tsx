@@ -48,6 +48,8 @@ interface PlayerProps {
   state: PlayerState
   /** Autoplay was blocked by the browser; show a big play affordance. */
   blocked: boolean
+  /** The video started silently so it could start at all; one touch brings the sound back. */
+  autoMuted: boolean
   currentTime: number
   duration: number
   volume: number
@@ -118,6 +120,7 @@ export function Player(props: PlayerProps) {
     playerError,
     state,
     blocked,
+    autoMuted,
     currentTime,
     duration,
     volume,
@@ -245,6 +248,13 @@ export function Player(props: PlayerProps) {
     </div>
   )
 
+  const mutedOverlay = !overlay && !blocked && autoMuted && (
+    <button type="button" className="stage__unmute" onClick={onPlay}>
+      <VolumeMutedIcon />
+      Playing without sound — tap to turn it on
+    </button>
+  )
+
   const messageOverlay = overlay && (
     <div className="stage__overlay">
       {overlayBusy && <TailSpinner size={30} />}
@@ -272,6 +282,7 @@ export function Player(props: PlayerProps) {
         <div className="stage video">
           <div className="video__frame" ref={containerRef} />
           {blockedOverlay}
+          {mutedOverlay}
           {messageOverlay}
         </div>
       ) : (
