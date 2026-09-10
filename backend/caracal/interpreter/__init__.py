@@ -11,7 +11,7 @@ import logging
 import re
 import time
 
-from caracal.catalog import NUMERIC_FEATURES
+from caracal.catalog import FAMILY_ALIASES, NUMERIC_FEATURES, fold
 from caracal.config import Settings, get_settings
 from caracal.interpreter.rules import RulesInterpreter
 from caracal.interpreter.schema import Filter, Intent
@@ -154,6 +154,15 @@ ALIASES = {"duration": ("duration_ms", 1000.0), "length": ("duration_ms", 1000.0
 KNOWN_FEATURES = set(NUMERIC_FEATURES) | {"genre", "family", "artist", "explicit"}
 
 
+def _families() -> set[str]:
+    from caracal.catalog import get_catalog
+
+    try:
+        return set(get_catalog().families)
+    except Exception:  # no catalog loaded (a unit test, a script): the repair simply does not apply
+        return set()
+
+
 def _sanitise(intent: Intent) -> Intent:
     """Clamp values the model may have got slightly wrong, and set aside what cannot be applied.
 
@@ -171,6 +180,12 @@ def _sanitise(intent: Intent) -> Intent:
                 f.value = float(f.value) * scale
             elif isinstance(f.value, list):
                 f.value = [float(v) * scale for v in f.value]
+        if feat == "artist" and isinstance(f.value, str):
+            # "türkçe rap" keeps coming back as artist = turkish. A language or a place is not a
+            # performer, and when the catalog has a family by that name that is plainly what was meant.
+            family = FAMILY_ALIASES.get(fold(f.value), fold(f.value))
+            if family in _families():
+                feat, f.value = "genre", family
         if feat not in KNOWN_FEATURES:
             intent.unsupported.append(f.feature)
             continue

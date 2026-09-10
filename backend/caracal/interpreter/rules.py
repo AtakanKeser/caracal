@@ -260,7 +260,8 @@ FOLLOW_UP = re.compile(
     r"same|these|those|this one|that one|previous|again|instead|like it|keep going|more of|less of|"
     r"a bit |bit more|earlier|before|last night|yesterday|"
     r"ayni|aynisi|aynisini|bunlar|bunlardan|bunun|buna|bundan|sunun|suna|onceki|oncekine|"
-    r"devam|tekrar|biraz daha|daha da|gibisi|dun|dun gece|geri don"
+    r"devam|tekrar|biraz daha|daha da|gibisi|dun|dun gece|geri don|tam tersi|tersi|opposite|"
+    r"sunlardan|sunlar|az once|demin"
     r")(?![\w&])"
 )
 

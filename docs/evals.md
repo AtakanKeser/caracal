@@ -346,6 +346,31 @@ understanding the request.
 filter in one run and a description in the next; theme scored 80%, then 60%, then 30% across three
 runs of the same code. Pinned to 0 it is stable, which also makes the intent cache worth having.
 
+## What a difference has to be to count, 2026-09-10
+
+Three runs of identical code, with the intent cache cleared between them so every parse was made
+afresh:
+
+| | run a | run b | run c |
+|---|---|---|---|
+| **all** | 80% | 81% | 80% |
+
+| kind | scenarios passed | spread |
+|---|---|---|
+| theme | 6, 5, 4 | 2 |
+| seed | 6, 7, 8 | 2 |
+| list, memory, language, era, negative | — | 1 |
+| sound, mood, activity, control, occasion, record | — | 0 |
+
+The total is steady to a scenario; individual kinds are not. Theme and seed move by two either way
+between identical runs, which is a fifth of those rows, so a single run cannot tell a real
+improvement from a shuffle. Two changes were read as regressions during the day's work and were
+neither. From here, nothing under two scenarios on one kind, or two on the total, is treated as a
+change; the six stable kinds are the ones where a single scenario means something.
+
+The parser is pinned to temperature 0 and is still not deterministic — the provider does not promise
+it — and the queue keeps a small random term of its own, which is what the remaining movement is.
+
 ## Recommendation outcomes
 
 `uv run --directory backend python scripts/metrics.py --days 14`: impressions from the

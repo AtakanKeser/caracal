@@ -160,7 +160,7 @@ def command(
 
     # recommend
     profile.active_filters = filters or None
-    profile.active_label = describe_filters([f for f in filters if not f.get("soft")]) if filters else None
+    profile.active_label = request_label(filters, intent.description)
     profile.active_text = card_hits(catalog, interpreter, card_query(interpreter, intent, body.message, source))
     profile.active_seeds = resolve_seeds(catalog, intent.seeds) or None
     remembered = profile.active_label or intent.description or body.message[:80]
@@ -204,6 +204,16 @@ def resolve_seeds(catalog: Catalog, seeds: list[str], per_seed: int = 2) -> list
             if track.id not in found:
                 found.append(track.id)
     return found
+
+
+def request_label(filters: list[dict[str, Any]], description: str) -> str | None:
+    """What to show above the queue. Conditions when there are any, the description when there are
+    not: "songs about Istanbul" is what was asked for, and "anything" is what the filter language
+    has to say about it."""
+    stated = [f for f in filters if not f.get("soft")]
+    if stated:
+        return describe_filters(stated)
+    return description.strip()[:200] or None
 
 
 RECENT_PLAYS = 3

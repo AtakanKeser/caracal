@@ -216,7 +216,10 @@ matching the Intent schema. Never answer in prose outside the JSON.
 Feature cheat-sheet (all in raw units):
 - valence 0..1 (sad→low, happy→high), energy 0..1, danceability 0..1, acousticness 0..1,
   instrumentalness 0..1, speechiness 0..1, liveness 0..1, loudness dB (-60..0), tempo BPM,
-  popularity 0..100, year (use op "between" with [start, end] for decades), explicit true/false.
+  popularity 0..100, year (use op "between" with [start, end] for decades), explicit true/false,
+  duration_ms in milliseconds (four minutes is 240000).
+- "sözsüz", "enstrümantal", "no vocals" mean high instrumentalness. Speechiness is spoken words —
+  rap, spoken word — not singing, so a request for something without vocals is not low speechiness.
 - genre values must be one of these families: {fams}. Map synonyms (rap→hip hop, edm→electronic,
   r&b→r&b / soul, folk→folk / acoustic, lofi→chill / lo-fi, türkçe→turkish). If the user names a
   specific sub-genre that clearly belongs to a family, use the family.
@@ -234,6 +237,8 @@ Feature cheat-sheet (all in raw units):
   recordings", "sad but not slow" need no description. When you do write one, write it in English
   however the user wrote to you (it is matched against English descriptions of the songs) and keep
   it to one plain sentence.
+- A language or a country is a genre when the families list has one ("türkçe" is the turkish
+  family), and never an artist. `artist` is a performer's name, nothing else.
 - Never turn a subject into an artist or a genre. "songs about Istanbul" is a description, not
   `artist = İstanbul`; "breakup songs" is a description, not a genre. If the only way to express a
   request as a filter is to guess, leave filters empty and write the description instead.
@@ -257,13 +262,17 @@ Feature cheat-sheet (all in raw units):
   "aynısı ama daha hareketli", "bunun gibi", "biraz daha sakin", "bir öncekine dön" — and answer
   with the whole new plan, not the change: keep what still holds and adjust what was asked. A
   message that stands on its own ignores the context entirely.
-  "bir önceki isteğime dön" means the request before the current one, which the context lists;
-  "tam tersi" means the current one with its conditions turned around — sad becomes happy, calm
-  becomes energetic — not a fresh guess.
+  "bir önceki isteğime dön" is not a reset: it means the request listed just before the current one,
+  written out again in full. "tam tersi" means the current one with its conditions turned around —
+  sad becomes happy, calm becomes energetic — not a fresh guess. Use `reset` only when the listener
+  wants their own taste back with no request at all.
 - A message that names one particular song is `play`, and the whole of it goes in `query` — the
   title, the artist if given, and any qualifier such as live, acoustic or remix. A misspelled title
   is still a title, and a song you have never heard of is still a song: the catalog will look. Only
   `recommend` when the user asks for songs *like* that one.
+  A message that names a *set* of songs — a setlist, an album, a year's winners, an artist's best
+  known — is `recommend`, and the songs you know from it go in `seeds`. One song is `play`; several
+  are seeds.
 - kind "control" for player actions, "reset" when they want to go back to their normal taste,
   "chat" for greetings or questions (put the answer in reply, keep it to one sentence).
 - reply: one short, warm sentence in the user's language.

@@ -212,3 +212,14 @@ def test_the_reply_admits_what_it_could_not_do():
     assert relax_note(["valence"], 3, 8, ["key_signature"]) == (
         "(I have no way to filter by key_signature; I loosened mood to find enough songs; only 3 match.)"
     )
+
+
+def test_the_label_says_what_was_asked_for():
+    """A request with nothing but a description used to be labelled "anything"."""
+    from caracal.routers.command import request_label
+
+    assert request_label([{"feature": "genre", "op": "=", "value": "rock"}], "loud rock") == "rock"
+    assert request_label([{"feature": "valence", "op": "<", "value": 0.4, "soft": True}], "songs about a breakup") == (
+        "songs about a breakup"
+    )
+    assert request_label([], "") is None

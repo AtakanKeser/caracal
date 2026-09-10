@@ -172,3 +172,18 @@ def test_a_condition_the_catalog_cannot_check_is_named_not_dropped():
     assert ("tempo", 120.0) in applied
     assert ("genre", "rock") in applied
     assert intent.unsupported == ["mood_colour"]
+
+
+def test_a_language_is_not_a_performer(catalog):
+    """ "türkçe rap" keeps coming back as artist = turkish, which finds bands with turkish in their
+    name. When the catalog has a family by that name, that is plainly what was meant."""
+    from caracal.interpreter import _sanitise
+    from caracal.interpreter.schema import Filter, Intent
+
+    intent = _sanitise(
+        Intent(
+            kind="recommend",
+            filters=[Filter(feature="artist", op="=", value="turkish"), Filter(feature="artist", op="=", value="Tarkan")],
+        )
+    )
+    assert [(f.feature, f.value) for f in intent.filters] == [("genre", "turkish"), ("artist", "Tarkan")]
