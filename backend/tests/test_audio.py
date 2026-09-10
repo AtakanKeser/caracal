@@ -54,3 +54,28 @@ def test_songs_that_sound_like_the_liked_ones_reach_the_queue(space, catalog):
     ranks = {r.track.id: i for i, r in enumerate(q.items)}
     assert "t110" in ranks
     assert ranks["t110"] < ranks.get("t000", len(q.items))
+
+
+def test_the_space_is_rebuilt_only_when_the_pass_has_added_enough(space, catalog, monkeypatch):
+    """A refresh that finds nothing new keeps the space it already has, object and all."""
+    import caracal.audio as audio
+
+    calls: list[int] = []
+
+    def counted(cls, session, cat):
+        calls.append(1)
+        return AudioSpace(space.rows, space.vectors, cat.size)
+
+    monkeypatch.setattr(AudioSpace, "load", classmethod(counted))
+
+    class FakeSession:
+        def __init__(self, usable: int) -> None:
+            self.usable = usable
+
+        def scalar(self, _stmt) -> int:
+            return self.usable
+
+    assert audio.refresh_audio_space(FakeSession(4), catalog) is space
+    assert not calls
+    assert audio.refresh_audio_space(FakeSession(40), catalog) is not space
+    assert len(calls) == 1

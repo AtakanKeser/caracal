@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from caracal.audio import get_audio_space
+from caracal.audio import get_audio_space, refresh_audio_space
 from caracal.cards import get_card_index
 from caracal.catalog import get_catalog
 from caracal.config import get_settings
@@ -34,8 +34,10 @@ async def lifespan(app: FastAPI):
     videos = get_video_service()
     log.info("catalog: %d tracks · interpreter: %s · youtube: %s", cat.size, interp.provider, videos.active)
     threading.Thread(target=_warm_cards, args=(settings.data_dir, cat), daemon=True).start()
-    threading.Thread(target=_warm_audio, args=(cat,), daemon=True).start()
+    stop_audio = threading.Event()
+    threading.Thread(target=_warm_audio, args=(cat, stop_audio), daemon=True).start()
     yield
+    stop_audio.set()
 
 
 def _warm_cards(data_dir, catalog) -> None:
@@ -47,10 +49,19 @@ def _warm_cards(data_dir, catalog) -> None:
         log.info("card index ready: %d cards", len(index.rows))
 
 
-def _warm_audio(catalog) -> None:
-    """Read the clip embeddings off the request path. Whoever asks for the first queue would
-    otherwise wait for every one of them to come out of the database."""
+AUDIO_REFRESH_S = 1800
+
+
+def _warm_audio(catalog, stop: threading.Event) -> None:
+    """Read the clip embeddings off the request path — whoever asks for the first queue would
+    otherwise wait for every one of them to come out of the database — and pick up the songs the
+    listening pass adds while the app is open, instead of standing still until the next restart."""
     get_audio_space(next(get_session()), catalog)
+    while not stop.wait(AUDIO_REFRESH_S):
+        try:
+            refresh_audio_space(next(get_session()), catalog)
+        except Exception:
+            log.exception("could not refresh the audio space")
 
 
 def create_app() -> FastAPI:

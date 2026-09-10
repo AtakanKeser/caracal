@@ -17,7 +17,7 @@ from __future__ import annotations
 import logging
 
 import numpy as np
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from caracal.catalog import Catalog
@@ -128,6 +128,29 @@ def get_audio_space(session: Session, catalog: Catalog) -> AudioSpace | None:
 def current_space() -> AudioSpace | None:
     """The space as already loaded, without a session to load it with."""
     return _space
+
+
+def refresh_audio_space(session: Session, catalog: Catalog, grow_by: float = 0.05) -> AudioSpace | None:
+    """Rebuild the space if the listening pass has added enough songs to be worth the work.
+
+    Read once at startup, the space would stay at whatever coverage the pass had reached that
+    morning. A listener who leaves the app open should get the songs it heard since. Building a new
+    one and swapping it is safe: a taste vector already made from the old one is a unit vector in
+    the same space, and only which rows carry a vector changes.
+    """
+    global _space
+    have = len(_space.rows) if _space is not None else 0
+    usable = session.scalar(
+        select(func.count()).select_from(TrackAudio).where(TrackAudio.ok, TrackAudio.embedding.is_not(None))
+    )
+    if usable is None or usable < have * (1 + grow_by) or usable < 1:
+        return _space
+    fresh = AudioSpace.load(session, catalog)
+    if fresh is None:
+        return _space
+    log.info("audio space: %d songs listened to, up from %d", len(fresh.rows), have)
+    _space = fresh
+    return fresh
 
 
 def set_audio_space(space: AudioSpace | None) -> None:
