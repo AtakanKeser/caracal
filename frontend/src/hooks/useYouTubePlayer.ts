@@ -61,6 +61,9 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
   const optionsRef = useRef(options)
   const pendingVideoRef = useRef<string | null>(null)
   const playingVideoRef = useRef<string | null>(null)
+  // The video a host switch is being made for. Its own ref because the teardown that the switch
+  // triggers clears the queued-video slot, which would otherwise take it with it.
+  const restartAtRef = useRef<string | null>(null)
   const hostRef = useRef(0)
   const { volume, muted } = useVolume()
   const levelRef = useRef({ volume, muted })
@@ -104,7 +107,8 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
     const container = containerRef.current
     if (!container) return
     // After a host switch the player is rebuilt around whatever was playing, not the first song.
-    const startAt = pendingVideoRef.current ?? seed
+    const startAt = restartAtRef.current ?? pendingVideoRef.current ?? seed
+    restartAtRef.current = null
 
     let cancelled = false
     let player: YTPlayer | null = null
@@ -164,7 +168,7 @@ export function useYouTubePlayer(options: YouTubePlayerOptions): YouTubePlayerCo
               const again = playingVideoRef.current
               if (UNPLAYABLE_ERROR_CODES.has(event.data) && hostRef.current === 0 && again) {
                 hostRef.current = 1
-                pendingVideoRef.current = again
+                restartAtRef.current = again
                 setHostIndex(1)
                 return
               }

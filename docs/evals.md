@@ -642,6 +642,10 @@ A song nobody has listened to scores exactly zero from this term, which is the a
 changes how many songs the term can move and never who wins by default. That is what makes it safe
 to ship at four per cent coverage while the pass keeps running.
 
+The ask suite was re-run against the same backend with the term live: **84% (107 of 128)**, the same
+as its best reading before, with theme at 40% — inside the ±2 per kind the noise floor allows.
+Changing how songs are ranked did not cost anything in understanding what was asked.
+
 ## Recommendation outcomes
 
 `uv run --directory backend python scripts/metrics.py --days 14`: impressions from the
