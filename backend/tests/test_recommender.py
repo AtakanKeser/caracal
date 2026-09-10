@@ -183,3 +183,22 @@ def test_a_year_the_model_got_wrong_does_not_break_the_label():
     assert describe_filters([{"feature": "year", "op": "between", "value": [1990]}]) == "[1990]"
     assert describe_filters([{"feature": "year", "op": "=", "value": "the 90s"}]) == "the 90s"
     assert describe_filters([{"feature": "year", "op": "=", "value": 1994}]) == "1994"
+
+
+def test_a_queue_does_not_repeat_one_reason_for_every_song(catalog):
+    """Asking for a genre used to overwrite every slot's reason with the same sentence, so the one
+    claim the app is built on collapsed into one line printed eight times."""
+    liked = catalog.indices_for(["t000", "t001"])  # two Queen songs
+    tp = TasteProfile(
+        positive=catalog.vector_from_tracks(liked),
+        liked_ids=["t000", "t001"],
+        family_weights={"rock": 1.0},
+        artist_affinity={int(catalog.artist_codes[liked[0]]): 1.0},
+    )
+    q = build_queue(catalog, tp, size=6, seed=2, filters=[{"feature": "genre", "op": "=", "value": "rock"}])
+    reasons = [r.reason for r in q.items]
+    assert len(q.items) >= 3
+    assert len(set(reasons)) > 1, reasons
+    # and the song-specific ones are what most slots carry
+    generic = [r for r in reasons if r.startswith("matches ")]
+    assert len(generic) < len(reasons)

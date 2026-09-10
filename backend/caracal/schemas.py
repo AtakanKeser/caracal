@@ -79,6 +79,13 @@ class ProfileStats(BaseModel):
     likes: int = 0
     dislikes: int = 0
     plays: int = 0
+    # the gap the listener just came back across, and what happened before it
+    last_seen_at: datetime | None = None
+    previous_seen_at: datetime | None = None
+    away_seconds: float | None = None  # how long they were gone, None on a first visit
+    plays_since: int = 0  # played in the session before this one, not in this one
+    likes_since: int = 0
+    new_artists_since: int = 0
 
 
 class PlanOut(BaseModel):

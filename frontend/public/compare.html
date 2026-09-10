@@ -180,7 +180,7 @@
   <div class="legend">
     <span><i class="dot" style="background:var(--old)"></i><b>Eski</b> · :5175</span>
     <span><i class="dot" style="background:var(--new)"></i><b>Yeni</b> · :5174</span>
-    <span><i class="dot" style="background:var(--mix)"></i><b>Üç fikir</b> · :5177 :5178 :5179</span>
+    <span><i class="dot" style="background:var(--mix)"></i><b>2. tur</b> · :5183 :5184 :5185</span>
   </div>
 </header>
 
@@ -205,9 +205,12 @@
     <div class="note">
       Seçimler bu tarayıcıda saklanır. Bitince bana “karşılaştırmayı oku” de, notları alıp
       birleştirmeyi yapayım.<br /><br />
-      Üç fikir de karakalın kendisi üzerine kuruldu: <b>Odadaki kedi</b> hayvanı odaya mimari
-      ölçekte koyar, <b>Alacakaranlık</b> onun avlandığı saati, <b>Caracal Records</b> onu bir plak
-      şirketinin ambleminde kullanır. “Üçü birden” üçünü yan yana verir.<br /><br />
+      <b>2. tur</b> geri dönüş için tasarlandı. <b>Bugünkü sayı</b> her gün seni bekleyen, tarihli
+      ve numaralı bir set verir ve son ziyaretinden beri neyin değiştiğini doğrulanabilir sayılarla
+      söyler. <b>Tek plak</b> bitirdiğin her şarkıyı büyüyen tek bir diske kesip o diski gezilebilir
+      bir haritaya çevirir. <b>Konuşma</b> hiç sıfırlanmayan tek bir sohbettir ve müzik onun içinde
+      çalar. <b>1. tur</b> zanaat için tasarlanmıştı ve “yarın açar mı” ekseninde 3, 3 ve 6 aldı.
+      <br /><br />
       Paneller kendi dinleyicisini kullanır, yani şarkılar farklı olabilir; tasarımı karşılaştırmak
       için bu bir sorun değil.
     </div>
@@ -218,15 +221,21 @@
 const SOURCES = {
   old: { label: 'Eski', url: 'http://localhost:5175/' },
   new: { label: 'Yeni', url: 'http://localhost:5174/' },
-  v1: { label: 'Odadaki kedi', url: 'http://localhost:5177/?api=/api' },
-  v2: { label: 'Alacakaranlık', url: 'http://localhost:5178/?api=/api' },
-  v3: { label: 'Caracal Records', url: 'http://localhost:5179/?api=/api' },
+  v7: { label: '2 · Bugünkü sayı', url: 'http://localhost:5183/?api=/api' },
+  v8: { label: '2 · Tek plak, senin', url: 'http://localhost:5184/?api=/api' },
+  v9: { label: '2 · Konuşma', url: 'http://localhost:5185/?api=/api' },
+  v4: { label: '1 · Tam ekran baskı', url: 'http://localhost:5180/?api=/api' },
+  v5: { label: '1 · Gözler tarlası', url: 'http://localhost:5181/?api=/api' },
+  v6: { label: '1 · Çöl gazetesi', url: 'http://localhost:5182/?api=/api' },
+  v1: { label: 'eski · odadaki kedi', url: 'http://localhost:5177/?api=/api' },
+  v2: { label: 'eski · alacakaranlık', url: 'http://localhost:5178/?api=/api' },
+  v3: { label: 'eski · caracal records', url: 'http://localhost:5179/?api=/api' },
   'harman-night': { label: 'eski deneme · gece odası', url: 'http://localhost:5176/?api=/api&theme=night-room' },
   'harman-paper': { label: 'eski deneme · sıcak kağıt', url: 'http://localhost:5176/?api=/api&theme=warm-paper' },
   'harman-duo': { label: 'eski deneme · iki renk', url: 'http://localhost:5176/?api=/api&theme=duotone' },
   'harman-soul': { label: 'eski deneme · eski ruh', url: 'http://localhost:5176/?api=/api&theme=old-soul' },
 }
-const MIX_DEFAULT = 'v1'
+const MIX_DEFAULT = 'v9'
 const KEY = 'caracal.compare.v1'
 const SIDES_KEY = 'caracal.compare.sides'
 
@@ -256,7 +265,7 @@ const fB = document.getElementById('fB')
 const fC = document.getElementById('fC')
 
 // which design each side shows; remembered so a reload keeps the pairing
-const sides = { ...{ a: 'v1', b: 'v3' }, ...JSON.parse(localStorage.getItem(SIDES_KEY) || '{}') }
+const sides = { ...{ a: 'v7', b: 'v9' }, ...JSON.parse(localStorage.getItem(SIDES_KEY) || '{}') }
 
 function fillSelect(el, side) {
   el.innerHTML = ''
@@ -276,9 +285,9 @@ function fillSelect(el, side) {
 
 function applySides() {
   const triple = stage.dataset.mode === 'triple'
-  const a = triple ? 'v1' : sides.a
-  const b = triple ? 'v2' : sides.b
-  for (const [frame, tagId, key] of [[fA, 'tagA', a], [fB, 'tagB', b], [fC, 'tagC', stage.dataset.mode === 'triple' ? 'v3' : MIX_DEFAULT]]) {
+  const a = triple ? 'v7' : sides.a
+  const b = triple ? 'v8' : sides.b
+  for (const [frame, tagId, key] of [[fA, 'tagA', a], [fB, 'tagB', b], [fC, 'tagC', stage.dataset.mode === 'triple' ? 'v9' : MIX_DEFAULT]]) {
     const src = SOURCES[key]
     if (frame.dataset.key !== key) {
       frame.dataset.key = key

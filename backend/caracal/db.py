@@ -75,6 +75,11 @@ class Profile(Base):
     active_seeds: Mapped[list | None] = mapped_column(JSON, nullable=True)
     # the last few requests, newest last, so "bir önceki isteğime dön" has one to go back to
     recent_requests: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # When this listener was last here, and when the visit before that ended. Without the second
+    # one nothing can tell a coffee break from three days away, and every "since you were last
+    # here" line is really a recap of the listener's own last session read back to them.
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    previous_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # ids the reranker put at the front of this request, best first
     active_picks: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
@@ -299,6 +304,8 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("profiles", "active_seeds", "JSON"),
     ("profiles", "recent_requests", "JSON"),
     ("profiles", "active_picks", "JSON"),
+    ("profiles", "last_seen_at", "DATETIME"),
+    ("profiles", "previous_seen_at", "DATETIME"),
     ("feedback", "progress", "FLOAT"),
     ("feedback", "source", "VARCHAR(16)"),
     ("preview_links", "provider", "VARCHAR(16)"),
