@@ -1,13 +1,15 @@
-"""Read-only catalog endpoints plus YouTube video resolution."""
+"""Read-only catalog endpoints, the clip passthrough, and YouTube video resolution."""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
+import httpx
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from caracal.catalog import Catalog
 from caracal.deps import CatalogDep, PreviewDep, SessionDep, VideoDep
-from caracal.previews import PreviewService, PreviewUnavailableNow
+from caracal.previews import PERISHABLE, PreviewService, PreviewUnavailableNow
 from caracal.schemas import FamilyOut, PreviewOut, TrackOut, UnplayableIn, VideoOut
 from caracal.youtube import VideoService
 
@@ -64,8 +66,80 @@ def unplayable(
     return VideoOut(track_id=t.id, video_id=link.video_id, title=link.title, source=link.source, duration_s=link.duration_s)
 
 
+def clip_url(request: Request, track_id: str, link) -> str:
+    """Where the browser should fetch the clip.
+
+    Apple's URLs are handed out as they are: they keep serving for months and every browser plays
+    them. Deezer's are handed out as a path on this server instead. Two reasons, both measured: the
+    signed URL expires within about fifteen minutes, so a listener who leaves a queue open would
+    reach a dead clip; and a media element in a browser with a content blocker can fail to load
+    dzcdn.net at all — the same bytes, fetched and handed to the player as a blob, play fine, so the
+    clip is not the problem, the direct request is.
+    """
+    if link.provider not in PERISHABLE:
+        return link.preview_url
+    base = str(request.base_url).rstrip("/")
+    return f"{base}/catalog/tracks/{track_id}/clip?country={link.country}"
+
+
+@router.get("/tracks/{track_id}/clip")
+def clip(
+    request: Request,
+    track_id: str,
+    country: str = Query(default="us", min_length=2, max_length=2),
+    catalog: Catalog = CatalogDep,
+    previews: PreviewService = PreviewDep,
+    session: Session = SessionDep,
+):
+    """The 30-second clip itself, passed through from the provider.
+
+    Range requests are forwarded, because that is how a media element asks for audio.
+    """
+    t = catalog.get(track_id)
+    if t is None:
+        raise HTTPException(404, "track not found")
+    try:
+        link = previews.resolve(t, country.lower(), session)
+    except PreviewUnavailableNow:
+        raise HTTPException(503, "preview providers are rate limited, retry shortly", headers={"Retry-After": "5"}) from None
+    if link is None or not link.preview_url:
+        raise HTTPException(404, "no preview available for this track")
+
+    headers = {}
+    if (rng := request.headers.get("range")) is not None:
+        headers["Range"] = rng
+    client = httpx.Client(timeout=20.0, follow_redirects=True)
+    try:
+        upstream = client.send(client.build_request("GET", link.preview_url, headers=headers), stream=True)
+    except httpx.HTTPError as exc:
+        client.close()
+        raise HTTPException(502, "the clip could not be fetched") from exc
+    if upstream.status_code >= 400:
+        upstream.close()
+        client.close()
+        raise HTTPException(404, "the clip is no longer available")
+
+    passed = {
+        k: v
+        for k, v in upstream.headers.items()
+        if k.lower() in ("content-type", "content-length", "content-range", "accept-ranges")
+    }
+    passed.setdefault("accept-ranges", "bytes")
+    passed["cache-control"] = "private, max-age=300"  # as long as the link behind it is good for
+
+    def body():
+        try:
+            yield from upstream.iter_bytes()
+        finally:
+            upstream.close()
+            client.close()
+
+    return StreamingResponse(body(), status_code=upstream.status_code, headers=passed)
+
+
 @router.get("/tracks/{track_id}/preview", response_model=PreviewOut)
 def preview(
+    request: Request,
     track_id: str,
     country: str = Query(default="us", min_length=2, max_length=2),
     catalog: Catalog = CatalogDep,
@@ -88,7 +162,7 @@ def preview(
         provider=link.provider,
         link_url=link.link_url,
         apple_track_id=link.apple_track_id,
-        preview_url=link.preview_url,
+        preview_url=clip_url(request, t.id, link),
         artwork_url=link.artwork_url,
         apple_url=link.apple_url,
         title=link.title,
