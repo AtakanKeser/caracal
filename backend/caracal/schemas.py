@@ -19,7 +19,11 @@ class TrackOut(BaseModel):
     explicit: bool
     genres: list[str]
     families: list[str]
-    features: dict[str, float]
+    # None where the datasets never carried a value. Songs released after the feature dumps — the
+    # current charts — have none at all, and they are deliberately in the catalogue and in queues,
+    # so this is the normal case rather than an error, and saying `float` here was a lie that every
+    # client believed until one of them called .toFixed() on a null.
+    features: dict[str, float | None]
     region: str | None = None
     key: int | None = None  # pitch class, 0 = C … 11 = B
     mode: int | None = None  # 1 major, 0 minor

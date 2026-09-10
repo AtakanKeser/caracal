@@ -2,16 +2,21 @@
  * Types mirroring docs/api.md (Caracal HTTP API v1).
  */
 
+/**
+ * Null where the datasets never carried a value. A song released after the feature dumps — anything
+ * currently in the charts — has none of these, and those songs are deliberately queued, so every
+ * reader has to handle the gap rather than assume a number.
+ */
 export interface TrackFeatures {
-  danceability: number
-  energy: number
-  valence: number
-  acousticness: number
-  instrumentalness: number
-  speechiness: number
-  liveness: number
-  loudness: number
-  tempo: number
+  danceability: number | null
+  energy: number | null
+  valence: number | null
+  acousticness: number | null
+  instrumentalness: number | null
+  speechiness: number | null
+  liveness: number | null
+  loudness: number | null
+  tempo: number | null
 }
 
 export interface Track {
