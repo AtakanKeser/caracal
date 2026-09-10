@@ -60,8 +60,13 @@ class Intent(BaseModel):
     seeds: list[str] = Field(
         default_factory=list,
         description=(
-            "songs to start from when the user says 'like X' or names a list ('Eurovision winners'), "
-            "as '<title> <artist>' each. Name real songs you know; leave empty if you do not."
+            "songs to start from, as '<title> <artist>' each. Fill this whenever the request points at "
+            "particular songs rather than a kind of song: 'like X', an album, a setlist, an artist's "
+            "best known, the winners of something, the songs from a film. Name the ones you are sure "
+            "of — three is plenty, completeness is not the point — and leave out any you would be "
+            "guessing at. A request that points at real songs should not come back with an empty list. "
+            "Each entry is a title and an artist and nothing else: 'As It Was Harry Styles', never the "
+            "name of the award or the album it came from."
         ),
     )
     exclude: list[Filter] = Field(

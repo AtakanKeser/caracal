@@ -432,6 +432,34 @@ listener might not be. It is a second opinion, not a replacement: where the two 
 is a fact about the system; where they disagree, it is a question about which one is asking the
 right thing.
 
+## Where the day ended, 2026-09-10
+
+| kind | at the start of yesterday | now |
+|---|---|---|
+| sound, mood, era, activity, control, record | 100 / 80 / 50 / 30 / 60 / 75% | **100%** each |
+| language | 90% | 90% |
+| negative | 30% | 80% |
+| occasion | 20% | 70% |
+| seed | 50% | 70% |
+| list | 20% | 70% |
+| memory | 20% | 70% |
+| theme | 0% | 50% |
+| **all** | **48%** | **84%** |
+
+Above the noise band, which three identical runs put at 80–81%. Six of the thirteen kinds answer
+every scenario.
+
+The judge, on the same code: theme 64%, list 34%, occasion 18%, and it disagrees with the strict
+suite about occasions in both directions on consecutive runs — 60% then 70% on the lists, 30% then
+18% judged. Its own noise has not been measured yet, and until it is, only the strict suite's total
+is worth reading as a number.
+
+Factual lists are where the model tier shows. Asked for the Grammy record of the year for 2023 it
+names As It Was and Bad Guy — the first is right, the second won three years earlier — and asked for
+Oscar-winning songs it names nothing at all, while naming the Bond themes and the Thriller album
+correctly. Seeds are resolved to one recording per song now, since the catalog offers Billie Jean
+three times and a queue of remixes of one song is not what was asked for.
+
 ## Recommendation outcomes
 
 `uv run --directory backend python scripts/metrics.py --days 14`: impressions from the

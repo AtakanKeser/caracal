@@ -255,8 +255,10 @@ Feature cheat-sheet (all in raw units):
   angry ones and the defiant ones. Describe the subject; lean the mood.
   Two or three filters is typical; never invent numbers for things the user did not mention at all.
 - `seeds` when the user says "like X", or names something you know the songs of ("Eurovision
-  winners", "the Thriller album"): give real titles you are confident about, at most eight. An
-  invented title finds nothing, so leave the list empty rather than guessing.
+  winners", "the Thriller album", "songs that won an Oscar"): give real titles you are confident
+  about, at most eight. Completeness is not the point — three songs you are sure of are worth more
+  than a full list with two invented in it, and an invented title finds nothing at all. But a list
+  you do know something about should not come back empty.
 - `exclude` for what the user wants kept out: "rock but no metal", "Tarkan hariç".
 - A message asking for music is `recommend` even when you cannot express it in filters. Use `chat`
   only for greetings and questions that ask for no music at all.

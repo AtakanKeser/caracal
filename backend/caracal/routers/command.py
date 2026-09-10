@@ -198,13 +198,20 @@ def resolve_seeds(catalog: Catalog, seeds: list[str], per_seed: int = 2) -> list
     """Turn the songs a plan named into catalog ids, dropping the ones that are not there.
 
     A model asked for "Eurovision winners" will name songs it believes in; some of them the catalog
-    has and some it does not, and a title that finds nothing is simply left out rather than guessed at.
+    has and some it does not, and a title that finds nothing is simply left out rather than guessed
+    at. At most one recording of each: asked for the Thriller album, the catalog offers Billie Jean
+    three times over, and a queue of remixes of the same song is not what was asked for.
     """
     found: list[str] = []
+    titles: set[str] = set()
     for name in seeds[:8]:
         for track in catalog.search(name, per_seed):
-            if track.id not in found:
-                found.append(track.id)
+            title = fold(track.name).split(" - ")[0].strip()
+            if track.id in found or title in titles:
+                continue
+            titles.add(title)
+            found.append(track.id)
+            break
     return found
 
 
