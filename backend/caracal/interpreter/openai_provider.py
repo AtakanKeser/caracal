@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from openai import OpenAI
+from pydantic import BaseModel
 
 from caracal.interpreter.prompt import system_prompt
 from caracal.interpreter.schema import Intent
@@ -31,3 +32,12 @@ class OpenAIInterpreter:
         if parsed is None:
             raise RuntimeError("no parsed intent from OpenAI")
         return parsed
+
+    def choose(self, system: str, prompt: str, schema: type[BaseModel]) -> BaseModel:
+        """One structured answer to a one-off question — the reranker's, for now."""
+        response = self.client.responses.parse(
+            model=self.model, instructions=system, input=prompt, text_format=schema, temperature=0
+        )
+        if response.output_parsed is None:
+            raise RuntimeError("no parsed answer from OpenAI")
+        return response.output_parsed

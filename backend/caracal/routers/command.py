@@ -20,6 +20,7 @@ from caracal.interpreter import Interpreter
 from caracal.interpreter.rules import references_earlier
 from caracal.interpreter.schema import Intent
 from caracal.recommender import describe_filters
+from caracal.rerank import SHORTLIST, pick
 from caracal.routers.profiles import charge_llm_use, llm_budget_left, make_queue, record_queue
 from caracal.schemas import CommandIn, CommandOut, IntentOut, QueueItemOut, QueueOut, TrackOut
 
@@ -163,6 +164,7 @@ def command(
     profile.active_label = request_label(filters, intent.description)
     profile.active_text = card_hits(catalog, interpreter, card_query(interpreter, intent, body.message, source))
     profile.active_seeds = resolve_seeds(catalog, intent.seeds) or None
+    profile.active_picks = best_of_shortlist(catalog, interpreter, intent, profile.active_text, filters) or None
     remembered = profile.active_label or intent.description or body.message[:80]
     profile.recent_requests = ((profile.recent_requests or []) + [remembered])[-RECENT_REQUESTS:]
     session.commit()
@@ -244,6 +246,28 @@ def conversation_context(catalog: Catalog, session: Session, profile: Profile) -
     if played:
         lines.append("Just played: " + "; ".join(f"{t.name} by {t.primary_artist}" for t in played))
     return "\n".join(lines)
+
+
+def best_of_shortlist(
+    catalog: Catalog, interpreter: Interpreter, intent: Intent, hits: dict | None, filters: list[dict[str, Any]]
+) -> list[str]:
+    """Ask the model which of the songs the index found actually answer the request.
+
+    Only for requests whose meaning a filter cannot hold: a genre or a decade is already exactly
+    answered, and there would be nothing for a reader to add. The shortlist is what the cards
+    matched, narrowed to what the listener's conditions allow, so the model is never choosing
+    between songs the request already ruled out.
+    """
+    if not intent.description.strip() or not hits or interpreter.llm is None:
+        return []
+    if intent.seeds:
+        return []  # the request named its own answers; there is nothing to choose between
+    allowed = catalog.filter_mask([f for f in filters if not f.get("soft")])
+    rows = [catalog.id_to_idx[t] for t in hits["ids"] if t in catalog.id_to_idx]
+    rows = [r for r in rows if allowed[r]][:SHORTLIST]
+    index = get_card_index(get_settings().data_dir, catalog)
+    cards = index.cards_for([catalog.ids[r] for r in rows]) if index else {}
+    return pick(interpreter.llm, intent.description, catalog, rows, cards)
 
 
 def card_query(interpreter: Interpreter, intent: Intent, message: str, source: str) -> str:

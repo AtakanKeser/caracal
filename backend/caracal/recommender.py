@@ -98,6 +98,7 @@ W_REGION_BONUS, W_REGION_PENALTY = 0.25, 0.6  # own language: gentle lift; forei
 W_ARTIST, W_FATIGUE, W_COLD_OBSCURE = 0.45, 0.2, 0.5
 W_TEXT = 0.8  # how much a card matching the listener's words is worth next to audio similarity
 W_SOFT = 0.5  # a preference the listener did not ask for in so many words: a lean, not a rule
+W_PICK = 1.6  # a song the model read the shortlist and chose; the first pick is worth the most
 W_SEED_HIT = 1.2  # a song the request actually named ("Eurovision winners", "the Thriller album")
 W_SEED_SIM = 0.9  # and songs that sound like the ones it named ("Şımarık gibi")
 W_KNOWN = 0.15  # tracks with full metadata (year, popularity, genres) are a safer bet than the long tail
@@ -459,6 +460,7 @@ def build_queue(
     seed: int | None = None,
     text_scores: np.ndarray | None = None,
     seed_rows: np.ndarray | None = None,
+    picked_rows: np.ndarray | None = None,
 ) -> QueueResult:
     rng = np.random.default_rng(seed)
     filters = filters or []
@@ -490,6 +492,9 @@ def build_queue(
     lean = soft_bonus(catalog, applied)
     if lean is not None:
         score += W_SOFT * lean
+    if picked_rows is not None and len(picked_rows):
+        # the model read the shortlist in order; the further down its list, the less it is worth
+        score[picked_rows] += W_PICK * np.linspace(1.0, 0.4, len(picked_rows), dtype="float32")
     if seed_rows is not None and len(seed_rows):
         # the songs a request named are answers in their own right ("Eurovision winners"), and they
         # are also the shape of the answer ("Şımarık gibi"), so both the songs and their neighbours lift

@@ -371,6 +371,40 @@ change; the six stable kinds are the ones where a single scenario means somethin
 The parser is pinned to temperature 0 and is still not deterministic — the provider does not promise
 it — and the queue keeps a small random term of its own, which is what the remaining movement is.
 
+## Reading the shortlist, 2026-09-10
+
+The card index finds the right song and then buries it. Measured over the knowledge scenarios:
+
+| | @5 | @20 | @50 | @200 | @1000 |
+|---|---|---|---|---|---|
+| a right answer is in the top… | 36% | 44% | 52% | **76%** | **92%** |
+
+Everything between five and two hundred is a song the app has already found and does not play. So
+the model now reads that shortlist — two hundred songs with what is known about each, about ten
+thousand tokens and a fifth of a cent — and says which of them actually answer the request. It runs
+only where meaning is in play: a genre or a decade is already exactly answered, and a request that
+named its own songs has nothing to choose between (leaving those alone recovered the two scenarios
+the first version cost).
+
+What it picks, traced on three requests:
+
+| request | chosen, with their rank in the index |
+|---|---|
+| ayrılık şarkıları | We Are Never Ever Getting Back Together (#15), idontwannabeyouanymore (#19), Turning Tables (#39), All Too Well (#42), Last Kiss (#54), Out Of The Woods (#173) |
+| İstanbul hakkında şarkılar | Istanbul (Not Constantinople) (#1), İstanbul'da Sonbahar (#3), Sensiz İstanbul'a Düşmanım (#4), İstanbul İstanbul Olalı (#5) |
+| yağmur hakkında şarkılar | Why Does It Always Rain On Me? (#2), Feels Like Rain (#3), It's Raining Again (#6), Rain (#7) |
+
+Those are answers. The suite scores them as misses, and this is where its theme and occasion rows
+stop meaning what they claim: they ask for one of a handful of named songs — "someone like you |
+adele", "back to black | amy winehouse" — and a queue of Taylor Swift breakup songs is not on the
+list. The total stayed at 80% and theme fell to 30%, both of which say more about the measurement
+than about the queue.
+
+The strict lists stay as they are: they are a floor that cannot be argued with, and widening them
+to fit today's output would be worth nothing tomorrow. What is needed alongside them is a judge that
+reads the request and the songs that came back — names and artists only, never the cards that
+retrieved them — and says whether they answer it.
+
 ## Recommendation outcomes
 
 `uv run --directory backend python scripts/metrics.py --days 14`: impressions from the

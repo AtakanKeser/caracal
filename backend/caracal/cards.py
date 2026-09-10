@@ -50,6 +50,7 @@ class CardIndex:
         known = cards["knowledge"].to_numpy(dtype=bool) if "knowledge" in cards.columns else np.ones(len(cards), bool)
         self.searchable = np.flatnonzero(known) if known.any() else np.arange(len(cards))
         self.size = catalog.size
+        self._text: dict[str, str] = dict(zip(cards["id"], cards["card"], strict=True))
         self._model = None
         self._lock = threading.Lock()
 
@@ -72,6 +73,10 @@ class CardIndex:
             rows = self.searchable[start : start + CHUNK]
             out[start : start + len(rows)] = self.vectors[rows].astype("float32") @ vector
         return out
+
+    def cards_for(self, track_ids: list[str]) -> dict[str, str]:
+        """The card text for these tracks, for anything that has to read them rather than match them."""
+        return {t: self._text[t] for t in track_ids if t in self._text}
 
     def search(self, query: str, keep: int = 1000) -> list[tuple[int, float]]:
         """The `keep` best-matching tracks for a sentence, as (catalog row, 0..1 strength).

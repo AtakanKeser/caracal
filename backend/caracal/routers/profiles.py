@@ -153,6 +153,7 @@ def make_queue(
         exclude_ids=exclude,
         text_scores=text_scores_for(catalog, profile),
         seed_rows=catalog.indices_for(profile.active_seeds or []),
+        picked_rows=catalog.indices_for(profile.active_picks or []),
     )
     label = profile.active_label or seed_label(catalog, profile) or ("Your taste" if not tp.is_cold else "Getting to know you")
     queue_id = record_queue(
