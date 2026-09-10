@@ -180,7 +180,7 @@
   <div class="legend">
     <span><i class="dot" style="background:var(--old)"></i><b>Eski</b> · :5175</span>
     <span><i class="dot" style="background:var(--new)"></i><b>Yeni</b> · :5174</span>
-    <span><i class="dot" style="background:var(--mix)"></i><b>2. tur</b> · :5183 :5184 :5185</span>
+    <span><i class="dot" style="background:var(--mix)"></i><b>3. tur</b> · :5186 :5187 :5188</span>
   </div>
 </header>
 
@@ -205,6 +205,11 @@
     <div class="note">
       Seçimler bu tarayıcıda saklanır. Bitince bana “karşılaştırmayı oku” de, notları alıp
       birleştirmeyi yapayım.<br /><br />
+      <b>3. tur</b>'un tek hedefi üç eksenden de en az 9 almak. <b>Raf</b> sen gelmeden önce
+      seçilip yazılmış bir seti tutar ve ne zaman yazıldığını kanıtlar. <b>Uzun kulaklar</b> bir
+      şeyi beğendiğin anda arka planda sonraki seti kurar. <b>Her şarkı bir kapı</b> sekmeyi
+      kapatırken oturduğun yeri yazar. Üçünde de her şarkı beş kapı taşır ve hiçbiri model
+      hakkından harcamaz.<br /><br />
       <b>2. tur</b> geri dönüş için tasarlandı. <b>Bugünkü sayı</b> her gün seni bekleyen, tarihli
       ve numaralı bir set verir ve son ziyaretinden beri neyin değiştiğini doğrulanabilir sayılarla
       söyler. <b>Tek plak</b> bitirdiğin her şarkıyı büyüyen tek bir diske kesip o diski gezilebilir
@@ -221,6 +226,9 @@
 const SOURCES = {
   old: { label: 'Eski', url: 'http://localhost:5175/' },
   new: { label: 'Yeni', url: 'http://localhost:5174/' },
+  v10: { label: '3 · Raf', url: 'http://localhost:5186/?api=/api' },
+  v11: { label: '3 · Uzun kulaklar', url: 'http://localhost:5187/?api=/api' },
+  v12: { label: '3 · Her şarkı bir kapı', url: 'http://localhost:5188/?api=/api' },
   v7: { label: '2 · Bugünkü sayı', url: 'http://localhost:5183/?api=/api' },
   v8: { label: '2 · Tek plak, senin', url: 'http://localhost:5184/?api=/api' },
   v9: { label: '2 · Konuşma', url: 'http://localhost:5185/?api=/api' },
@@ -235,7 +243,7 @@ const SOURCES = {
   'harman-duo': { label: 'eski deneme · iki renk', url: 'http://localhost:5176/?api=/api&theme=duotone' },
   'harman-soul': { label: 'eski deneme · eski ruh', url: 'http://localhost:5176/?api=/api&theme=old-soul' },
 }
-const MIX_DEFAULT = 'v9'
+const MIX_DEFAULT = 'v12'
 const KEY = 'caracal.compare.v1'
 const SIDES_KEY = 'caracal.compare.sides'
 
@@ -265,7 +273,7 @@ const fB = document.getElementById('fB')
 const fC = document.getElementById('fC')
 
 // which design each side shows; remembered so a reload keeps the pairing
-const sides = { ...{ a: 'v7', b: 'v9' }, ...JSON.parse(localStorage.getItem(SIDES_KEY) || '{}') }
+const sides = { ...{ a: 'v10', b: 'v12' }, ...JSON.parse(localStorage.getItem(SIDES_KEY) || '{}') }
 
 function fillSelect(el, side) {
   el.innerHTML = ''
@@ -285,9 +293,9 @@ function fillSelect(el, side) {
 
 function applySides() {
   const triple = stage.dataset.mode === 'triple'
-  const a = triple ? 'v7' : sides.a
-  const b = triple ? 'v8' : sides.b
-  for (const [frame, tagId, key] of [[fA, 'tagA', a], [fB, 'tagB', b], [fC, 'tagC', stage.dataset.mode === 'triple' ? 'v9' : MIX_DEFAULT]]) {
+  const a = triple ? 'v10' : sides.a
+  const b = triple ? 'v11' : sides.b
+  for (const [frame, tagId, key] of [[fA, 'tagA', a], [fB, 'tagB', b], [fC, 'tagC', stage.dataset.mode === 'triple' ? 'v12' : MIX_DEFAULT]]) {
     const src = SOURCES[key]
     if (frame.dataset.key !== key) {
       frame.dataset.key = key

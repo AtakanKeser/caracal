@@ -29,8 +29,12 @@ class Settings(BaseSettings):
         "http://localhost:5174",
         "http://127.0.0.1:5174",
     ]
-    # any Vercel deployment of the frontend (previews included); set to your own domain pattern in production
-    cors_origin_regex: str | None = r"https://.*\.vercel\.app"
+    # Any Vercel deployment of the frontend (previews included), and any port on this machine.
+    # The localhost half is what lets a second copy of the frontend — a design variant, a branch
+    # checked out beside the first — talk to the same backend without editing a list of ports; a
+    # page can only use it if it is already being served from this machine. Set this to your own
+    # domain pattern in production, which replaces both halves.
+    cors_origin_regex: str | None = r"https://.*\.vercel\.app|http://(localhost|127\.0\.0\.1):\d+"
 
     # language model used to interpret chat commands (first configured provider wins)
     anthropic_api_key: str | None = None
