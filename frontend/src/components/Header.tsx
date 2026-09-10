@@ -13,6 +13,10 @@ interface HeaderProps {
   clearing: boolean
   onClear: () => void
   onOpenHistory: () => void
+  /** Forget what the DJ has learned about this listener, keeping the listener. */
+  onResetTaste?: () => void
+  /** Leave this listener behind and start again as a stranger. */
+  onStartOver?: () => void
   /** Sign in with Google: the client id (null = hidden), the signed-in profile, and the handlers. */
   googleClientId?: string | null
   account?: Profile | null
@@ -84,6 +88,8 @@ export function Header({
   clearing,
   onClear,
   onOpenHistory,
+  onResetTaste,
+  onStartOver,
   googleClientId = null,
   account = null,
   authBusy = false,
@@ -134,6 +140,31 @@ export function Header({
           <HistoryIcon />
           <span>History</span>
         </button>
+        {onResetTaste && (
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            onClick={() => {
+              // both of these throw work away, so both ask first
+              if (window.confirm('Forget everything the DJ has learned about you? Your first choices stay.')) onResetTaste()
+            }}
+            title="Likes, skips and history go; the queue starts cold again"
+          >
+            Reset taste
+          </button>
+        )}
+        {onStartOver && (
+          <button
+            type="button"
+            className="btn btn--ghost btn--sm"
+            onClick={() => {
+              if (window.confirm('Leave this listener behind and start again from the beginning?')) onStartOver()
+            }}
+            title="A new listener, back at the first screen"
+          >
+            Start over
+          </button>
+        )}
         {signedIn && account ? (
           <div className="account" title={account.email ?? account.name}>
             {account.avatar_url ? (

@@ -15,6 +15,10 @@ export interface ProfileState {
   saveOnboarding: (body: OnboardingRequest) => Promise<Profile>
   setProfile: (profile: Profile) => void
   retry: () => void
+  /** Forget what the DJ has learned, and keep the listener and what they chose at the start. */
+  resetTaste: () => Promise<void>
+  /** Leave this listener behind: the next visit starts at the beginning, as a stranger. */
+  startOver: () => void
 }
 
 /** Reads the stored id; a profile saved under the pre-rebrand key is carried over once. */
@@ -28,6 +32,15 @@ function readStoredId(): string | null {
     return legacy
   } catch {
     return null
+  }
+}
+
+function forgetId(): void {
+  try {
+    window.localStorage.removeItem(PROFILE_STORAGE_KEY)
+    window.localStorage.removeItem(LEGACY_PROFILE_STORAGE_KEY)
+  } catch {
+    // Storage unavailable; the reload below still hands back a fresh listener.
   }
 }
 
@@ -145,5 +158,22 @@ export function useProfile(enabled: boolean): ProfileState {
 
   const retry = useCallback(() => setAttempt((n) => n + 1), [])
 
-  return { profile, status, error, refresh, saveOnboarding, setProfile, retry }
+  const resetTaste = useCallback(async () => {
+    if (!profileId) return
+    try {
+      setProfile(await api.resetTaste(profileId))
+      toast.success('Forgot what it had learned about you.')
+    } catch (err) {
+      toast.error(describeError(err))
+    }
+  }, [profileId, setProfile])
+
+  const startOver = useCallback(() => {
+    forgetId()
+    // a full reload rather than resetting the pieces by hand: every hook here holds something about
+    // this listener, and the one thing worse than a stale queue is a half-cleared one
+    window.location.reload()
+  }, [])
+
+  return { profile, status, error, refresh, saveOnboarding, setProfile, retry, resetTaste, startOver }
 }

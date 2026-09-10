@@ -234,6 +234,11 @@ export function clearFilters(id: string): Promise<Profile> {
   return request<Profile>(`/profiles/${enc(id)}/filters`, { method: 'DELETE' })
 }
 
+/** Forget everything this listener taught the DJ, and keep the listener. */
+export function resetTaste(id: string): Promise<Profile> {
+  return request<Profile>(`/profiles/${enc(id)}/taste`, { method: 'DELETE' })
+}
+
 export function sendCommand(id: string, message: string): Promise<CommandResponse> {
   return request<CommandResponse>(`/profiles/${enc(id)}/command`, { method: 'POST', body: { message } })
 }

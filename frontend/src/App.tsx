@@ -89,6 +89,8 @@ export default function App() {
     saveOnboarding,
     setProfile,
     retry: retryProfile,
+    resetTaste,
+    startOver,
   } = useProfile(health === 'ok')
 
   // Sign in with Google: the account profile replaces whatever profile was in use.
@@ -396,6 +398,8 @@ export default function App() {
           clearing={clearing}
           onClear={() => void clearSteering()}
           onOpenHistory={openHistory}
+          onResetTaste={() => void resetTaste().then(() => void queue.reload())}
+          onStartOver={startOver}
           googleClientId={auth.googleClientId}
           account={activeProfile}
           authBusy={auth.busy}

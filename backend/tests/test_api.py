@@ -223,3 +223,37 @@ def test_the_label_says_what_was_asked_for():
         "songs about a breakup"
     )
     assert request_label([], "") is None
+
+
+def test_resetting_the_taste_keeps_the_listener(app_client, catalog):
+    """Everything the DJ was taught goes; who was teaching it stays, and so does what they chose
+    at the start, because they chose that on purpose."""
+    from sqlalchemy import select
+
+    from caracal.db import Feedback, Play, Profile, Recommendation, get_session
+
+    pid = app_client.post("/profiles", json={"name": "Forget me"}).json()["id"]
+    app_client.put(
+        f"/profiles/{pid}/onboarding",
+        json={"families": ["jazz"], "decades": [], "moods": [], "seed_track_ids": []},
+    )
+    queue = app_client.post(f"/profiles/{pid}/queue", json={"size": 3, "exclude_ids": []}).json()
+    track = queue["items"][0]["track"]["id"]
+    app_client.post(f"/profiles/{pid}/feedback", json={"track_id": track, "kind": "like", "source": "preview"})
+    app_client.post(f"/profiles/{pid}/plays", json={"track_id": track})
+    app_client.post(f"/profiles/{pid}/command", json={"message": "sad jazz"})
+
+    session = next(get_session())
+    counts = lambda: [  # noqa: E731
+        len(session.execute(select(t).where(t.profile_id == pid)).scalars().all()) for t in (Feedback, Play, Recommendation)
+    ]
+    assert all(c > 0 for c in counts())
+
+    after = app_client.delete(f"/profiles/{pid}/taste")
+    assert after.status_code == 200 and after.json()["id"] == pid
+    session.expire_all()
+    assert counts() == [0, 0, 0]
+    profile = session.execute(select(Profile).where(Profile.id == pid)).scalar_one()
+    assert profile.onboarding["families"] == ["jazz"]  # their own choice, kept
+    assert (profile.active_filters, profile.active_picks, profile.recent_requests) == (None, None, None)
+    assert app_client.post(f"/profiles/{pid}/queue", json={"size": 3, "exclude_ids": []}).json()["cold_start"] is True

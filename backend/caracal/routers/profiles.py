@@ -6,7 +6,7 @@ import secrets
 
 import numpy as np
 from fastapi import APIRouter, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from caracal.catalog import Catalog
@@ -286,6 +286,22 @@ def clear_steering(profile: Profile) -> None:
     profile.active_text = None
     profile.active_seeds = None
     profile.active_picks = None
+
+
+@router.delete("/{profile_id}/taste", response_model=ProfileOut)
+def reset_taste(profile: Profile = ProfileDep, session: Session = SessionDep):
+    """Forget everything this listener has taught the DJ, and keep the listener.
+
+    Likes, dislikes, skips, completions, what was played and what was recommended — all of it goes,
+    so the next queue is a cold start again. What they chose at onboarding stays, because they chose
+    it on purpose; leaving the profile entirely is the client's business, not a row in this table.
+    """
+    for table in (Feedback, Play, Recommendation):
+        session.execute(delete(table).where(table.profile_id == profile.id))
+    clear_steering(profile)
+    profile.recent_requests = None
+    session.commit()
+    return profile_out(profile, session)
 
 
 @router.delete("/{profile_id}/filters", response_model=ProfileOut)
