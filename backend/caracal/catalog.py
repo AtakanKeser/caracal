@@ -373,6 +373,9 @@ class Catalog:
         """Apply a list of {feature, op, value} rules and return a boolean mask."""
         mask = np.ones(self.size, dtype=bool)
         for rule in filters:
+            if rule.get("exclude"):  # "rock but no metal": the rule says what must not be there
+                mask &= ~self.filter_mask([{k: v for k, v in rule.items() if k != "exclude"}])
+                continue
             f = str(rule.get("feature", "")).lower()
             op = str(rule.get("op", "="))
             val = rule.get("value")

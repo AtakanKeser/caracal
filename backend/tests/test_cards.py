@@ -85,7 +85,8 @@ def test_a_request_carries_the_card_search_with_it(app_client, catalog):
     try:
         pid = app_client.post("/profiles", json={"name": "Semantic"}).json()["id"]
         app_client.post(f"/profiles/{pid}/command", json={"message": "sad songs about the sea"})
-        assert index.queries == ["sad songs about the sea"]  # the listener's own words, not the filters
+        # no model here, so the listener's own words stand in for the description it would have written
+        assert index.queries == ["sad songs about the sea"]
 
         stored = session.execute(select(Profile.active_text).where(Profile.id == pid)).scalar_one()
         assert stored["ids"] == [catalog.ids[2], catalog.ids[5]] and stored["scores"] == [1.0, 0.5]
@@ -126,3 +127,50 @@ def test_only_a_genre_the_listener_named_is_a_condition(app_client):
     assert marked("ayrılık şarkıları", ["chill / lo-fi"]) == [True]
     assert marked("yağmur hakkında şarkılar", ["world"]) == [True]
     assert marked("play some jazz", ["jazz"]) == [False]
+
+
+def test_a_named_song_that_is_not_in_the_catalog_is_left_out(catalog):
+    """A model naming "Eurovision winners" will name songs the catalog does not have. Those simply
+    do not become seeds; nothing is guessed in their place."""
+    from caracal.routers.command import resolve_seeds
+
+    real = catalog.track_at(0)
+    found = resolve_seeds(catalog, [f"{real.name} {real.primary_artist}", "Nonexistent Song By Nobody At All"])
+    assert real.id in found
+    assert len(found) <= 2  # per_seed=2 for the one that matched, nothing for the one that did not
+
+
+def test_the_cards_are_searched_only_when_meaning_is_in_play(app_client):
+    """The plan's description when there is one; the listener's words when there is no model; and
+    nothing at all for a request that is fully expressed as filters."""
+    from caracal import deps
+    from caracal.interpreter.schema import Intent
+    from caracal.routers.command import card_query
+
+    interpreter = deps.get_interpreter()
+
+    def q(description: str, message: str, source: str) -> str:
+        return card_query(interpreter, Intent(kind="recommend", description=description), message, source)
+
+    assert q("songs about Istanbul", "İstanbul hakkında şarkılar", "llm") == "songs about Istanbul"
+    assert q("", "koşu için dakikada 170 vuruş", "llm") == ""  # the model said it is all filters
+    assert q("", "sad songs about the sea", "rules") == "sad songs about the sea"
+    assert q("", "sad 90s rock", "rules") == ""  # the rules read it completely
+
+
+def test_a_queue_built_from_named_songs_says_so(app_client, catalog):
+    """ "Şımarık gibi" is not "Getting to know you"; the label should name what the request named."""
+    from sqlalchemy import select
+
+    from caracal.db import Profile, get_session
+    from caracal.routers.profiles import seed_label
+
+    pid = app_client.post("/profiles", json={"name": "Seeded"}).json()["id"]
+    session = next(get_session())
+    profile = session.execute(select(Profile).where(Profile.id == pid)).scalar_one()
+    profile.active_seeds = [catalog.ids[4], catalog.ids[9]]
+    session.commit()
+
+    first = catalog.track_at(4)
+    assert seed_label(catalog, profile) == f"{first.name} · {first.primary_artist} and 1 more"
+    assert app_client.post(f"/profiles/{pid}/queue", json={"size": 3, "exclude_ids": []}).json()["label"].startswith(first.name)

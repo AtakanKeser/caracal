@@ -22,15 +22,52 @@ class Filter(BaseModel):
 
 
 class Intent(BaseModel):
+    """What one message asked for.
+
+    Two halves, because a request has two. `filters` are conditions the catalog can check and the
+    listener stated — a genre, a decade, no explicit lyrics — and they are never quietly dropped.
+    `description` is everything a filter cannot hold: what the songs should be about, when they fit,
+    what they should feel like. It is matched against the songs' cards, so it is written in English
+    whatever the listener spoke, because that is the language the cards are in.
+    """
+
     kind: Literal["recommend", "play", "control", "reset", "chat"] = Field(
         description=(
-            "recommend: build a queue from filters; play: a specific song/artist the user named; "
+            "recommend: build a queue; play: a specific song/artist the user named; "
             "control: player action; reset: clear filters and go back to the user's taste; "
-            "chat: anything else (answer in reply)"
+            "chat: greetings and questions with no music request in them (answer in reply)"
         )
     )
-    filters: list[Filter] = Field(default_factory=list)
+    filters: list[Filter] = Field(
+        default_factory=list,
+        description="conditions the user stated and the catalog can check. Leave empty rather than inventing one.",
+    )
+    soft: list[Filter] = Field(
+        default_factory=list,
+        description=(
+            "preferences you inferred rather than heard: a genre that would suit a mood, a tempo that "
+            "would suit an activity. These lean the queue; they never rule anything out."
+        ),
+    )
+    description: str = Field(
+        default="",
+        description=(
+            "for kind=recommend: one English sentence describing the songs being asked for — what they "
+            "are about, the occasion, the feeling. Always English, even when the user wrote in another "
+            "language. Empty only when the request is purely about measurable features."
+        ),
+    )
+    seeds: list[str] = Field(
+        default_factory=list,
+        description=(
+            "songs to start from when the user says 'like X' or names a list ('Eurovision winners'), "
+            "as '<title> <artist>' each. Name real songs you know; leave empty if you do not."
+        ),
+    )
+    exclude: list[Filter] = Field(
+        default_factory=list, description="what the user asked to keep out: 'rock but no metal', 'except Tarkan'"
+    )
     query: str | None = Field(default=None, description="for kind=play: '<song> <artist>' as the user said it")
     action: Literal["pause", "resume", "skip", "volume_up", "volume_down", "like", "dislike", "mute", "unmute"] | None = None
-    reply: str = Field(default="", description="one short, friendly DJ sentence to show the user")
+    reply: str = Field(default="", description="one short, friendly DJ sentence to show the user, in the user's language")
     limit: int = 8

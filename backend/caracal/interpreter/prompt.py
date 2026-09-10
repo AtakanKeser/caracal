@@ -16,7 +16,73 @@ EXAMPLES: list[tuple[str, dict]] = [
                 {"feature": "valence", "op": "<", "value": 0.35},
                 {"feature": "acousticness", "op": ">", "value": 0.6},
             ],
+            "description": "quiet, sad, acoustic songs",
             "reply": "Quiet, sad and acoustic coming up.",
+            "limit": 8,
+        },
+    ),
+    (
+        "ayrılık şarkıları",
+        {
+            "kind": "recommend",
+            "filters": [],
+            "soft": [{"feature": "valence", "op": "<", "value": 0.45}],
+            "description": "songs about a breakup, about a relationship ending",
+            "reply": "Ayrılık şarkıları geliyor.",
+            "limit": 8,
+        },
+    ),
+    (
+        "İstanbul hakkında şarkılar",
+        {
+            "kind": "recommend",
+            "filters": [],
+            "description": "songs about Istanbul, the city itself",
+            "reply": "İstanbul'u anlatan şarkılar geliyor.",
+            "limit": 8,
+        },
+    ),
+    (
+        "düğün için şarkılar",
+        {
+            "kind": "recommend",
+            "filters": [],
+            "soft": [{"feature": "valence", "op": ">", "value": 0.6}],
+            "description": "happy, celebratory songs that fit a wedding",
+            "reply": "Düğüne yakışan şarkılar hazırlıyorum.",
+            "limit": 8,
+        },
+    ),
+    (
+        "rock ama metal olmasın",
+        {
+            "kind": "recommend",
+            "filters": [{"feature": "genre", "op": "=", "value": "rock"}],
+            "exclude": [{"feature": "genre", "op": "=", "value": "metal"}],
+            "description": "rock songs, nothing heavy",
+            "reply": "Rock geliyor, metal yok.",
+            "limit": 8,
+        },
+    ),
+    (
+        "Tarkan'ın Şımarık'ı gibi şarkılar",
+        {
+            "kind": "recommend",
+            "filters": [],
+            "seeds": ["Şımarık Tarkan"],
+            "description": "playful, danceable Turkish pop like Tarkan's Şımarık",
+            "reply": "Şımarık tadında şeyler geliyor.",
+            "limit": 8,
+        },
+    ),
+    (
+        "Eurovision kazananları",
+        {
+            "kind": "recommend",
+            "filters": [],
+            "seeds": ["Waterloo ABBA", "Euphoria Loreen", "Arcade Duncan Laurence", "Toy Netta"],
+            "description": "songs that won the Eurovision Song Contest",
+            "reply": "Eurovision kazananları geliyor.",
             "limit": 8,
         },
     ),
@@ -29,7 +95,48 @@ EXAMPLES: list[tuple[str, dict]] = [
                 {"feature": "year", "op": "between", "value": [1980, 1989]},
                 {"feature": "popularity", "op": ">", "value": 60},
             ],
+            "description": "well-known rock anthems from the 1980s",
             "reply": "Big 80s rock anthems it is.",
+            "limit": 8,
+        },
+    ),
+    (
+        "koşu için dakikada 170 vuruş",
+        {
+            "kind": "recommend",
+            "filters": [{"feature": "tempo", "op": ">=", "value": 170}],
+            "description": "",
+            "reply": "Dakikada 170 vuruşluk tempoyla geliyor.",
+            "limit": 8,
+        },
+    ),
+    (
+        "canlı konser kayıtları",
+        {
+            "kind": "recommend",
+            "filters": [{"feature": "liveness", "op": ">", "value": 0.7}],
+            "description": "",
+            "reply": "Canlı kayıtlar geliyor.",
+            "limit": 8,
+        },
+    ),
+    (
+        "huzurlu, sakin",
+        {
+            "kind": "recommend",
+            "filters": [{"feature": "energy", "op": "<", "value": 0.4}],
+            "description": "",
+            "reply": "Sakin şeyler geliyor.",
+            "limit": 8,
+        },
+    ),
+    (
+        "hüzünlü ama yavaş olmasın",
+        {
+            "kind": "recommend",
+            "filters": [{"feature": "valence", "op": "<", "value": 0.35}, {"feature": "tempo", "op": ">", "value": 110}],
+            "description": "",
+            "reply": "Hüzünlü ama ağır olmayan şeyler geliyor.",
             "limit": 8,
         },
     ),
@@ -42,6 +149,18 @@ EXAMPLES: list[tuple[str, dict]] = [
             "filters": [],
             "limit": 1,
         },
+    ),
+    (
+        "Bohemian Rhapsody canlı versiyonu",
+        {"kind": "play", "query": "bohemian rhapsody live", "reply": "Canlı kaydı çalıyorum.", "filters": [], "limit": 1},
+    ),
+    (
+        "tarkn şımarık",
+        {"kind": "play", "query": "şımarık tarkan", "reply": "Şımarık geliyor.", "filters": [], "limit": 1},
+    ),
+    (
+        "BLOK3 Sebebi Yar",
+        {"kind": "play", "query": "sebebi yar blok3", "reply": "Sebebi Yar geliyor.", "filters": [], "limit": 1},
     ),
     (
         "turn it down a bit",
@@ -84,8 +203,38 @@ Feature cheat-sheet (all in raw units):
   in general. If they name a specific song, use kind "play" with a query instead.
 - The current year is {year}: "this year" means {year}, "new releases" means {year - 1}..{year},
   "last year" means {year - 1}. Never guess the year from your training data.
-- Only add filters the user implied. Two or three filters is typical; never invent numbers for
-  things the user did not mention.
+- A request has two halves and both matter, and most requests have only the first.
+  `filters` come first: anything the user named that the catalog can check — a genre, a decade, a
+  tempo, an energy, a loudness, a liveness, explicit or not — is a filter, always, and the
+  description never replaces it. Mood words are measurable too: sad is low valence, calm is low
+  energy, danceable is high danceability.
+  `description` is only for what no filter can hold: what the songs are *about*, the occasion, the
+  story. Leave it empty when the request is purely about how the music sounds — "170 bpm", "live
+  recordings", "sad but not slow" need no description. When you do write one, write it in English
+  however the user wrote to you (it is matched against English descriptions of the songs) and keep
+  it to one plain sentence.
+- Never turn a subject into an artist or a genre. "songs about Istanbul" is a description, not
+  `artist = İstanbul`; "breakup songs" is a description, not a genre. If the only way to express a
+  request as a filter is to guess, leave filters empty and write the description instead.
+- `soft` is narrow: it is for something the user never referred to at all — a genre you picked
+  because it would suit an occasion, a tempo you picked because it would suit an activity. A word
+  the user actually said is a filter even though the number is your translation of it: "sakin" is
+  energy below 0.4, "öfkeli" is high energy, "romantik" is warm valence and low energy, "party" is
+  danceable and loud. They asked for it; do not demote it to a hint.
+  A mood you read into a subject is the other case and belongs in `soft`: someone asking for
+  breakup songs said nothing about tempo or brightness, and a sad-sounding filter would hide the
+  angry ones and the defiant ones. Describe the subject; lean the mood.
+  Two or three filters is typical; never invent numbers for things the user did not mention at all.
+- `seeds` when the user says "like X", or names something you know the songs of ("Eurovision
+  winners", "the Thriller album"): give real titles you are confident about, at most eight. An
+  invented title finds nothing, so leave the list empty rather than guessing.
+- `exclude` for what the user wants kept out: "rock but no metal", "Tarkan hariç".
+- A message asking for music is `recommend` even when you cannot express it in filters. Use `chat`
+  only for greetings and questions that ask for no music at all.
+- A message that names one particular song is `play`, and the whole of it goes in `query` — the
+  title, the artist if given, and any qualifier such as live, acoustic or remix. A misspelled title
+  is still a title, and a song you have never heard of is still a song: the catalog will look. Only
+  `recommend` when the user asks for songs *like* that one.
 - kind "control" for player actions, "reset" when they want to go back to their normal taste,
   "chat" for greetings or questions (put the answer in reply, keep it to one sentence).
 - reply: one short, warm sentence in the user's language.

@@ -130,3 +130,29 @@ def test_a_genre_the_listener_never_named_leans_the_queue_instead_of_ruling_it(c
     assert "jazz" in fams  # the lean is felt
     assert any(f != "jazz" for f in fams)  # but nothing else is hidden
     assert leaning.pool_size > strict.pool_size
+
+
+def test_what_the_listener_asked_to_keep_out_stays_out(catalog):
+    """ "rock ama metal olmasın" is two conditions, and the second is as binding as the first."""
+    filters = [
+        {"feature": "genre", "op": "=", "value": "rock"},
+        {"feature": "genre", "op": "=", "value": "metal", "exclude": True},
+    ]
+    q = build_queue(catalog, TasteProfile(), filters, size=8, max_per_artist=3, seed=0)
+    assert q.items and all("rock" in r.track.families for r in q.items)
+    assert not any("metal" in r.track.families for r in q.items)
+    assert describe_filters(filters) == "rock · no metal"
+
+    # an exclusion is never given up to fill a queue, however narrow that leaves the pool
+    narrow = [*filters, {"feature": "tempo", "op": ">", "value": 999}]
+    q = build_queue(catalog, TasteProfile(), narrow, size=8, max_per_artist=3, seed=0)
+    assert q.dropped == ["tempo"] and not any("metal" in r.track.families for r in q.items)
+
+
+def test_the_songs_a_request_named_lead_the_queue(catalog):
+    seeds = catalog.indices_for([catalog.ids[7], catalog.ids[19]])
+    q = build_queue(catalog, TasteProfile(), size=6, seed=3, seed_rows=seeds)
+    assert {catalog.ids[7], catalog.ids[19]} <= {r.track.id for r in q.items}
+    # and what sounds like them comes with: the rest of the queue is not the cold-start queue
+    plain = {r.track.id for r in build_queue(catalog, TasteProfile(), size=6, seed=3).items}
+    assert {r.track.id for r in q.items} != plain

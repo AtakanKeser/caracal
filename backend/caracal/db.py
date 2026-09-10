@@ -57,6 +57,8 @@ class Profile(Base):
     # what the card index made of the same request: {"query": str, "ids": [...], "scores": [...]}.
     # Kept with the request so a refill continues it without asking the text index again.
     active_text: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # tracks the request named or was told to start from, resolved to catalog ids
+    active_seeds: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
     feedback: Mapped[list[Feedback]] = relationship(back_populates="profile", cascade="all, delete-orphan")
     plays: Mapped[list[Play]] = relationship(back_populates="profile", cascade="all, delete-orphan")
@@ -249,6 +251,7 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("profiles", "llm_day", "VARCHAR(10)"),
     ("profiles", "llm_used", "INTEGER DEFAULT 0"),
     ("profiles", "active_text", "JSON"),
+    ("profiles", "active_seeds", "JSON"),
     ("feedback", "progress", "FLOAT"),
     ("feedback", "source", "VARCHAR(16)"),
     ("preview_links", "provider", "VARCHAR(16)"),

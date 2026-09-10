@@ -83,6 +83,16 @@ def profile_out(profile: Profile, session: Session) -> ProfileOut:
     )
 
 
+def seed_label(catalog: Catalog, profile: Profile) -> str | None:
+    """A request that named songs should say so; "Getting to know you" is not what was asked for."""
+    rows = catalog.indices_for(profile.active_seeds or [])
+    if not len(rows):
+        return None
+    first = catalog.track_at(int(rows[0]))
+    more = f" and {len(rows) - 1} more" if len(rows) > 1 else ""
+    return f"{first.name} · {first.primary_artist}{more}"
+
+
 def text_scores_for(catalog: Catalog, profile: Profile) -> np.ndarray | None:
     """The card-search result stored with the active request, as a score per catalog row."""
     stored = profile.active_text or {}
@@ -142,8 +152,9 @@ def make_queue(
         max_per_artist=settings.max_per_artist_in_queue,
         exclude_ids=exclude,
         text_scores=text_scores_for(catalog, profile),
+        seed_rows=catalog.indices_for(profile.active_seeds or []),
     )
-    label = profile.active_label or ("Your taste" if not tp.is_cold else "Getting to know you")
+    label = profile.active_label or seed_label(catalog, profile) or ("Your taste" if not tp.is_cold else "Getting to know you")
     queue_id = record_queue(
         session,
         profile.id,

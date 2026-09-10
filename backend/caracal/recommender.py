@@ -98,6 +98,8 @@ W_REGION_BONUS, W_REGION_PENALTY = 0.25, 0.6  # own language: gentle lift; forei
 W_ARTIST, W_FATIGUE, W_COLD_OBSCURE = 0.45, 0.2, 0.5
 W_TEXT = 0.8  # how much a card matching the listener's words is worth next to audio similarity
 W_SOFT = 0.5  # a preference the listener did not ask for in so many words: a lean, not a rule
+W_SEED_HIT = 1.2  # a song the request actually named ("Eurovision winners", "the Thriller album")
+W_SEED_SIM = 0.9  # and songs that sound like the ones it named ("Şımarık gibi")
 W_KNOWN = 0.15  # tracks with full metadata (year, popularity, genres) are a safer bet than the long tail
 # Tracks without audio features (current chart songs) have nothing to be similar to and a like on them
 # teaches the taste vector nothing, yet a cold pop listener does expect this year's hits. A share cap
@@ -345,7 +347,7 @@ def soft_bonus(catalog: Catalog, filters: list[dict[str, Any]]) -> np.ndarray | 
     stated. Applied as a filter it hides every breakup song that is not lo-fi; applied as a lean it
     only tilts the order.
     """
-    soft = [f for f in filters if f.get("soft")]
+    soft = [f for f in filters if f.get("soft") and not f.get("exclude")]
     if not soft:
         return None
     bonus = np.zeros(catalog.size, dtype="float32")
@@ -430,7 +432,11 @@ def _relax(
     dropped: list[str] = []
     mask = pool(keep, allowed)
     while mask.sum() < min_pool:
-        soft = [i for i, f in enumerate(keep) if str(f.get("feature")) not in HARD_FEATURES or f.get("soft")]
+        soft = [
+            i
+            for i, f in enumerate(keep)
+            if not f.get("exclude") and (str(f.get("feature")) not in HARD_FEATURES or f.get("soft"))
+        ]
         if not soft:
             break
         dropped.append(str(keep.pop(soft[-1]).get("feature")))
@@ -452,6 +458,7 @@ def build_queue(
     exclude_ids: set[str] | None = None,
     seed: int | None = None,
     text_scores: np.ndarray | None = None,
+    seed_rows: np.ndarray | None = None,
 ) -> QueueResult:
     rng = np.random.default_rng(seed)
     filters = filters or []
@@ -483,6 +490,13 @@ def build_queue(
     lean = soft_bonus(catalog, applied)
     if lean is not None:
         score += W_SOFT * lean
+    if seed_rows is not None and len(seed_rows):
+        # the songs a request named are answers in their own right ("Eurovision winners"), and they
+        # are also the shape of the answer ("Şımarık gibi"), so both the songs and their neighbours lift
+        vector = catalog.vector_from_tracks(seed_rows)
+        if vector is not None:
+            score += W_SEED_SIM * (catalog.X @ vector)
+        score[seed_rows] += W_SEED_HIT
     score[~mask] = -np.inf
     k = min(pool_size, size * 12)
     cand = np.argpartition(-score, k - 1)[:k]
@@ -647,6 +661,9 @@ def describe_filters(filters: list[dict[str, Any]]) -> str:
     parts: list[str] = []
     for f in filters:
         feat, op, val = str(f.get("feature")), str(f.get("op")), f.get("value")
+        if f.get("exclude"):
+            parts.append(f"no {val}" if feat in ("genre", "family", "artist") else f"no {feat}")
+            continue
         direction = "<" if op in ("<", "<=") else ">" if op in (">", ">=") else op
         if feat in ("genre", "family", "artist"):
             parts.append(str(val))

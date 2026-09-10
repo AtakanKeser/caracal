@@ -16,6 +16,7 @@ from caracal.config import get_settings
 from caracal.db import Profile
 from caracal.deps import CatalogDep, InterpreterDep, ProfileDep, SessionDep
 from caracal.interpreter import Interpreter
+from caracal.interpreter.schema import Intent
 from caracal.recommender import describe_filters
 from caracal.routers.profiles import charge_llm_use, llm_budget_left, make_queue, record_queue
 from caracal.schemas import CommandIn, CommandOut, IntentOut, QueueItemOut, QueueOut, TrackOut
@@ -65,7 +66,14 @@ def command(
         charge_llm_use(profile)
         session.commit()
         budget -= 1
+    # the whole request in one list: what the listener stated, the preferences the model inferred
+    # (marked soft, so they lean the queue instead of narrowing it) and what is to be kept out.
+    # Built before the answer is assembled — a filter the client cannot see is a filter nobody can
+    # explain, and the queue is steered by all three.
     filters = [f.model_dump() for f in intent.filters]
+    mark_inferred(interpreter, body.message, filters)
+    filters += [f.model_dump() | {"soft": True} for f in intent.soft]
+    filters += [f.model_dump() | {"exclude": True} for f in intent.exclude]
     out = IntentOut(
         kind=intent.kind,
         action=intent.action,
@@ -84,6 +92,7 @@ def command(
         profile.active_filters = None
         profile.active_label = None
         profile.active_text = None
+        profile.active_seeds = None
         session.commit()
         return CommandOut(intent=out, queue=make_queue(catalog, session, profile, size))
 
@@ -144,10 +153,10 @@ def command(
         return CommandOut(intent=out, queue=queue)
 
     # recommend
-    mark_inferred(interpreter, body.message, filters)
     profile.active_filters = filters or None
-    profile.active_label = describe_filters(filters) if filters else None
-    profile.active_text = card_hits(catalog, interpreter, body.message)
+    profile.active_label = describe_filters([f for f in filters if not f.get("soft")]) if filters else None
+    profile.active_text = card_hits(catalog, interpreter, card_query(interpreter, intent, body.message, source))
+    profile.active_seeds = resolve_seeds(catalog, intent.seeds) or None
     session.commit()
     queue = make_queue(catalog, session, profile, size, source="command")
     note = relax_note(queue.dropped, len(queue.items), size)
@@ -175,6 +184,36 @@ def mark_inferred(interpreter: Interpreter, message: str, filters: list[dict[str
 TEXT_HITS = 1000  # how many card matches to carry with the request; a queue refill reuses them
 
 
+def resolve_seeds(catalog: Catalog, seeds: list[str], per_seed: int = 2) -> list[str]:
+    """Turn the songs a plan named into catalog ids, dropping the ones that are not there.
+
+    A model asked for "Eurovision winners" will name songs it believes in; some of them the catalog
+    has and some it does not, and a title that finds nothing is simply left out rather than guessed at.
+    """
+    found: list[str] = []
+    for name in seeds[:8]:
+        for track in catalog.search(name, per_seed):
+            if track.id not in found:
+                found.append(track.id)
+    return found
+
+
+def card_query(interpreter: Interpreter, intent: Intent, message: str, source: str) -> str:
+    """What to match the cards against, or "" when the cards have nothing to add.
+
+    The plan's own description when there is one: it says what no filter can and it is written in
+    English, which is the language the cards are in. When the model wrote none, it was told to leave
+    it empty for requests that are purely about how the music sounds, and a card search on "170 bpm"
+    would only add noise. Without the model at all, the listener's own words stand in — but only
+    when the rules could not read them, since a request they read completely is already filters.
+    """
+    if intent.description.strip():
+        return intent.description.strip()
+    if source == "llm" or source == "cache":
+        return ""
+    return message if interpreter.rules.unexplained(message) else ""
+
+
 def card_hits(catalog: Catalog, interpreter: Interpreter, message: str) -> dict | None:
     """What the card index makes of the listener's own words, kept with the request.
 
@@ -184,7 +223,7 @@ def card_hits(catalog: Catalog, interpreter: Interpreter, message: str) -> dict 
     similarity would only rank the pool by which titles happen to share words with the sentence.
     Without an index, or when the index fails, the request simply has no semantic half.
     """
-    if not interpreter.rules.unexplained(message):
+    if not message.strip():
         return None
     index = get_card_index(get_settings().data_dir, catalog)
     if index is None:

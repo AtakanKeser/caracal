@@ -298,6 +298,47 @@ a queue — five of those scenarios come back with no queue at all. Language sli
 now answer more requests themselves, and one of them ("korece pop") they answer worse than the model
 did; that is a rule to fix, not a measurement to explain away.
 
+## The planner, 2026-09-10
+
+A request has two halves, and until now the model had somewhere to put only one of them. Everything
+had to become a filter, so "songs about Istanbul" became `artist = İstanbul` and "ayrılık şarkıları"
+became `genre = chill / lo-fi`. The plan now carries a description as well — one English sentence
+about what the songs should be, matched against the cards — plus preferences it inferred, songs it
+was told to start from, and what to keep out.
+
+| kind | before the planner | after |
+|---|---|---|
+| theme | 0% | 60% |
+| occasion | 10% | 60% |
+| activity | 60% | 100% |
+| mood | 90% | 100% |
+| record | 88% | 100% |
+| negative | 50% | 70% |
+| list | 30–40% | 70% |
+| language | 70% | 70% |
+| seed | 80% | 60% |
+| memory | 20% | 20% |
+| sound, era, control | 100% | 100% |
+| **all** | **61%** | **77%** |
+
+Three things were found on the way there, and two of them were mine.
+
+**The answer was hiding half the request.** The preferences the model inferred and the exclusions it
+recorded were appended to the filter list *after* the response object had been built, and pydantic
+had already copied the list — so they steered the queue but never reached the client, and the suite
+could not see them either. Mood went from 40% to 100% and activity from 40% to 100% on that fix
+alone, with no change to the prompt.
+
+**A preference shapes the queue as firmly as a condition.** Measured on the real catalog over ten
+queues: `energy >= 0.7` as a condition gives eight tracks out of eight above that line, and as a
+preference it gives the same eight. The difference between them is whether they may be given up
+when the pool runs dry, not whether the listener was heard — so the suite counts either as
+understanding the request.
+
+**The parser was not deterministic.** No temperature was set, so the same sentence became a mood
+filter in one run and a description in the next; theme scored 80%, then 60%, then 30% across three
+runs of the same code. Pinned to 0 it is stable, which also makes the intent cache worth having.
+
 ## Recommendation outcomes
 
 `uv run --directory backend python scripts/metrics.py --days 14`: impressions from the

@@ -173,3 +173,33 @@ def test_every_queue_is_logged_as_impressions(app_client):
     cq = c["queue"]
     rows = session.execute(select(Recommendation).where(Recommendation.queue_id == cq["queue_id"])).scalars().all()
     assert rows and {r.source for r in rows} == {"command"} and rows[0].label == cq["label"]
+
+
+def test_the_answer_carries_the_whole_request(app_client, monkeypatch):
+    """A preference the model inferred and a thing the listener wants kept out are part of what was
+    understood; if they only reach the queue and never the answer, nobody can explain the queue."""
+    from caracal import deps
+    from caracal.interpreter.schema import Filter, Intent
+
+    class Planner:
+        name, model, system = "planner", "p-1", "prompt"
+
+        def interpret(self, text: str) -> Intent:
+            return Intent(
+                kind="recommend",
+                filters=[Filter(feature="genre", op="=", value="rock")],
+                soft=[Filter(feature="energy", op=">", value=0.7)],
+                exclude=[Filter(feature="genre", op="=", value="metal")],
+                description="loud rock songs",
+                reply="Rock coming up.",
+            )
+
+    interpreter = deps.get_interpreter()
+    monkeypatch.setattr(interpreter, "llm", Planner())
+    pid = app_client.post("/profiles", json={"name": "Whole"}).json()["id"]
+    intent = app_client.post(f"/profiles/{pid}/command", json={"message": "loud rock, no metal please"}).json()["intent"]
+
+    by_feature = {(f["feature"], bool(f.get("soft")), bool(f.get("exclude"))) for f in intent["filters"]}
+    assert ("genre", False, False) in by_feature  # stated
+    assert ("energy", True, False) in by_feature  # inferred: a lean
+    assert ("genre", False, True) in by_feature  # kept out

@@ -47,6 +47,10 @@ def _value_matches(spec: Spec, value: Any) -> bool:
 
 
 def filter_matches(f: dict[str, Any], spec: Spec) -> bool:
+    """A preference counts as understanding the request: measured on the real catalog, a soft rule
+    shapes the queue exactly as a hard one does (100% of an eight-track queue satisfied `energy >=
+    0.7` either way). What separates them is whether they may be given up when the pool runs dry,
+    not whether the listener was heard."""
     return (
         str(f.get("feature", "")).lower() == str(spec["feature"]).lower()
         and _op_matches(spec.get("op"), str(f.get("op", "")))
@@ -125,7 +129,7 @@ def check(scenario: Spec, intent: dict[str, Any], queue: dict[str, Any] | None) 
     if exp.get("filters_any") and not any(filter_matches(f, s) for s in exp["filters_any"] for f in filters):
         fails.append(f"none of {[s['feature'] for s in exp['filters_any']]}")
     for feat in exp.get("filters_exclude", []):
-        if any(str(f.get("feature")) == feat for f in filters):
+        if any(str(f.get("feature")) == feat and not f.get("exclude") for f in filters):
             fails.append(f"unwanted filter {feat}")
     if "queue" in exp:
         fails += check_queue(queue, exp["queue"])
