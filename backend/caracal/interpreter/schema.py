@@ -71,3 +71,6 @@ class Intent(BaseModel):
     action: Literal["pause", "resume", "skip", "volume_up", "volume_down", "like", "dislike", "mute", "unmute"] | None = None
     reply: str = Field(default="", description="one short, friendly DJ sentence to show the user, in the user's language")
     limit: int = 8
+    # filled in by the backend, never by the model: conditions it asked for that the catalog cannot
+    # apply, so the answer can say so instead of quietly leaving them out
+    unsupported: list[str] = Field(default_factory=list, exclude=True)

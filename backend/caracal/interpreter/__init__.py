@@ -11,6 +11,7 @@ import logging
 import re
 import time
 
+from caracal.catalog import NUMERIC_FEATURES
 from caracal.config import Settings, get_settings
 from caracal.interpreter.rules import RulesInterpreter
 from caracal.interpreter.schema import Filter, Intent
@@ -148,11 +149,31 @@ class Interpreter:
         return self.llm is not None and time.monotonic() >= self._llm_paused_until
 
 
+# names a model reaches for that the catalog calls something else, and the unit it means them in
+ALIASES = {"duration": ("duration_ms", 1000.0), "length": ("duration_ms", 1000.0), "bpm": ("tempo", 1.0)}
+KNOWN_FEATURES = set(NUMERIC_FEATURES) | {"genre", "family", "artist", "explicit"}
+
+
 def _sanitise(intent: Intent) -> Intent:
-    """Clamp values the model may have got slightly wrong."""
+    """Clamp values the model may have got slightly wrong, and set aside what cannot be applied.
+
+    A filter over a feature the catalog does not have used to be dropped without a word, so
+    "4 dakikadan uzun olmasın" came back as `duration <= 240` and simply did not happen. Names the
+    catalog knows under another name are translated; anything left is recorded so the answer can
+    admit it rather than pretend.
+    """
     cleaned: list[Filter] = []
     for f in intent.filters:
         feat = f.feature.lower().strip()
+        if feat in ALIASES:
+            feat, scale = ALIASES[feat]
+            if isinstance(f.value, (int, float)):
+                f.value = float(f.value) * scale
+            elif isinstance(f.value, list):
+                f.value = [float(v) * scale for v in f.value]
+        if feat not in KNOWN_FEATURES:
+            intent.unsupported.append(f.feature)
+            continue
         if feat in {"danceability", "energy", "valence", "acousticness", "instrumentalness", "speechiness", "liveness"}:
             if isinstance(f.value, (int, float)) and f.value > 1.0:
                 f.value = float(f.value) / 100.0 if f.value <= 100 else 1.0

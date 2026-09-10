@@ -98,6 +98,7 @@ def command(
         profile.active_label = None
         profile.active_text = None
         profile.active_seeds = None
+        profile.recent_requests = None
         session.commit()
         return CommandOut(intent=out, queue=make_queue(catalog, session, profile, size))
 
@@ -162,9 +163,11 @@ def command(
     profile.active_label = describe_filters([f for f in filters if not f.get("soft")]) if filters else None
     profile.active_text = card_hits(catalog, interpreter, card_query(interpreter, intent, body.message, source))
     profile.active_seeds = resolve_seeds(catalog, intent.seeds) or None
+    remembered = profile.active_label or intent.description or body.message[:80]
+    profile.recent_requests = ((profile.recent_requests or []) + [remembered])[-RECENT_REQUESTS:]
     session.commit()
     queue = make_queue(catalog, session, profile, size, source="command")
-    note = relax_note(queue.dropped, len(queue.items), size)
+    note = relax_note(queue.dropped, len(queue.items), size, intent.unsupported)
     if note:  # the listener's rules stay in force; what gave way is said, not hidden
         out.reply = f"{out.reply} {note}".strip()
     return CommandOut(intent=out, queue=queue)
@@ -204,6 +207,7 @@ def resolve_seeds(catalog: Catalog, seeds: list[str], per_seed: int = 2) -> list
 
 
 RECENT_PLAYS = 3
+RECENT_REQUESTS = 4  # the current one and the three before it
 
 
 def conversation_context(catalog: Catalog, session: Session, profile: Profile) -> str:
@@ -215,6 +219,9 @@ def conversation_context(catalog: Catalog, session: Session, profile: Profile) -
     and neither sees anything of the other.
     """
     lines: list[str] = []
+    earlier = (profile.recent_requests or [])[:-1][-2:]
+    if earlier:
+        lines.append("Earlier requests, oldest first: " + "; ".join(earlier))
     if profile.active_label:
         lines.append(f"Current request: {profile.active_label}")
     described = (profile.active_text or {}).get("query")
@@ -286,11 +293,13 @@ SOFT_WORDS = {
 }
 
 
-def relax_note(dropped: list[str], n_items: int, size: int) -> str | None:
+def relax_note(dropped: list[str], n_items: int, size: int, unsupported: list[str] | None = None) -> str | None:
     """One honest sentence about what the queue could not do: hard rules (genre, artist, year, clean)
     are never dropped, so the only things that can give way are soft mood rules, replays of recent
-    tracks, and the queue length."""
+    tracks, the queue length — and anything the catalog has no way to check at all."""
     parts: list[str] = []
+    if unsupported:
+        parts.append(f"I have no way to filter by {', '.join(dict.fromkeys(unsupported))}")
     soft = [SOFT_WORDS.get(d, d) for d in dropped if d != "recent"]
     if soft:
         parts.append(f"I loosened {', '.join(soft)} to find enough songs")

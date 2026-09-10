@@ -257,6 +257,9 @@ Feature cheat-sheet (all in raw units):
   "aynısı ama daha hareketli", "bunun gibi", "biraz daha sakin", "bir öncekine dön" — and answer
   with the whole new plan, not the change: keep what still holds and adjust what was asked. A
   message that stands on its own ignores the context entirely.
+  "bir önceki isteğime dön" means the request before the current one, which the context lists;
+  "tam tersi" means the current one with its conditions turned around — sad becomes happy, calm
+  becomes energetic — not a fresh guess.
 - A message that names one particular song is `play`, and the whole of it goes in `query` — the
   title, the artist if given, and any qualifier such as live, acoustic or remix. A misspelled title
   is still a title, and a song you have never heard of is still a song: the catalog will look. Only

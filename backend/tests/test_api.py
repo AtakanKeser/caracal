@@ -203,3 +203,12 @@ def test_the_answer_carries_the_whole_request(app_client, monkeypatch):
     assert ("genre", False, False) in by_feature  # stated
     assert ("energy", True, False) in by_feature  # inferred: a lean
     assert ("genre", False, True) in by_feature  # kept out
+
+
+def test_the_reply_admits_what_it_could_not_do():
+    from caracal.routers.command import relax_note
+
+    assert relax_note([], 8, 8, ["mood_colour"]) == "(I have no way to filter by mood_colour.)"
+    assert relax_note(["valence"], 3, 8, ["key_signature"]) == (
+        "(I have no way to filter by key_signature; I loosened mood to find enough songs; only 3 match.)"
+    )

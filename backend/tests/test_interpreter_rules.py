@@ -148,3 +148,27 @@ def test_a_message_that_leans_on_the_conversation_says_so():
         assert references_earlier(follow_up), follow_up
     for standalone in ["sad 90s rock", "türkçe rap", "düğün için şarkılar", "koşu için dakikada 170 vuruş"]:
         assert not references_earlier(standalone), standalone
+
+
+def test_a_condition_the_catalog_cannot_check_is_named_not_dropped():
+    """ "4 dakikadan uzun olmasın" came back as `duration <= 240` and simply did not happen. Names
+    the catalog knows otherwise are translated; the rest are admitted to."""
+    from caracal.interpreter import _sanitise
+    from caracal.interpreter.schema import Filter, Intent
+
+    intent = _sanitise(
+        Intent(
+            kind="recommend",
+            filters=[
+                Filter(feature="duration", op="<", value=240),
+                Filter(feature="bpm", op=">", value=120),
+                Filter(feature="mood_colour", op="=", value="blue"),
+                Filter(feature="genre", op="=", value="rock"),
+            ],
+        )
+    )
+    applied = {(f.feature, f.value) for f in intent.filters}
+    assert ("duration_ms", 240_000.0) in applied  # seconds, as the model meant them
+    assert ("tempo", 120.0) in applied
+    assert ("genre", "rock") in applied
+    assert intent.unsupported == ["mood_colour"]

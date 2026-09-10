@@ -144,3 +144,18 @@ def test_the_conversation_reaches_the_model_only_when_it_is_referred_to(app_clie
     # the same standalone message is still one shared answer, not one per conversation
     second = _command(app_client, _profile(app_client, "Other"), "put on something jazzy for a rainy evening")
     assert second["provider"] == "cache" and llm.calls == 2
+
+
+def test_the_conversation_reaches_back_past_the_current_request(app_client, llm):
+    """ "bir önceki isteğime dön" needs the request before the current one, so a few are kept."""
+    pid = _profile(app_client, "Back")
+    for message in ["pop", "jazz", "rock"]:  # the rules answer these, so the labels are the real ones
+        _command(app_client, pid, message)
+    _command(app_client, pid, "bir önceki isteğime dön")
+    context = llm.contexts[-1]
+    assert "Earlier requests, oldest first:" in context
+    assert "pop" in context and "jazz" in context and "Current request: rock" in context
+
+    _command(app_client, pid, "reset")
+    _command(app_client, pid, "aynısı olsun")
+    assert "Earlier requests" not in llm.contexts[-1]  # a reset clears the conversation too

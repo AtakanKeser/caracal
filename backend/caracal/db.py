@@ -59,6 +59,8 @@ class Profile(Base):
     active_text: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     # tracks the request named or was told to start from, resolved to catalog ids
     active_seeds: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # the last few requests, newest last, so "bir önceki isteğime dön" has one to go back to
+    recent_requests: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
     feedback: Mapped[list[Feedback]] = relationship(back_populates="profile", cascade="all, delete-orphan")
     plays: Mapped[list[Play]] = relationship(back_populates="profile", cascade="all, delete-orphan")
@@ -252,6 +254,7 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("profiles", "llm_used", "INTEGER DEFAULT 0"),
     ("profiles", "active_text", "JSON"),
     ("profiles", "active_seeds", "JSON"),
+    ("profiles", "recent_requests", "JSON"),
     ("feedback", "progress", "FLOAT"),
     ("feedback", "source", "VARCHAR(16)"),
     ("preview_links", "provider", "VARCHAR(16)"),
