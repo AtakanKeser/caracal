@@ -264,6 +264,19 @@ matches no language rule, so "türkçe rap" is answered as Turkish-language hip 
 known and by the turkish family where it is not. What remains in Phase 1 is enrichment coverage,
 which dominates every other number measured.
 
+**Phase 3 progress (2026-09-10).** The pilot answered its question and the bulk pass is running.
+CLAP from the thirty-second clips puts 0.480 of a song's ten nearest neighbours in a family it
+shares, against 0.354 for the datasets' nine features, winning in all twenty families on a balanced
+sample. The space is wired into the recommender as a second similarity term: a listener's likes are
+turned into a vector in it, and every song scores its distance from the *average* match among songs
+that have been listened to, so a song nobody has reached yet sits at zero — exactly average — and
+coverage decides how many songs the term can move, never who wins by default. That is what makes it
+safe to ship while the pass is a few per cent in. Measured end to end through the whole scorer
+(`scripts/eval_taste.py`): held-out neighbours at 0.177 on the nine features alone and 0.219 with
+both, chance 0.091. The weight is 3.0, just above the measured parity of 2.4, because the curve is
+flat above it and a larger one only drowns out popularity, region and artist fatigue. Two families
+get worse and eighteen better; see docs/evals.md.
+
 **Phase 3 details.** Pinned per analysis: preview provider and matched record, clip length, decode
 and sampling settings, CLAP checkpoint, DSP version, pipeline version, outcome. Outputs: CLAP
 embedding, tempo, key and mode estimates, clip loudness and RMS, selected spectral features,

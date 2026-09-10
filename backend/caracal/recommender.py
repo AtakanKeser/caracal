@@ -19,6 +19,7 @@ import numpy as np
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from caracal.audio import current_space, get_audio_space
 from caracal.catalog import Catalog, Track
 from caracal.config import get_settings
 from caracal.db import Feedback, Play, Profile
@@ -94,6 +95,13 @@ LOCALE_REGIONS: dict[str, list[str]] = {
 }
 
 W_SIM, W_NEG, W_FAM, W_ERA, W_POP, W_RAND = 1.0, 0.6, 0.5, 0.25, 0.3, 0.15
+# How much the space taken from the songs themselves is worth beside the datasets' nine features.
+# One standard deviation in the clip space is 0.15 of a point (caracal.audio.SPREAD), against 0.36
+# for the nine-feature cosine, so 2.4 would be parity. Held-out neighbours through the whole scorer
+# (scripts/eval_taste.py, 1,200 listeners, 20 families): 0.177 on the nine features alone, 0.219
+# with both at this weight, chance 0.091. The curve is flat above 3 — 8 buys 0.218 — and a larger
+# weight only drowns out popularity, region and artist fatigue, so it stops here.
+W_HEARD = 3.0
 W_REGION_BONUS, W_REGION_PENALTY = 0.25, 0.6  # own language: gentle lift; foreign regional music: firm push-back
 W_ARTIST, W_FATIGUE, W_COLD_OBSCURE = 0.45, 0.2, 0.5
 W_TEXT = 0.8  # how much a card matching the listener's words is worth next to audio similarity
@@ -127,6 +135,8 @@ def skip_weight(progress: float | None) -> float:
 class TasteProfile:
     positive: np.ndarray | None = None
     negative: np.ndarray | None = None
+    # the same taste in the space the previews measured, when enough of the liked songs were heard
+    heard_positive: np.ndarray | None = None
     family_weights: dict[str, float] = field(default_factory=dict)
     decades: list[int] = field(default_factory=list)
     liked_ids: list[str] = field(default_factory=list)
@@ -251,10 +261,12 @@ def build_profile(catalog: Catalog, session: Session, profile: Profile, recent_w
 
     # onboarding seeds: chosen tracks and moods
     seed_vectors: list[np.ndarray] = []
+    seed_idx: list[int] = []
     for tid in ob.get("seed_track_ids", []):
         i = catalog.id_to_idx.get(tid)
         if i is not None:
             seed_vectors.append(catalog.X[i])
+            seed_idx.append(i)
             region = catalog.region[i]
             if region:
                 region_votes[region] = region_votes.get(region, 0.0) + 1.0
@@ -284,6 +296,15 @@ def build_profile(catalog: Catalog, session: Session, profile: Profile, recent_w
         tp.positive = None if nrm == 0 else (v / nrm).astype("float32")
     if neg_idx:
         tp.negative = catalog.vector_from_tracks(np.asarray(neg_idx), np.asarray(neg_w))
+
+    # the same liked songs again, this time in the space taken from the clips. Only the ones that
+    # were actually listened to carry a vector, so this is None until the listener has met one.
+    space = get_audio_space(session, catalog)
+    if space is not None and (pos_idx or seed_idx):
+        tp.heard_positive = space.vector_from(
+            np.asarray(pos_idx + seed_idx, dtype="int64"),
+            np.asarray(pos_w + [1.0] * len(seed_idx), dtype="float32"),
+        )
 
     # family affinity: onboarding picks, lifted by the families of liked tracks and pushed down by
     # the families of disliked ones; a family the listener keeps rejecting falls out altogether
@@ -397,6 +418,10 @@ def score_all(catalog: Catalog, tp: TasteProfile, rng: np.random.Generator, text
         fatigue = {c: float(min(3, k)) for c, k in tp.recent_artists.items()}
         score -= W_FATIGUE * _by_artist(catalog, fatigue)
 
+    if tp.heard_positive is not None:
+        heard = current_space()
+        if heard is not None:
+            score += W_HEARD * heard.scores(tp.heard_positive)
     if text_scores is not None:
         # a card the listener's words actually match; cards below the floor are silence, not dislike
         score += get_settings().text_weight * text_scores

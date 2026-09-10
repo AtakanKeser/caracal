@@ -1,0 +1,56 @@
+import numpy as np
+import pytest
+
+from caracal.audio import DIM, SPREAD, AudioSpace, set_audio_space
+from caracal.recommender import TasteProfile, build_queue
+
+
+def unit(values: list[float]) -> np.ndarray:
+    v = np.zeros(DIM, dtype="float32")
+    v[: len(values)] = values
+    return (v / np.linalg.norm(v)).astype("float16")
+
+
+@pytest.fixture
+def space(catalog):
+    """Four songs listened to: two that sound alike, one that does not, one in between."""
+    rows = catalog.indices_for(["t100", "t110", "t000", "t090"])
+    vectors = np.stack([unit([1, 0]), unit([0.96, 0.28]), unit([0, 1]), unit([0.28, 0.96])])
+    s = AudioSpace(np.asarray(rows, dtype="int64"), vectors, catalog.size)
+    set_audio_space(s)
+    yield s
+    set_audio_space(None)
+
+
+def test_a_song_nobody_listened_to_scores_exactly_average(space, catalog):
+    scores = space.scores(np.asarray(unit([1, 0]), dtype="float32"))
+    unheard = np.ones(catalog.size, dtype=bool)
+    unheard[space.rows] = False
+    assert scores[unheard].max() == 0.0 and scores[unheard].min() == 0.0
+    # and the songs that were listened to sit either side of it
+    assert scores[space.rows].max() > 0 > scores[space.rows].min()
+
+
+def test_the_spread_is_the_one_the_weight_was_set_against(space):
+    scores = space.scores(np.asarray(unit([1, 0]), dtype="float32"))
+    assert scores[space.rows].std() == pytest.approx(SPREAD, rel=0.01)
+
+
+def test_a_taste_vector_uses_only_the_songs_that_were_listened_to(space, catalog):
+    rows = catalog.indices_for(["t100", "t001", "t002"])  # one heard, two not
+    taste = space.vector_from(np.asarray(rows), np.ones(3, dtype="float32"))
+    assert taste is not None
+    assert float(taste @ np.asarray(unit([1, 0]), dtype="float32")) == pytest.approx(1.0, abs=1e-3)
+
+
+def test_no_taste_vector_when_none_of_the_songs_were_listened_to(space, catalog):
+    assert space.vector_from(np.asarray(catalog.indices_for(["t001", "t002"]))) is None
+
+
+def test_songs_that_sound_like_the_liked_ones_reach_the_queue(space, catalog):
+    """t110 is the near neighbour of t100 in this space; t000 is the far one."""
+    tp = TasteProfile(heard_positive=space.vector_from(np.asarray(catalog.indices_for(["t100"]))))
+    q = build_queue(catalog, tp, size=40, seed=0)
+    ranks = {r.track.id: i for i, r in enumerate(q.items)}
+    assert "t110" in ranks
+    assert ranks["t110"] < ranks.get("t000", len(q.items))

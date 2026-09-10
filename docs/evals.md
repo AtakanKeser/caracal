@@ -604,6 +604,44 @@ findings: one reviewer's "the parser is not deterministic" was already fixed, an
 GIL stalls turned out to measure a spin loop rather than a stall, and a third's claim about provider
 selection rested on a config that does not exist here.
 
+## Putting the clip space in the recommender, 2026-09-10
+
+Winning at nearest neighbours is not the same as making the queue better, so the term went in and
+was measured through the whole scorer. `scripts/eval_taste.py` invents a listener who liked five
+songs from one genre family and asks the scorer for ten out of a pool holding fifteen more from that
+family and a hundred and fifty from other families. The genre term is switched off for the
+measurement — it already knows the answer — and everything else runs as it does in production. Only
+songs that have been listened to take part on either side, so the number is about the space and not
+about how much of the catalog it covers yet (15,819 songs at the time of measuring).
+
+| taste built from | precision@10 |
+|---|---|
+| the datasets' nine features | 0.177 |
+| the clips alone | 0.192 |
+| both | **0.219** |
+
+Chance is 0.091 and there were 1,200 listeners across twenty families.
+
+**How much the term is worth had to be measured too, and the first answer was wrong.** One standard
+deviation in the clip space is 0.15 of a point against 0.36 for the nine-feature cosine, so the
+weight of 1.0 it was written with made it a third of the strength it was supposed to have — and the
+clips-alone column read 0.128, below the nine features, which would have been the wrong conclusion
+entirely. At parity (2.4) the mix reads 0.209, at 3.0 it reads 0.219, and the curve is flat above
+that: 8.0 buys 0.218 and 20.0 buys 0.225, both by drowning out popularity, region and artist
+fatigue. It is set to **3.0** — just above parity, which the purity result earns, and where nearly
+all of the measured gain already is.
+
+Eighteen of the twenty families improve, several of them a lot: metal 0.34 to 0.52, country 0.14 to
+0.30, reggae 0.25 to 0.38, rock 0.17 to 0.26, Turkish 0.10 to 0.12. Two get worse, and consistently:
+**chill / lo-fi 0.45 to 0.35 and classical 0.18 to 0.12.** Those are the two families whose songs
+sound most like songs outside them — a quiet acoustic folk track sounds like lo-fi, a film cue
+sounds like classical — so the space pulls in neighbours the genre column calls wrong. Whether a
+listener would call them wrong is a different question, and one this label cannot answer.
+
+A song nobody has listened to scores exactly zero from this term, which is the average, so coverage
+changes how many songs the term can move and never who wins by default. That is what makes it safe
+to ship at four per cent coverage while the pass keeps running.
+
 ## Recommendation outcomes
 
 `uv run --directory backend python scripts/metrics.py --days 14`: impressions from the
