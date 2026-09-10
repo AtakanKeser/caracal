@@ -33,10 +33,12 @@ You are given what the listener asked for and a shortlist of songs — up to two
 with its id, title, artist and what is known about it. Return the ids of the songs that genuinely answer the request, best first,
 at most 10 of them.
 
-Judge only against the request. A song that is merely popular, or merely in the right genre, is not
-an answer to "songs about Istanbul" or "songs for a wedding". Leave out everything you are not
-reasonably sure about, and return an empty list rather than filling it up: the songs you leave out
-are not lost, they simply stop being pushed to the front."""
+Judge only against the request. A song that is merely in the right genre is not an answer to "songs
+about Istanbul" or "songs for a wedding". Among the songs that do answer it, lead with the ones a
+listener would name themselves: an obscure song whose title happens to contain the word is not a
+better answer than the standard everybody knows. Leave out everything you are not reasonably sure
+about, and return an empty list rather than filling it up: the songs you leave out are not lost,
+they simply stop being pushed to the front."""
 
 
 class Picks(BaseModel):

@@ -68,7 +68,7 @@ def enrichment(db: Path, model: str | None = None) -> dict[str, str]:
     """
     if not db.exists():
         return {}
-    sql = "SELECT track_id, themes, occasions, moods, summary, confidence FROM track_cards"
+    sql = "SELECT track_id, model, themes, occasions, moods, summary, confidence FROM track_cards"
     params: tuple = ()
     if model:  # two models' cards can sit side by side while one is being chosen
         sql += " WHERE model = ?"
@@ -78,6 +78,17 @@ def enrichment(db: Path, model: str | None = None) -> dict[str, str]:
             rows = pd.read_sql_query(sql, con, params=params)
         except pd.errors.DatabaseError:
             return {}
+    # Several models' cards can sit side by side, and they disagree: gpt-5.4-nano calls half of the
+    # best-known songs unknown and gpt-5.4-mini knows them. Take the most confident card for each
+    # song, and at equal confidence the larger writer, rather than whichever row the query returned
+    # last.
+    rank = {"high": 2, "medium": 1, "low": 0}
+    strength = {"gpt-5.4-mini": 2, "gpt-5.4-nano": 1}
+    if "model" in rows.columns:
+        rows = rows.assign(
+            _c=rows["confidence"].map(lambda c: rank.get(str(c), 0)),
+            _m=rows["model"].map(lambda m: strength.get(str(m), 0)),
+        ).sort_values(["_c", "_m"]).drop(columns=["_c", "_m"])
     out: dict[str, str] = {}
     for r in rows.itertuples():
         if r.confidence == "low":

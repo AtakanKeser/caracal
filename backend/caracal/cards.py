@@ -22,6 +22,9 @@ from caracal.catalog import Catalog
 
 log = logging.getLogger(__name__)
 
+# How much being a song people know is worth beside how well the card matched. Small on purpose: it
+# breaks ties inside a band the model cannot separate, it does not outrank a real match.
+POP_TILT = 0.05
 CHUNK = 32_768  # rows per matrix multiply; keeps the float32 working copy around 100 MB
 
 
@@ -49,6 +52,8 @@ class CardIndex:
         # measured 36% recall@5 against 24% for searching all of them, over ten times fewer vectors.
         known = cards["knowledge"].to_numpy(dtype=bool) if "knowledge" in cards.columns else np.ones(len(cards), bool)
         self.searchable = np.flatnonzero(known) if known.any() else np.arange(len(cards))
+        # How well known each searchable song is, for the tie-break below.
+        self.pop = catalog.pop_norm[self.rows[self.searchable]].astype("float32")
         self.size = catalog.size
         self._text: dict[str, str] = dict(zip(cards["id"], cards["card"], strict=True))
         self._model = None
@@ -85,14 +90,22 @@ class CardIndex:
         nothing on their own; what carries information is how much better one card matched than the
         rest. The strengths are therefore scaled inside the kept set: 1 for the best match, 0 for
         the weakest one kept.
+
+        Which cards are kept is decided on the cosine plus a small nudge for how well known the song
+        is. With 113,665 cards inside a band 0.04 wide, ties are the normal case, and a tie broken
+        at random fills the shortlist with songs nobody has heard of whose title happens to carry
+        the word. Measured over the suite's twenty-five named-song scenarios, recall@200 goes from
+        13 to 19 at this weight and no scenario that had its song loses it. The *strength* returned
+        is still the raw cosine, because the scorer adds popularity itself and would count it twice.
         """
         sims = self._similarities(self._encode(query))
         keep = min(keep, len(sims))
-        top = np.argpartition(-sims, keep - 1)[:keep]
+        ranked = sims + POP_TILT * self.pop
+        top = np.argpartition(-ranked, keep - 1)[:keep]
         # argpartition promises membership, not order. Without this the reranker's "best two hundred"
         # was two hundred arbitrary cards out of the thousand kept — a third of the true top two
         # hundred — and the shortlist it was calibrated on was not the shortlist it received.
-        top = top[np.argsort(-sims[top])]
+        top = top[np.argsort(-ranked[top])]
         best, worst = float(sims[top].max()), float(sims[top].min())
         span = max(best - worst, 1e-6)
         return [(int(self.rows[self.searchable[i]]), (float(sims[i]) - worst) / span) for i in top]

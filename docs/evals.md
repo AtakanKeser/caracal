@@ -646,6 +646,60 @@ The ask suite was re-run against the same backend with the term live: **84% (107
 as its best reading before, with theme at 40% — inside the ±2 per kind the noise floor allows.
 Changing how songs are ranked did not cost anything in understanding what was asked.
 
+## Four changes to how a request finds songs, 2026-09-10
+
+Seventy agents went over the twenty-one failing ask-suite scenarios, each diagnosis put to two
+adversarial refuters. Two facts reorganised the rest. `intent.description` is used three times — as
+the card-search query, as the request the reranker judges against, and as the queue label — so one
+bad sentence poisons retrieval and reranking at once. And the card index holds 113,665 cards inside
+a cosine band 0.042 wide, so ties are the normal case and a tie broken at random fills the shortlist
+with songs nobody has heard of whose title happens to carry the word.
+
+**Card search now breaks ties on how well known a song is** (`cards.py`, weight 0.05). Measured over
+the suite's twenty-five named-song scenarios: recall@200 goes from 13 to 19 and recall@1000 from 20
+to 23, and no scenario that had its song loses it. The band is 0.042 wide, so a weight of 0.05 could
+in principle order the field by popularity alone — it does not: the mean cosine of the top fifty
+falls only from 0.8118 to 0.8086, and pooling the candidates by cosine first changes nothing, so
+every song it promotes was already a good match.
+
+**Shipped alone it made the suite worse**: 80% with theme at 0 of 10, because a different shortlist
+means different reranker picks, and `W_PICK` is the largest single term in the score. The retrieval
+gain is real and the end-to-end loss was real too. The three changes below are what it is for.
+
+**The reranker is told which answer to lead with.** It was told a song that is "merely popular" is
+not an answer, and it read that as a reason to prefer obscurity: handed Dear Mama at line 3 it
+returned "Dear Mom — Kolton Moore". It is now told that among the songs that do answer the request,
+an obscure song whose title contains the word is not a better answer than the standard everybody
+knows.
+
+**The planner writes the subject and nothing else.** Its examples taught it to glue mood adjectives
+onto an occasion — "happy, celebratory songs that fit a wedding" — while the same mood had already
+left as a `soft` filter, so the card search ran against adjectives. Worse, a literal translation
+dropped the subject: "yılbaşı gecesi" became "New Year's Eve songs, celebratory, upbeat", in which
+the word *Christmas* never appears, and all four songs that scenario wants are Christmas songs. The
+examples now name the subject only, and the rule says to write a culture-specific occasion in the
+words the songs themselves use.
+
+**A better writer answered the songs the small one did not know.** `gpt-5.4-nano` returns "low" for
+168,577 of 282,964 hot-tier cards. On the ten thousand best-known of those, `gpt-5.4-mini` came back
+with knowledge for exactly half — 1,112 high and 4,222 medium — for $3.82, or 36 cents per thousand
+songs. The searchable index went from 113,665 cards to 119,086. `build_cards.py` now takes the most
+confident card per song and, at equal confidence, the larger writer, instead of whichever row the
+query happened to return last.
+
+| what was measured | all | occasion | theme | seed | list |
+|---|---|---|---|---|---|
+| before | 107 / 128 | 6 | 4 | 7 | 7 |
+| tie-break alone | 102 / 128 | 5 | 0 | 7 | 7 |
+| + reranker | 108 / 128 | 6 | 5 | 7 | 8 |
+| + planner | 108 / 128 | 8 | 4 | 6 | 8 |
+| + the new cards | **109 / 128** | **9** | 4 | 5 | 8 |
+
+Occasion, the second-weakest kind, went from 6 to 9 and that is where the planner fix was aimed.
+The overall move from 107 to 109 is inside the ±1 noise floor and nothing is claimed from it. **Seed
+went from 7 to 5 and that is outside its band**: "songs like Şımarık" is exactly the request a
+popularity tie-break should be expected to hurt, and it is the next thing to look at.
+
 ## Recommendation outcomes
 
 `uv run --directory backend python scripts/metrics.py --days 14`: impressions from the

@@ -83,7 +83,8 @@
   #stage:not([data-mode="triple"]) #paneC { display: none; }
   .pane__tag[data-src="old"] { color: var(--old); }
   .pane__tag[data-src="new"] { color: var(--new); }
-  .pane__tag[data-src^="harman"] { color: var(--mix); }
+  .pane__tag[data-src^="v"] { color: var(--mix); }
+  .pane__tag[data-src^="harman"] { color: var(--muted); }
   #stage[data-mode="triple"] #sideGroup { display: none; }
 
   /* wipe: stacked, the top one clipped by the handle */
@@ -179,7 +180,7 @@
   <div class="legend">
     <span><i class="dot" style="background:var(--old)"></i><b>Eski</b> · :5175</span>
     <span><i class="dot" style="background:var(--new)"></i><b>Yeni</b> · :5174</span>
-    <span><i class="dot" style="background:var(--mix)"></i><b>Harman</b> · dört tema · :5176</span>
+    <span><i class="dot" style="background:var(--mix)"></i><b>Üç fikir</b> · :5177 :5178 :5179</span>
   </div>
 </header>
 
@@ -204,8 +205,9 @@
     <div class="note">
       Seçimler bu tarayıcıda saklanır. Bitince bana “karşılaştırmayı oku” de, notları alıp
       birleştirmeyi yapayım.<br /><br />
-      <b>Harman</b>, eski ile yeninin birleşimi: yeninin yerleşimi ve tipografisi, eskinin sıcak
-      koyu paleti ve kimliği. Üstteki “Üçü birden” ile üçünü yan yana görebilirsin.<br /><br />
+      Üç fikir de karakalın kendisi üzerine kuruldu: <b>Odadaki kedi</b> hayvanı odaya mimari
+      ölçekte koyar, <b>Alacakaranlık</b> onun avlandığı saati, <b>Caracal Records</b> onu bir plak
+      şirketinin ambleminde kullanır. “Üçü birden” üçünü yan yana verir.<br /><br />
       Paneller kendi dinleyicisini kullanır, yani şarkılar farklı olabilir; tasarımı karşılaştırmak
       için bu bir sorun değil.
     </div>
@@ -216,12 +218,15 @@
 const SOURCES = {
   old: { label: 'Eski', url: 'http://localhost:5175/' },
   new: { label: 'Yeni', url: 'http://localhost:5174/' },
-  'harman-night': { label: 'Harman · gece odası', url: 'http://localhost:5176/?api=/api&theme=night-room' },
-  'harman-paper': { label: 'Harman · sıcak kağıt', url: 'http://localhost:5176/?api=/api&theme=warm-paper' },
-  'harman-duo': { label: 'Harman · iki renk', url: 'http://localhost:5176/?api=/api&theme=duotone' },
-  'harman-soul': { label: 'Harman · eski ruh', url: 'http://localhost:5176/?api=/api&theme=old-soul' },
+  v1: { label: 'Odadaki kedi', url: 'http://localhost:5177/?api=/api' },
+  v2: { label: 'Alacakaranlık', url: 'http://localhost:5178/?api=/api' },
+  v3: { label: 'Caracal Records', url: 'http://localhost:5179/?api=/api' },
+  'harman-night': { label: 'eski deneme · gece odası', url: 'http://localhost:5176/?api=/api&theme=night-room' },
+  'harman-paper': { label: 'eski deneme · sıcak kağıt', url: 'http://localhost:5176/?api=/api&theme=warm-paper' },
+  'harman-duo': { label: 'eski deneme · iki renk', url: 'http://localhost:5176/?api=/api&theme=duotone' },
+  'harman-soul': { label: 'eski deneme · eski ruh', url: 'http://localhost:5176/?api=/api&theme=old-soul' },
 }
-const MIX_DEFAULT = 'harman-night'
+const MIX_DEFAULT = 'v1'
 const KEY = 'caracal.compare.v1'
 const SIDES_KEY = 'caracal.compare.sides'
 
@@ -251,7 +256,7 @@ const fB = document.getElementById('fB')
 const fC = document.getElementById('fC')
 
 // which design each side shows; remembered so a reload keeps the pairing
-const sides = { ...{ a: 'new', b: MIX_DEFAULT }, ...JSON.parse(localStorage.getItem(SIDES_KEY) || '{}') }
+const sides = { ...{ a: 'v1', b: 'v3' }, ...JSON.parse(localStorage.getItem(SIDES_KEY) || '{}') }
 
 function fillSelect(el, side) {
   el.innerHTML = ''
@@ -271,9 +276,9 @@ function fillSelect(el, side) {
 
 function applySides() {
   const triple = stage.dataset.mode === 'triple'
-  const a = triple ? 'old' : sides.a
-  const b = triple ? 'new' : sides.b
-  for (const [frame, tagId, key] of [[fA, 'tagA', a], [fB, 'tagB', b], [fC, 'tagC', MIX_DEFAULT]]) {
+  const a = triple ? 'v1' : sides.a
+  const b = triple ? 'v2' : sides.b
+  for (const [frame, tagId, key] of [[fA, 'tagA', a], [fB, 'tagB', b], [fC, 'tagC', stage.dataset.mode === 'triple' ? 'v3' : MIX_DEFAULT]]) {
     const src = SOURCES[key]
     if (frame.dataset.key !== key) {
       frame.dataset.key = key
