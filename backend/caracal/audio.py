@@ -140,9 +140,7 @@ def refresh_audio_space(session: Session, catalog: Catalog, grow_by: float = 0.0
     """
     global _space
     have = len(_space.rows) if _space is not None else 0
-    usable = session.scalar(
-        select(func.count()).select_from(TrackAudio).where(TrackAudio.ok, TrackAudio.embedding.is_not(None))
-    )
+    usable = session.scalar(select(func.count()).select_from(TrackAudio).where(TrackAudio.ok, TrackAudio.embedding.is_not(None)))
     if usable is None or usable < have * (1 + grow_by) or usable < 1:
         return _space
     fresh = AudioSpace.load(session, catalog)

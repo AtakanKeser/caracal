@@ -11,12 +11,20 @@ Two public, key-less providers:
 Previews are Apple's / Deezer's promotional clips, so they may be played anywhere, including
 in the background on phones. Results are cached per track and storefront; a temporary
 rate-limit failure is never cached as "unavailable".
+
+**A Deezer preview URL is signed and stops serving after about a quarter of an hour.** Measured on
+the cached links, by how old each one was: 20 of 20 still served under fifteen minutes, 1 of 10
+between fifteen and thirty, and 0 of 40 beyond half an hour. iTunes' URLs keep serving for months.
+So a Deezer link may be cached — the *match* is worth keeping, and re-finding it costs a search —
+but it may not be handed out once it is stale, or the listener gets a dead clip, the player reports
+a load failure and the queue skips the song. Thirty thousand of them were being served that way.
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import timedelta
 
 import httpx
 from rapidfuzz import fuzz
@@ -30,6 +38,10 @@ log = logging.getLogger("caracal.previews")
 
 ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
 DEEZER_SEARCH_URL = "https://api.deezer.com/search"
+# providers whose clip URLs expire, and how long a cached one may still be handed out. Ten minutes
+# sits inside the band where every link measured still served, with room for a slow client.
+PERISHABLE = {"deezer"}
+FRESH_FOR = timedelta(minutes=10)
 MIN_SCORE = 1.0
 BAD_WORDS = ("karaoke", "tribute", "cover", "instrumental", "made famous", "in the style of", "8d", "sped up", "slowed")
 DEFAULT_COUNTRY = "us"
@@ -227,6 +239,14 @@ class DeezerResolver:
         return out
 
 
+def is_stale(link: PreviewLink) -> bool:
+    """Has this cached clip URL stopped serving? True only for providers that sign their URLs."""
+    if link.provider not in PERISHABLE or link.resolved_at is None:
+        return False
+    now = utcnow()
+    return now - link.resolved_at.replace(tzinfo=now.tzinfo) > FRESH_FOR
+
+
 class PreviewService:
     def __init__(self, resolvers: list | None = None):
         self.resolvers = resolvers if resolvers is not None else [ItunesResolver(), DeezerResolver()]
@@ -261,7 +281,7 @@ class PreviewService:
         country = (country or DEFAULT_COUNTRY).lower()[:2]
         link = session.get(PreviewLink, (track.id, country))
         if link and not force:
-            if link.preview_url:
+            if link.preview_url and not is_stale(link):
                 return link
             if link.unavailable and (utcnow() - link.resolved_at.replace(tzinfo=utcnow().tzinfo)).days < 7:
                 return None

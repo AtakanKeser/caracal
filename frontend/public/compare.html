@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Caracal · üç tasarım</title>
+<style>
+  :root {
+    --bg: #17161a;
+    --panel: #201f24;
+    --line: #35333c;
+    --text: #ece9f0;
+    --muted: #a29daf;
+    --accent: #e2953f;
+    --old: #7aa2f7;
+    --new: #9ece6a;
+  --mix: #e2953f;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.5 ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 14px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+  }
+  .brand { font-weight: 700; letter-spacing: .02em; margin-right: 4px; }
+  .brand span { color: var(--muted); font-weight: 400; }
+  .group { display: flex; align-items: center; gap: 6px; }
+  .group > label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+  button, select, input[type=text] {
+    font: inherit;
+    color: var(--text);
+    background: #2b2932;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    padding: 5px 10px;
+    cursor: pointer;
+  }
+  input[type=text] { cursor: text; min-width: 260px; }
+  button:hover, select:hover { border-color: var(--accent); }
+  button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #1b1408; font-weight: 600; }
+  .spacer { flex: 1; }
+  .legend { display: flex; gap: 12px; font-size: 11px; color: var(--muted); }
+  .legend b { font-weight: 600; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; vertical-align: 1px; }
+
+  main { flex: 1; display: flex; min-height: 0; }
+
+  /* ---------- the stage that holds the two apps ---------- */
+  #stage { flex: 1; position: relative; min-width: 0; background: #0d0c0f; overflow: auto; }
+  .pane { position: relative; height: 100%; }
+  .pane__tag {
+    position: absolute; top: 8px; left: 8px; z-index: 5;
+    padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600;
+    background: rgba(13,12,15,.82); border: 1px solid var(--line);
+  }
+  .pane__tag.old { color: var(--old); }
+  .pane__tag.new { color: var(--new); }
+  iframe { border: 0; width: 100%; height: 100%; display: block; background: #fff; }
+
+  /* side by side */
+  #stage[data-mode="split"] .frames { display: flex; height: 100%; gap: 1px; background: var(--line); }
+  #stage[data-mode="split"] .pane { flex: 1; min-width: 0; }
+
+  /* three at once */
+  #stage[data-mode="triple"] .frames { display: flex; height: 100%; gap: 1px; background: var(--line); }
+  #stage[data-mode="triple"] .pane { flex: 1; min-width: 0; }
+  #stage:not([data-mode="triple"]) #paneC { display: none; }
+  .pane__tag[data-src="old"] { color: var(--old); }
+  .pane__tag[data-src="new"] { color: var(--new); }
+  .pane__tag[data-src^="harman"] { color: var(--mix); }
+  #stage[data-mode="triple"] #sideGroup { display: none; }
+
+  /* wipe: stacked, the top one clipped by the handle */
+  #stage[data-mode="wipe"] .frames,
+  #stage[data-mode="fade"] .frames { position: relative; height: 100%; }
+  #stage[data-mode="wipe"] .pane,
+  #stage[data-mode="fade"] .pane { position: absolute; inset: 0; }
+  #stage[data-mode="wipe"] #paneC,
+  #stage[data-mode="fade"] #paneC { display: none; }
+  #stage[data-mode="wipe"] #paneB { clip-path: inset(0 0 0 var(--wipe, 50%)); }
+  #handle {
+    position: absolute; top: 0; bottom: 0; left: var(--wipe, 50%); width: 3px; z-index: 6;
+    background: var(--accent); cursor: col-resize; transform: translateX(-1px);
+  }
+  #handle::after {
+    content: '↔'; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #1b1408;
+    display: grid; place-items: center; font-size: 13px; font-weight: 700;
+  }
+  #stage:not([data-mode="wipe"]) #handle { display: none; }
+
+  /* fade */
+  #stage[data-mode="fade"] #paneB { opacity: var(--fade, .5); }
+
+  /* a fixed device width, centred */
+  .frames.sized .pane { margin: 0 auto; }
+
+  /* ---------- the notes column ---------- */
+  aside {
+    width: 320px; flex: 0 0 320px; border-left: 1px solid var(--line);
+    background: var(--panel); display: flex; flex-direction: column; min-height: 0;
+  }
+  aside header { border-bottom: 1px solid var(--line); background: none; padding: 10px 14px; }
+  #areas { overflow: auto; padding: 6px 0 20px; }
+  .area { padding: 9px 14px; border-bottom: 1px solid #2a2830; }
+  .area__name { font-weight: 600; margin-bottom: 6px; }
+  .area__hint { color: var(--muted); font-size: 11px; margin-bottom: 7px; }
+  .choices { display: flex; gap: 5px; margin-bottom: 6px; }
+  .choices button { padding: 3px 9px; font-size: 11px; border-radius: 999px; }
+  .area textarea {
+    width: 100%; min-height: 34px; resize: vertical; font: inherit; font-size: 12px;
+    color: var(--text); background: #2b2932; border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px;
+  }
+  .done { color: var(--muted); font-size: 11px; padding: 8px 14px; }
+  .note { padding: 10px 14px; color: var(--muted); font-size: 11px; line-height: 1.6; border-top: 1px solid var(--line); }
+  .note code { color: var(--text); background: #2b2932; padding: 1px 4px; border-radius: 4px; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">Caracal <span>eski ⇄ yeni ⇄ harman</span></div>
+
+  <div class="group">
+    <label>Görünüm</label>
+    <button data-mode="split" aria-pressed="true">Yan yana</button>
+    <button data-mode="wipe" aria-pressed="false">Perde</button>
+    <button data-mode="fade" aria-pressed="false">Geçiş</button>
+    <button data-mode="triple" aria-pressed="false">Üçü birden</button>
+  </div>
+
+  <div class="group" id="sideGroup">
+    <label>Sol</label>
+    <select id="sideA"></select>
+    <label>Sağ</label>
+    <select id="sideB"></select>
+  </div>
+
+  <div class="group" id="fadeGroup" hidden>
+    <label>Karışım</label>
+    <input type="range" id="fade" min="0" max="100" value="50" />
+  </div>
+
+  <div class="group">
+    <label>Genişlik</label>
+    <select id="width">
+      <option value="0">Tam</option>
+      <option value="1440">1440</option>
+      <option value="1280">1280</option>
+      <option value="1024">1024</option>
+      <option value="768">768 · tablet</option>
+      <option value="390">390 · telefon</option>
+    </select>
+  </div>
+
+  <div class="group">
+    <button id="swap">Yer değiştir</button>
+    <button id="reload">Hepsini yenile</button>
+  </div>
+
+  <div class="spacer"></div>
+
+  <div class="legend">
+    <span><i class="dot" style="background:var(--old)"></i><b>Eski</b> · :5175</span>
+    <span><i class="dot" style="background:var(--new)"></i><b>Yeni</b> · :5174</span>
+    <span><i class="dot" style="background:var(--mix)"></i><b>Harman</b> · dört tema · :5176</span>
+  </div>
+</header>
+
+<main>
+  <div id="stage" data-mode="split">
+    <div class="frames" id="frames">
+      <div class="pane" id="paneA"><div class="pane__tag" id="tagA">Eski</div><iframe id="fA" title="sol arayüz"></iframe></div>
+      <div class="pane" id="paneB"><div class="pane__tag" id="tagB">Yeni</div><iframe id="fB" title="sağ arayüz"></iframe></div>
+      <div class="pane" id="paneC"><div class="pane__tag" id="tagC">Harman</div><iframe id="fC" title="üçüncü arayüz"></iframe></div>
+    </div>
+    <div id="handle"></div>
+  </div>
+
+  <aside>
+    <header>
+      <div class="group" style="width:100%">
+        <label style="flex:1">Neyi hangisinden alalım</label>
+        <button id="clear" style="font-size:11px;padding:3px 8px">Sıfırla</button>
+      </div>
+    </header>
+    <div id="areas"></div>
+    <div class="note">
+      Seçimler bu tarayıcıda saklanır. Bitince bana “karşılaştırmayı oku” de, notları alıp
+      birleştirmeyi yapayım.<br /><br />
+      <b>Harman</b>, eski ile yeninin birleşimi: yeninin yerleşimi ve tipografisi, eskinin sıcak
+      koyu paleti ve kimliği. Üstteki “Üçü birden” ile üçünü yan yana görebilirsin.<br /><br />
+      Paneller kendi dinleyicisini kullanır, yani şarkılar farklı olabilir; tasarımı karşılaştırmak
+      için bu bir sorun değil.
+    </div>
+  </aside>
+</main>
+
+<script>
+const SOURCES = {
+  old: { label: 'Eski', url: 'http://localhost:5175/' },
+  new: { label: 'Yeni', url: 'http://localhost:5174/' },
+  'harman-night': { label: 'Harman · gece odası', url: 'http://localhost:5176/?api=/api&theme=night-room' },
+  'harman-paper': { label: 'Harman · sıcak kağıt', url: 'http://localhost:5176/?api=/api&theme=warm-paper' },
+  'harman-duo': { label: 'Harman · iki renk', url: 'http://localhost:5176/?api=/api&theme=duotone' },
+  'harman-soul': { label: 'Harman · eski ruh', url: 'http://localhost:5176/?api=/api&theme=old-soul' },
+}
+const MIX_DEFAULT = 'harman-night'
+const KEY = 'caracal.compare.v1'
+const SIDES_KEY = 'caracal.compare.sides'
+
+const AREAS = [
+  ['header', 'Üst bar', 'Logo, “Your taste”, History, Reset taste, Start over'],
+  ['hero', 'Karşılama / başlık', 'Yeni sürümdeki “Stay for the next song” bloğu'],
+  ['player', 'Çalar', 'Kapak, başlık, ilerleme, transport düğmeleri'],
+  ['modes', 'Kaynak seçici', 'Preview / Full video / Apple Music'],
+  ['queue', 'Sıradakiler', 'Up next listesi ve sebep satırları'],
+  ['chat', 'Sohbet', 'Mesaj kutusu ve cevaplar'],
+  ['onboarding', 'İlk açılış', 'İsim, türler, ruh hali, on yıllar'],
+  ['history', 'Geçmiş', 'Dinlenenler ve beğeniler'],
+  ['toasts', 'Bildirimler', 'Küçük uyarı balonları'],
+  ['type', 'Tipografi ve renk', 'Yazı tipleri, kontrast, açık/koyu tema'],
+  ['motion', 'Hareket', 'Geçişler, maskot, eşitleyici'],
+]
+
+const state = JSON.parse(localStorage.getItem(KEY) || '{}')
+const save = () => localStorage.setItem(KEY, JSON.stringify(state))
+
+const stage = document.getElementById('stage')
+const frames = document.getElementById('frames')
+const paneA = document.getElementById('paneA')
+const paneB = document.getElementById('paneB')
+const fA = document.getElementById('fA')
+const fB = document.getElementById('fB')
+const fC = document.getElementById('fC')
+
+// which design each side shows; remembered so a reload keeps the pairing
+const sides = { ...{ a: 'new', b: MIX_DEFAULT }, ...JSON.parse(localStorage.getItem(SIDES_KEY) || '{}') }
+
+function fillSelect(el, side) {
+  el.innerHTML = ''
+  for (const [key, src] of Object.entries(SOURCES)) {
+    const o = document.createElement('option')
+    o.value = key
+    o.textContent = src.label
+    el.appendChild(o)
+  }
+  el.value = sides[side]
+  el.addEventListener('change', () => {
+    sides[side] = el.value
+    localStorage.setItem(SIDES_KEY, JSON.stringify(sides))
+    applySides()
+  })
+}
+
+function applySides() {
+  const triple = stage.dataset.mode === 'triple'
+  const a = triple ? 'old' : sides.a
+  const b = triple ? 'new' : sides.b
+  for (const [frame, tagId, key] of [[fA, 'tagA', a], [fB, 'tagB', b], [fC, 'tagC', MIX_DEFAULT]]) {
+    const src = SOURCES[key]
+    if (frame.dataset.key !== key) {
+      frame.dataset.key = key
+      frame.src = src.url
+    }
+    const tag = document.getElementById(tagId)
+    tag.textContent = src.label
+    tag.dataset.src = key
+  }
+}
+
+fillSelect(document.getElementById('sideA'), 'a')
+fillSelect(document.getElementById('sideB'), 'b')
+applySides()
+
+// ---- view mode
+const modeButtons = [...document.querySelectorAll('header [data-mode]')]
+for (const b of modeButtons) {
+  b.addEventListener('click', () => {
+    const mode = b.dataset.mode
+    stage.dataset.mode = mode
+    for (const other of modeButtons) other.setAttribute('aria-pressed', String(other === b))
+    document.getElementById('fadeGroup').hidden = mode !== 'fade'
+    document.getElementById('sideGroup').hidden = mode === 'triple'
+    applySides()
+  })
+}
+
+// ---- wipe handle
+let dragging = false
+const handle = document.getElementById('handle')
+const setWipe = (clientX) => {
+  const r = stage.getBoundingClientRect()
+  const pct = Math.min(100, Math.max(0, ((clientX - r.left) / r.width) * 100))
+  stage.style.setProperty('--wipe', pct + '%')
+}
+handle.addEventListener('pointerdown', (e) => { dragging = true; handle.setPointerCapture(e.pointerId) })
+handle.addEventListener('pointermove', (e) => { if (dragging) setWipe(e.clientX) })
+handle.addEventListener('pointerup', () => { dragging = false })
+
+// ---- fade
+document.getElementById('fade').addEventListener('input', (e) => {
+  stage.style.setProperty('--fade', String(Number(e.target.value) / 100))
+})
+
+// ---- width
+document.getElementById('width').addEventListener('change', (e) => {
+  const w = Number(e.target.value)
+  frames.classList.toggle('sized', w > 0)
+  for (const p of document.querySelectorAll('.pane')) p.style.width = w ? w + 'px' : ''
+})
+
+// ---- swap and reload
+document.getElementById('swap').addEventListener('click', () => {
+  const a = sides.a
+  sides.a = sides.b
+  sides.b = a
+  document.getElementById('sideA').value = sides.a
+  document.getElementById('sideB').value = sides.b
+  localStorage.setItem(SIDES_KEY, JSON.stringify(sides))
+  for (const f of [fA, fB]) f.dataset.key = ''
+  applySides()
+})
+document.getElementById('reload').addEventListener('click', () => {
+  for (const f of [fA, fB, fC]) f.src = f.src
+})
+
+// ---- the checklist
+const areasEl = document.getElementById('areas')
+for (const [id, name, hint] of AREAS) {
+  const el = document.createElement('div')
+  el.className = 'area'
+  el.innerHTML =
+    '<div class="area__name">' + name + '</div>' +
+    '<div class="area__hint">' + hint + '</div>' +
+    '<div class="choices">' +
+      '<button data-pick="old">Eski</button>' +
+      '<button data-pick="new">Yeni</button>' +
+      '<button data-pick="mix">Harman</button>' +
+    '</div>' +
+    '<textarea placeholder="not…"></textarea>'
+  const pick = (state[id] || {}).pick
+  for (const b of el.querySelectorAll('[data-pick]')) {
+    b.setAttribute('aria-pressed', String(b.dataset.pick === pick))
+    b.addEventListener('click', () => {
+      state[id] = { ...(state[id] || {}), name, pick: b.dataset.pick }
+      for (const o of el.querySelectorAll('[data-pick]')) o.setAttribute('aria-pressed', String(o === b))
+      save()
+    })
+  }
+  const ta = el.querySelector('textarea')
+  ta.value = (state[id] || {}).note || ''
+  ta.addEventListener('input', () => {
+    state[id] = { ...(state[id] || {}), name, note: ta.value }
+    save()
+  })
+  areasEl.appendChild(el)
+}
+document.getElementById('clear').addEventListener('click', () => {
+  if (!confirm('Bütün seçimler ve notlar silinsin mi?')) return
+  localStorage.removeItem(KEY)
+  location.reload()
+})
+</script>
+</body>
+</html>
