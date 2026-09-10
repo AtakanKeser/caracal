@@ -1,2 +1,6 @@
-# probe files written by review agents; they belong in a scratchpad, not the suite
+# scratch files written by review agents while checking their own findings; they are working notes,
+# not part of the suite, and several of them do not even import
 test_zz_*.py
+test_repro_*.py
+test_tmp_*.py
+*_probe*.py
