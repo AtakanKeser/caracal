@@ -167,6 +167,27 @@ EXAMPLES: list[tuple[str, dict]] = [
         {"kind": "control", "action": "volume_down", "reply": "Quieter.", "filters": [], "limit": 1},
     ),
     (
+        "Current request: turkish · calm\nDescribed as: calm Turkish pop songs\n\naynısı ama daha hareketli",
+        {
+            "kind": "recommend",
+            "filters": [{"feature": "genre", "op": "=", "value": "turkish"}, {"feature": "energy", "op": ">", "value": 0.65}],
+            "description": "upbeat Turkish pop songs",
+            "reply": "Aynı tarz, biraz daha hareketlisi geliyor.",
+            "limit": 8,
+        },
+    ),
+    (
+        "Just played: Şımarık by Tarkan\n\nbuna benzer şeyler çal",
+        {
+            "kind": "recommend",
+            "filters": [],
+            "seeds": ["Şımarık Tarkan"],
+            "description": "playful, danceable Turkish pop like Tarkan's Şımarık",
+            "reply": "Şımarık tadında devam ediyoruz.",
+            "limit": 8,
+        },
+    ),
+    (
         "ok back to my usual stuff",
         {"kind": "reset", "reply": "Back to your own taste.", "filters": [], "limit": 8},
     ),
@@ -231,6 +252,11 @@ Feature cheat-sheet (all in raw units):
 - `exclude` for what the user wants kept out: "rock but no metal", "Tarkan hariç".
 - A message asking for music is `recommend` even when you cannot express it in filters. Use `chat`
   only for greetings and questions that ask for no music at all.
+- The message may be preceded by what the listener is in the middle of: the request steering their
+  queue, how it was described, and the songs just played. Use it when the new message leans on it —
+  "aynısı ama daha hareketli", "bunun gibi", "biraz daha sakin", "bir öncekine dön" — and answer
+  with the whole new plan, not the change: keep what still holds and adjust what was asked. A
+  message that stands on its own ignores the context entirely.
 - A message that names one particular song is `play`, and the whole of it goes in `query` — the
   title, the artist if given, and any qualifier such as live, acoustic or remix. A misspelled title
   is still a title, and a song you have never heard of is still a song: the catalog will look. Only

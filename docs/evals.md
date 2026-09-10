@@ -321,6 +321,13 @@ was told to start from, and what to keep out.
 | sound, era, control | 100% | 100% |
 | **all** | **61%** | **77%** |
 
+Adding the conversation took it to **80%**, the roadmap's first acceptance target. What reaches the
+model is what the listener is in the middle of — the request steering the queue, how it was
+described, the songs just played — and only when the new message leans on it. A message that stands
+on its own is sent without any of it, so "sad 90s rock" stays one shared answer rather than becoming
+a different question for every listener; the context is part of the cache key, so two listeners in
+the same place still share theirs. Follow-ups went from 20% to 40%, and nothing else moved down.
+
 Three things were found on the way there, and two of them were mine.
 
 **The answer was hiding half the request.** The preferences the model inferred and the exclusions it

@@ -16,13 +16,13 @@ class AnthropicInterpreter:
         self.model = model
         self.system = system_prompt(families)
 
-    def interpret(self, text: str) -> Intent:
+    def interpret(self, text: str, context: str = "") -> Intent:
         response = self.client.messages.parse(
             model=self.model,
             max_tokens=1024,
             output_config={"effort": "low"},  # a short classification task
             system=[{"type": "text", "text": self.system, "cache_control": {"type": "ephemeral"}}],
-            messages=[{"role": "user", "content": text}],
+            messages=[{"role": "user", "content": f"{context}\n\n{text}" if context else text}],
             output_format=Intent,
         )
         if response.stop_reason == "refusal" or response.parsed_output is None:

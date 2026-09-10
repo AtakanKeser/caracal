@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 
-from caracal.catalog import FAMILY_ALIASES
+from caracal.catalog import FAMILY_ALIASES, fold
 from caracal.interpreter.schema import Filter, Intent
 
 CONTROL_PATTERNS: list[tuple[str, str]] = [
@@ -250,6 +250,24 @@ FILLER = frozenset(
     "müzik müzikler parça parçalar çal aç lütfen ve ile için olsun istiyorum isterim dinlemek dinle dinleyelim "
     "çok az en tarz tarzı tarzında havasında hava biraz only just sadece bit little".split()
 )
+
+
+# A message that leans on what came before nearly always says so. Sending the conversation with
+# every message would be simpler, but it would also make every message a different question, and
+# the shared answer to "sad 90s rock" would stop being shared.
+FOLLOW_UP = re.compile(
+    r"(?<![\w&])("
+    r"same|these|those|this one|that one|previous|again|instead|like it|keep going|more of|less of|"
+    r"a bit |bit more|earlier|before|last night|yesterday|"
+    r"ayni|aynisi|aynisini|bunlar|bunlardan|bunun|buna|bundan|sunun|suna|onceki|oncekine|"
+    r"devam|tekrar|biraz daha|daha da|gibisi|dun|dun gece|geri don"
+    r")(?![\w&])"
+)
+
+
+def references_earlier(text: str) -> bool:
+    """Does this message lean on the conversation, or does it stand on its own?"""
+    return FOLLOW_UP.search(fold(text)) is not None
 
 
 def _has_word(word: str, low: str) -> bool:

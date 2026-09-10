@@ -30,9 +30,14 @@ def normalise(text: str) -> str:
     return re.sub(r"\s+", " ", fold(text)).strip().strip(" .!?…,;")
 
 
-def key_for(text: str, version: str) -> str:
-    """Cache key for a message under one prompt/model version."""
-    return hashlib.sha256(f"{version}\n{normalise(text)}".encode()).hexdigest()
+def key_for(text: str, version: str, context: str = "") -> str:
+    """Cache key for a message under one prompt/model version, in one conversational context.
+
+    "daha sakin" means a different thing after a metal request than after a jazz one, so the context
+    is part of the key. It is what the listener just asked for and what is playing — never who they
+    are — and only the hash of it is kept, so two listeners in the same place share the answer.
+    """
+    return hashlib.sha256(f"{version}\n{normalise(context)}\n{normalise(text)}".encode()).hexdigest()
 
 
 def load(session: Session, key: str) -> Intent | None:

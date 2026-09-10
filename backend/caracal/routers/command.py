@@ -7,15 +7,17 @@ from typing import Any
 
 import numpy as np
 from fastapi import APIRouter
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from caracal import intent_cache
 from caracal.cards import get_card_index
 from caracal.catalog import Catalog, fold
 from caracal.config import get_settings
-from caracal.db import Profile
+from caracal.db import Play, Profile
 from caracal.deps import CatalogDep, InterpreterDep, ProfileDep, SessionDep
 from caracal.interpreter import Interpreter
+from caracal.interpreter.rules import references_earlier
 from caracal.interpreter.schema import Intent
 from caracal.recommender import describe_filters
 from caracal.routers.profiles import charge_llm_use, llm_budget_left, make_queue, record_queue
@@ -48,18 +50,21 @@ def command(
     interpreter: Interpreter = InterpreterDep,
 ):
     budget = llm_budget_left(profile)
+    context = conversation_context(catalog, session, profile) if references_earlier(body.message) else ""
     free = interpreter.interpret_free(body.message)  # controls and fully understood requests: before any cache
     if free is not None:
         intent, source = free
     else:
         # a message somebody already asked is answered from the cache: no tokens, no waiting, and it
         # keeps working while the model is paused or the listener's daily budget is spent
-        key = intent_cache.key_for(body.message, interpreter.cache_version) if interpreter.llm is not None else None
+        key = intent_cache.key_for(body.message, interpreter.cache_version, context) if interpreter.llm is not None else None
         cached = intent_cache.load(session, key) if key else None
         if cached is not None:
             intent, source = cached, "cache"
         else:
-            intent, source = interpreter.interpret_with_source(body.message, allow_llm=budget is None or budget > 0)
+            intent, source = interpreter.interpret_with_source(
+                body.message, allow_llm=budget is None or budget > 0, context=context
+            )
             if source == "llm" and key:
                 intent_cache.store(session, key, intent)
     if source == "llm" and budget is not None:
@@ -196,6 +201,32 @@ def resolve_seeds(catalog: Catalog, seeds: list[str], per_seed: int = 2) -> list
             if track.id not in found:
                 found.append(track.id)
     return found
+
+
+RECENT_PLAYS = 3
+
+
+def conversation_context(catalog: Catalog, session: Session, profile: Profile) -> str:
+    """What the listener is in the middle of, in a few lines the model can read.
+
+    "aynısı ama daha hareketli" needs something to be the same as, and "bunun gibi" needs something
+    to be like. What goes in is the request steering the queue and the songs just played — never who
+    the listener is. It is part of the cache key, so two listeners in the same place share an answer
+    and neither sees anything of the other.
+    """
+    lines: list[str] = []
+    if profile.active_label:
+        lines.append(f"Current request: {profile.active_label}")
+    described = (profile.active_text or {}).get("query")
+    if described:
+        lines.append(f"Described as: {described}")
+    rows = session.execute(
+        select(Play.track_id).where(Play.profile_id == profile.id).order_by(Play.started_at.desc()).limit(RECENT_PLAYS)
+    ).scalars()
+    played = [catalog.track_at(catalog.id_to_idx[t]) for t in rows if t in catalog.id_to_idx]
+    if played:
+        lines.append("Just played: " + "; ".join(f"{t.name} by {t.primary_artist}" for t in played))
+    return "\n".join(lines)
 
 
 def card_query(interpreter: Interpreter, intent: Intent, message: str, source: str) -> str:

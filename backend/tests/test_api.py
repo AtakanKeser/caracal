@@ -184,7 +184,7 @@ def test_the_answer_carries_the_whole_request(app_client, monkeypatch):
     class Planner:
         name, model, system = "planner", "p-1", "prompt"
 
-        def interpret(self, text: str) -> Intent:
+        def interpret(self, text: str, context: str = "") -> Intent:
             return Intent(
                 kind="recommend",
                 filters=[Filter(feature="genre", op="=", value="rock")],

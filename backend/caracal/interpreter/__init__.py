@@ -72,12 +72,17 @@ class Interpreter:
             return OpenAIInterpreter(s.openai_api_key, s.openai_model, self.families)
         return None
 
-    def interpret(self, text: str, allow_llm: bool = True) -> Intent:
-        return self.interpret_with_source(text, allow_llm)[0]
+    def interpret(self, text: str, allow_llm: bool = True, context: str = "") -> Intent:
+        return self.interpret_with_source(text, allow_llm, context)[0]
 
-    def interpret_with_source(self, text: str, allow_llm: bool = True) -> tuple[Intent, str]:
+    def interpret_with_source(self, text: str, allow_llm: bool = True, context: str = "") -> tuple[Intent, str]:
         """Returns (intent, source) where source is "llm", "rules-fast" (the rule parser was sure
-        enough to answer on its own) or "rules" (fallback). Only "llm" costs money."""
+        enough to answer on its own) or "rules" (fallback). Only "llm" costs money.
+
+        `context` is what the listener is in the middle of — the request steering the queue and what
+        it is playing — so that "aynısı ama daha hareketli" has something to be the same as. The
+        rules never see it: a message that leans on what came before is not one they can read.
+        """
         text = text.strip()
         if not text:
             return Intent(kind="chat", reply="Say something like “play some 80s rock” or “skip”."), "rules"
@@ -86,7 +91,7 @@ class Interpreter:
             return free
         if allow_llm and self.llm is not None and time.monotonic() >= self._llm_paused_until:
             try:
-                intent = self.llm.interpret(text)
+                intent = self.llm.interpret(text, context)
                 return _sanitise(intent), "llm"
             except Exception as exc:  # network, auth, schema … fall back, never break playback
                 self._pause_llm(exc)

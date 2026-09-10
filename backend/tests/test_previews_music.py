@@ -89,7 +89,7 @@ def test_free_plan_meters_llm_commands(app_client, monkeypatch):
         name = "fake-llm"
         calls = 0
 
-        def interpret(self, text):
+        def interpret(self, text, context=""):
             from caracal.interpreter.schema import Intent
 
             FakeLLM.calls += 1

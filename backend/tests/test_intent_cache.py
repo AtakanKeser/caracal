@@ -13,9 +13,11 @@ class FakeLLM:
 
     def __init__(self) -> None:
         self.calls = 0
+        self.contexts: list[str] = []
 
-    def interpret(self, text: str) -> Intent:
+    def interpret(self, text: str, context: str = "") -> Intent:
         self.calls += 1
+        self.contexts.append(context)
         return Intent(
             kind="recommend",
             filters=[{"feature": "genre", "op": "=", "value": "jazz"}],
@@ -127,3 +129,18 @@ def test_a_control_beats_a_stale_cached_answer(app_client, llm):
     intent = _command(app_client, _profile(app_client, "Stale"), "sustur")
     assert intent["kind"] == "control" and intent["action"] == "mute" and intent["provider"] != "cache"
     assert llm.calls == 0
+
+
+def test_the_conversation_reaches_the_model_only_when_it_is_referred_to(app_client, llm):
+    """A follow-up needs to know what it follows; a request that stands on its own must not become a
+    different question for every listener, or the answer to it could never be shared."""
+    pid = _profile(app_client, "Following")
+    _command(app_client, pid, "put on something jazzy for a rainy evening")
+    assert llm.contexts == [""]  # stands on its own
+
+    _command(app_client, pid, "aynısı ama daha hareketli")
+    assert llm.calls == 2 and "Current request" in llm.contexts[-1]
+
+    # the same standalone message is still one shared answer, not one per conversation
+    second = _command(app_client, _profile(app_client, "Other"), "put on something jazzy for a rainy evening")
+    assert second["provider"] == "cache" and llm.calls == 2

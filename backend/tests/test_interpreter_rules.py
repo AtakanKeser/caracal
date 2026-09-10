@@ -131,3 +131,20 @@ def test_turkish_words_for_how_a_song_should_sound(rules):
     assert features("koşullar neler") == set()
     # an occasion says nothing about how a song sounds; guessing one here would be inventing
     assert features("düğün için şarkılar") == set()
+
+
+def test_a_message_that_leans_on_the_conversation_says_so():
+    from caracal.interpreter.rules import references_earlier
+
+    for follow_up in [
+        "aynısı ama daha hareketli",
+        "bunun gibi şeyler",
+        "biraz daha sakin",
+        "bir önceki isteğime dön",
+        "the same but faster",
+        "more of these",
+        "dün akşamki gibi",
+    ]:
+        assert references_earlier(follow_up), follow_up
+    for standalone in ["sad 90s rock", "türkçe rap", "düğün için şarkılar", "koşu için dakikada 170 vuruş"]:
+        assert not references_earlier(standalone), standalone

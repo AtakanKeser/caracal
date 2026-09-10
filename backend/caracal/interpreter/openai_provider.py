@@ -16,14 +16,14 @@ class OpenAIInterpreter:
         self.model = model
         self.system = system_prompt(families)
 
-    def interpret(self, text: str) -> Intent:
+    def interpret(self, text: str, context: str = "") -> Intent:
         # temperature 0: this is a parser, and the same sentence should become the same plan every
         # time. Left to the default, "ayrılık şarkıları" came back as a mood filter in one run and
         # a description in the next, which makes both the cache and any measurement meaningless.
         response = self.client.responses.parse(
             model=self.model,
             instructions=self.system,
-            input=text,
+            input=f"{context}\n\n{text}" if context else text,
             text_format=Intent,
             temperature=0,
         )
