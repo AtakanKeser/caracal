@@ -27,6 +27,7 @@ import numpy as np
 import pandas as pd
 from sqlalchemy import select
 
+from caracal.catalog import get_catalog
 from caracal.db import Feedback, Play, PreviewLink, Recommendation, TrackAudio, get_session
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -142,28 +143,57 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=200)
     ap.add_argument("--workers", type=int, default=8, help="songs in flight; each downloads, decodes and listens")
-    ap.add_argument("--measure", action="store_true", help="report where the time goes and stop")
+    ap.add_argument("--find", action="store_true", help="look up a clip when none is known yet")
+    ap.add_argument("--country", default="us")
+    ap.add_argument("--only", default="", help="listen to the track ids in this file, one per line")
     args = ap.parse_args()
 
     df = pd.read_parquet(DATA / "catalog.parquet", columns=["id", "popularity", "pop_known", "has_features"])
     df = df[df["pop_known"]].reset_index(drop=True)
+    catalog = get_catalog()
     session = next(get_session())
-    wanted = todo_ids(session, df, args.limit * 20)
+    if args.only:
+        chosen = [t.strip() for t in Path(args.only).read_text().splitlines() if t.strip()]
+        already = {t for (t,) in session.execute(select(TrackAudio.track_id).where(TrackAudio.pipeline == PIPELINE))}
+        wanted = [t for t in chosen if t not in already]
+    else:
+        wanted = todo_ids(session, df, args.limit if args.find else args.limit * 20)
     cached = preview_urls(session, wanted)
-    ids = [t for t in wanted if t in cached][: args.limit]
-    print(f"{len(ids):,} songs have a clip to listen to ({len(cached):,} clips known of {len(wanted):,} songs wanted)")
+    ids = wanted[: args.limit] if args.find else [t for t in wanted if t in cached][: args.limit]
+    if args.find:
+        # Finding a clip means writing a row, and a session belongs to one thread, so this runs here
+        # rather than in the pool — the first version put it in the workers and one poisoned session
+        # took every song after it down with it. Deezer's links expire within a day, so finding them
+        # and using them has to be one sitting, which it is.
+        from caracal.previews import get_preview_service
+
+        previews = get_preview_service()
+        missing = [t for t in ids if t not in cached]
+        print(f"looking up {len(missing):,} clips (about {len(missing) * 0.8 / 60:.0f} min)", flush=True)
+        for n, tid in enumerate(missing, 1):
+            try:
+                link = previews.resolve(catalog.track_at(catalog.id_to_idx[tid]), args.country, session)
+            except Exception as exc:
+                session.rollback()  # a failed write must not take the next song down with it
+                print(f"  {tid}: {type(exc).__name__}: {str(exc)[:70]}", flush=True)
+                continue
+            if link and link.preview_url:
+                cached[tid] = (link.preview_url, link.provider or "?")
+            if n % 100 == 0:
+                print(f"  {n:,}/{len(missing):,} looked up, {len(cached):,} clips in hand", flush=True)
+        ids = [t for t in ids if t in cached]
+
+    print(f"{len(ids):,} songs have a clip to listen to")
     if not ids:
-        print("nothing to do; run scripts/resolve_previews.py to find clips first")
+        print("nothing to do")
         return 0
 
     client = httpx.Client(timeout=30.0, follow_redirects=True, headers={"User-Agent": "Caracal/1.0"})
     ear = Ear(threads=1)
-    t0, times = time.time(), {"download": 0.0, "decode": 0.0, "clap": 0.0, "dsp": 0.0}
+    t0, times = time.time(), {"find": 0.0, "download": 0.0, "decode": 0.0, "clap": 0.0, "dsp": 0.0}
     done = failed = streak = 0
 
     def clip_of(tid: str) -> tuple[bytes, str] | None:
-        # only clips already found: finding one means a database write, and a session belongs to one
-        # thread. scripts/resolve_previews.py fills them in, and playing a song fills one in too.
         url, provider = cached.get(tid, (None, "?"))
         if url is None:
             return None

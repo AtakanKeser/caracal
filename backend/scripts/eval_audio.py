@@ -38,11 +38,15 @@ def purity(vectors: np.ndarray, bits: np.ndarray, k: int) -> tuple[float, float]
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--k", type=int, default=10)
+    ap.add_argument("--only", default="", help="measure only the track ids in this file, one per line")
     args = ap.parse_args()
 
     session = next(get_session())
     rows = session.execute(select(TrackAudio).where(TrackAudio.ok, TrackAudio.embedding.is_not(None))).scalars().all()
     heard = {r.track_id: np.frombuffer(r.embedding, dtype="float16").astype("float32") for r in rows}
+    if args.only:
+        chosen = {t.strip() for t in Path(args.only).read_text().splitlines() if t.strip()}
+        heard = {t: v for t, v in heard.items() if t in chosen}
     print(f"{len(heard):,} songs listened to")
 
     df = pd.read_parquet(DATA / "catalog.parquet", columns=["id", "name", "primary_artist", "family_bits", "has_features"])
@@ -70,6 +74,31 @@ def main() -> int:
         print(f"| {label} | {len(subset):,} | {got:.3f} | {chance:.3f} |")
 
     # what a neighbourhood looks like, which a number cannot show
+    # which families the two spaces disagree about, since one number cannot say where the difference is
+    if len(with_nine) >= 100:
+        import json as _json
+
+        families = _json.loads((DATA / "catalog_meta.json").read_text())["families"]
+        bits9 = with_nine["family_bits"].to_numpy(dtype=np.int64)
+        per = []
+        for vectors in (old, new_on_same):
+            unit = vectors / np.maximum(np.linalg.norm(vectors, axis=1, keepdims=True), 1e-9)
+            sims = unit @ unit.T
+            np.fill_diagonal(sims, -np.inf)
+            order = np.argsort(-sims, axis=1)[:, : args.k]
+            per.append([float(np.mean((bits9[row] & bits9[i]) != 0)) for i, row in enumerate(order)])
+        table = []
+        for b, fam in enumerate(families):
+            inside = np.flatnonzero((bits9 >> b & 1) == 1)
+            if len(inside) >= 25:
+                table.append(
+                    (fam, len(inside), float(np.mean([per[0][i] for i in inside])), float(np.mean([per[1][i] for i in inside])))
+                )
+        table.sort(key=lambda r: r[3] - r[2])
+        print("\n| family | songs | nine | CLAP | difference |\n|---|---|---|---|---|")
+        for fam, n, a, b_ in table:
+            print(f"| {fam} | {n} | {a:.2f} | {b_:.2f} | {b_ - a:+.2f} |")
+
     print("\nnearest neighbours in the CLAP space:")
     unit = new_all / np.maximum(np.linalg.norm(new_all, axis=1, keepdims=True), 1e-9)
     sims = unit @ unit.T
