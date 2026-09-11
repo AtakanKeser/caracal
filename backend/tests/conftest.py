@@ -13,6 +13,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+from build_catalog import FAMILY_PATTERNS  # noqa: E402
+
 from caracal import catalog as catalog_mod  # noqa: E402
 from caracal import db as db_mod  # noqa: E402
 from caracal import deps  # noqa: E402
@@ -91,16 +93,23 @@ def _rows() -> list[dict]:
     return rows
 
 
-@pytest.fixture(scope="session")
-def catalog_dir(tmp_path_factory) -> Path:
-    d = tmp_path_factory.mktemp("catalog")
-    df = pd.DataFrame(_rows())
+def write_catalog(d: Path, rows: list[dict], families: list[str] = FAMILIES) -> Path:
+    """Write a catalog directory holding exactly `rows`: the parquet, the feature matrix and the meta.
+
+    Rows marked has_features=False sit at the origin of the feature matrix, as the build puts them.
+    """
+    d.mkdir(parents=True, exist_ok=True)
+    df = pd.DataFrame(rows)
     df.to_parquet(d / "catalog.parquet", index=False)
     feats = df[FEATURES].to_numpy(dtype="float64")
-    means, stds = feats.mean(axis=0), feats.std(axis=0)
+    has = df["has_features"].to_numpy(dtype=bool) if "has_features" in df.columns else np.ones(len(df), dtype=bool)
+    means, stds = feats[has].mean(axis=0), feats[has].std(axis=0)
     stds[stds == 0] = 1
     z = (feats - means) / stds
-    z = z / np.linalg.norm(z, axis=1, keepdims=True)
+    z[~has] = 0.0
+    norms = np.linalg.norm(z, axis=1, keepdims=True)
+    norms[norms == 0] = 1.0
+    z = z / norms
     np.save(d / "features.npy", z.astype("float32"))
     (d / "catalog_meta.json").write_text(
         json.dumps(
@@ -108,7 +117,7 @@ def catalog_dir(tmp_path_factory) -> Path:
                 "similarity_features": FEATURES,
                 "feature_means": means.tolist(),
                 "feature_stds": stds.tolist(),
-                "families": FAMILIES,
+                "families": families,
                 "stats": {},
             }
         )
@@ -117,10 +126,98 @@ def catalog_dir(tmp_path_factory) -> Path:
 
 
 @pytest.fixture(scope="session")
+def catalog_dir(tmp_path_factory) -> Path:
+    return write_catalog(tmp_path_factory.mktemp("catalog"), _rows())
+
+
+@pytest.fixture(scope="session")
 def catalog(catalog_dir) -> catalog_mod.Catalog:
     cat = catalog_mod.Catalog(catalog_dir)
     catalog_mod.set_catalog(cat)
     return cat
+
+
+# ----------------------------------------------------------------------------- a catalog with a genre gap
+
+V2 = "gpt-5.4-mini/genre-v2"
+V3 = "gpt-5.4-mini/genre-v3"
+
+
+def gap_rows() -> list[dict]:
+    """The fixture catalog with a gap in it, under the real family list.
+
+    Radiohead, Adele, Tarkan and Daft Punk are popular songs the datasets gave no genre (t032 is not
+    popular enough to be in the gap); Sezen Aksu's t122 carries only the store label a rebuild copied
+    in; t160 is a chart song whose genre is its store label.
+    """
+    rows = _rows()
+    for r in rows:
+        r["has_features"] = True
+        if r["primary_artist"] in ("Radiohead", "Adele", "Tarkan", "Daft Punk"):
+            r["genres"], r["families"] = [], []
+            r["popularity"] = 30 if r["id"] == "t032" else 60
+    t122 = next(r for r in rows if r["id"] == "t122")
+    t122["genres"], t122["families"] = ["Fantezi Pop"], ["pop"]
+    chart = dict(t122)
+    chart.update(
+        id="t160",
+        name="Chart song",
+        artists=["Chart Singer"],
+        artist_ids=["a16"],
+        primary_artist="Chart Singer",
+        year=2026,
+        popularity=80,
+        has_features=False,
+    )
+    rows.append(chart)
+    return rows
+
+
+@pytest.fixture()
+def gap_catalog_dir(tmp_path) -> Path:
+    return write_catalog(tmp_path / "gap", gap_rows(), families=list(FAMILY_PATTERNS))
+
+
+def add_labels(db: Path, labels: list[tuple], facts: list[tuple[str, str]] = ()) -> None:
+    """Insert genre_labels rows (track, family, source, version, confidence, score) and track_facts rows (track, genre)."""
+    from sqlalchemy import create_engine, insert
+
+    engine = create_engine(f"sqlite:///{db}")
+    db_mod.Base.metadata.create_all(engine)
+    columns = ("track_id", "family", "source", "version", "confidence", "score")
+    with engine.begin() as conn:
+        if labels:
+            conn.execute(insert(db_mod.GenreLabel), [dict(zip(columns, row, strict=True)) for row in labels])
+        if facts:
+            conn.execute(insert(db_mod.TrackFact), [{"track_id": t, "genre": g, "source": "itunes"} for t, g in facts])
+    engine.dispose()
+
+
+@pytest.fixture()
+def gap_db(tmp_path) -> Path:
+    """A database with the standard guesses and store labels for the gap catalog."""
+    path = tmp_path / "labels.sqlite3"
+    labels = [(t, "electronic", "llm", V2, "high", None) for t in ("t140", "t141", "t142")]  # strong
+    labels += [(t, "rock", "llm", V2, "high", None) for t in ("t030", "t031", "t032")]  # weak
+    labels += [(t, f, "llm", V2, "high", None) for t in ("t130", "t131", "t132") for f in ("pop", "turkish")]
+    labels += [("t000", "pop", "llm", V2, "high", None)]  # Queen's sourced rock beats it
+    labels += [("t030", "", "llm", V3, "low", None), ("t031", "pop", "llm", V3, "high", None)]  # unused until listed
+    labels += [("t140", "hip hop", "audio-knn", "knn-test", None, 0.9)]  # unused until the snapshot is listed
+    facts = [("t071", "Hip-Hop/Rap"), ("t072", "Christian"), ("t000", "Comedy"), ("t001", "Hip-Hop/Rap"), ("t122", "Fantezi Pop")]
+    add_labels(path, labels, facts)
+    return path
+
+
+def build_tiers(d: Path, db: Path, monkeypatch, **policy) -> catalog_mod.Catalog:
+    """Build the tier file for the catalog in `d` under the policy with `policy` patched in, and load it."""
+    import build_genre_tiers
+
+    from caracal import genre_policy
+
+    for name, value in policy.items():
+        monkeypatch.setattr(genre_policy, name, value)
+    assert build_genre_tiers.build(data=d, db=db, out=d / "genre_tiers.npz") == 0
+    return catalog_mod.Catalog(d)
 
 
 class FakeResolver:
@@ -184,8 +281,7 @@ def fake_previews() -> FakePreviewResolver:
     return FakePreviewResolver()
 
 
-@pytest.fixture()
-def app_client(catalog, tmp_path, fake_resolver, fake_previews, monkeypatch):
+def _serve(cat, tmp_path, fake_resolver, fake_previews, monkeypatch):
     from fastapi.testclient import TestClient
 
     settings = get_settings()
@@ -196,7 +292,7 @@ def app_client(catalog, tmp_path, fake_resolver, fake_previews, monkeypatch):
     monkeypatch.setattr(settings, "queue_size", 4)  # the fixture catalog is tiny
     monkeypatch.setattr(settings, "youtube_verify_embeds", False)  # no network in tests
     db_mod.reset_engine_for_tests(f"sqlite:///{tmp_path / 'test.sqlite3'}")
-    deps.set_interpreter(Interpreter(settings, families=catalog.families))
+    deps.set_interpreter(Interpreter(settings, families=cat.families))
     yt.set_video_service(yt.VideoService(settings, resolvers=[fake_resolver], checker=None))
     pv.set_preview_service(pv.PreviewService(resolvers=[fake_previews]))
     for key in ("apple_team_id", "apple_musickit_key_id", "apple_musickit_private_key", "apple_musickit_private_key_path"):
@@ -210,3 +306,19 @@ def app_client(catalog, tmp_path, fake_resolver, fake_previews, monkeypatch):
     yt.set_video_service(None)
     pv.set_preview_service(None)
     deps.set_interpreter(None)
+
+
+@pytest.fixture()
+def app_client(catalog, tmp_path, fake_resolver, fake_previews, monkeypatch):
+    yield from _serve(catalog, tmp_path, fake_resolver, fake_previews, monkeypatch)
+
+
+@pytest.fixture()
+def gap_client(catalog, gap_catalog_dir, gap_db, tmp_path, fake_resolver, fake_previews, monkeypatch):
+    """The app serving the gap catalog with its tier file loaded; the session catalog comes back after."""
+    gap = build_tiers(gap_catalog_dir, gap_db, monkeypatch)
+    catalog_mod.set_catalog(gap)
+    try:
+        yield from _serve(gap, tmp_path, fake_resolver, fake_previews, monkeypatch)
+    finally:
+        catalog_mod.set_catalog(catalog)

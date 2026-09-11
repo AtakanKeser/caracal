@@ -19,6 +19,7 @@ from typing import Any
 
 import httpx
 import yaml
+from build_catalog import store_families_for
 
 from caracal.catalog import fold
 
@@ -64,7 +65,27 @@ def _track_named(item: dict[str, Any], want: str) -> bool:
     return fold(name) in fold(t["name"]) and (not artist or fold(artist) in fold(t["primary_artist"]))
 
 
-def check_queue(q: dict[str, Any] | None, spec: Spec) -> list[str]:
+def _hidden_family(track: dict[str, Any], family: str) -> bool:
+    """Whether a hard filter with genre tiers loaded could have let `track` in on `family` without showing it.
+
+    A strong guess sits only on a song with no sourced family, which is shown with no family at all. A
+    store label's family is not shown until the store's terms are checked, and it can sit on a song that
+    does show families: a chart song, or one a rebuild filled from the store, whose genres are the label
+    itself and whose datasets' mapping of that label lacks the family ("Arabesque" is shown as world and
+    filters as turkish too).
+    """
+    return not track["families"] or any(family in store_families_for(g) for g in track.get("genres") or [])
+
+
+def check_queue(q: dict[str, Any] | None, spec: Spec, admitted: list[str] | None = None) -> list[str]:
+    """What is wrong with a queue, by the scenario's expectations.
+
+    With genre tiers loaded, a hard genre filter also lets in songs on a family the listener is not
+    shown: a strong guess, or a store label's family (_hidden_family). Given a list in `admitted`, such a
+    song passes `all_family` and is recorded there instead of failing, so the count can be read beside
+    the result; a song no hidden family could have let in still fails. Without a list the check is as
+    strict as it always was.
+    """
     if q is None:
         return ["no queue in the answer"]
     items = q["items"]
@@ -79,7 +100,15 @@ def check_queue(q: dict[str, Any] | None, spec: Spec) -> list[str]:
         if bad:
             fails.append(f"years outside {lo}–{hi}: {bad[:4]}")
     if "all_family" in spec:
-        bad = [t["track"]["name"] for t in items if spec["all_family"] not in t["track"]["families"]]
+        bad = []
+        for t in items:
+            families = t["track"]["families"]
+            if spec["all_family"] in families:
+                continue
+            if admitted is not None and _hidden_family(t["track"], spec["all_family"]):
+                admitted.append(t["track"]["name"])
+                continue
+            bad.append(t["track"]["name"])
         if bad:
             fails.append(f"not {spec['all_family']}: {bad[:3]}")
     if "all_family_any" in spec:
@@ -110,7 +139,9 @@ def check_queue(q: dict[str, Any] | None, spec: Spec) -> list[str]:
     return fails
 
 
-def check(scenario: Spec, intent: dict[str, Any], queue: dict[str, Any] | None) -> tuple[str, str]:
+def check(
+    scenario: Spec, intent: dict[str, Any], queue: dict[str, Any] | None, admitted: list[str] | None = None
+) -> tuple[str, str]:
     exp = scenario.get("expect", {})
     fails: list[str] = []
     kinds = exp.get("intent_kind")
@@ -132,7 +163,7 @@ def check(scenario: Spec, intent: dict[str, Any], queue: dict[str, Any] | None) 
         if any(str(f.get("feature")) == feat and not f.get("exclude") for f in filters):
             fails.append(f"unwanted filter {feat}")
     if "queue" in exp:
-        fails += check_queue(queue, exp["queue"])
+        fails += check_queue(queue, exp["queue"], admitted)
     if not fails:
         return "PASS", ""
     honest = (intent["kind"] == "chat" and not filters) or (queue is not None and (not queue["items"] or queue.get("dropped")))
@@ -162,7 +193,7 @@ class Api:
         return r.json()
 
 
-def run(api: Api, scenario: Spec) -> tuple[str, str, dict[str, Any]]:
+def run(api: Api, scenario: Spec, admitted: list[str] | None = None) -> tuple[str, str, dict[str, Any]]:
     pid = api.profile(f"ask-{scenario['id']}", scenario.get("onboarding", DEFAULT_ONBOARDING))
     out: dict[str, Any] = {}
     for turn in scenario["turns"]:
@@ -170,7 +201,7 @@ def run(api: Api, scenario: Spec) -> tuple[str, str, dict[str, Any]]:
     intent, queue = out["intent"], out.get("queue")
     if queue is None and "queue" in scenario.get("expect", {}) and intent["kind"] in ("recommend", "reset"):
         queue = api.queue(pid)
-    status, detail = check(scenario, intent, queue)
+    status, detail = check(scenario, intent, queue, admitted)
     return status, detail, intent
 
 
@@ -188,16 +219,25 @@ def main() -> int:
     api = Api(args.base)
     health = api.c.get("/health").json()
     print(f"backend {args.base}  catalog={health['catalog_size']:,}  interpreter={health['interpreter']}")
+    # with genre tiers on, a hard genre filter admits songs on a family they are not shown with; they are counted,
+    # not failed, so a run with tiers is not comparable with one without until the suite is re-baselined
+    tiers = bool(health.get("genre_tiers", False))
+    if tiers:
+        print("genre tiers: on (songs let in on a family they are not shown with pass all_family and are counted below)")
     print(f"scenarios: {len(scenarios)}")
 
     tally: dict[str, dict[str, int]] = defaultdict(lambda: {"PASS": 0, "HONEST": 0, "FAIL": 0})
     failures: list[tuple[str, str, str, str]] = []
+    admitted_in: dict[str, int] = {}
     t0 = time.time()
     for s in scenarios:
+        admitted: list[str] | None = [] if tiers else None
         try:
-            status, detail, intent = run(api, s)
+            status, detail, intent = run(api, s, admitted)
         except httpx.HTTPError as exc:
             status, detail, intent = "FAIL", f"http: {exc}", {"provider": "-", "filters": []}
+        if admitted:
+            admitted_in[s["id"]] = len(admitted)
         tally[s["kind"]][status] += 1
         if status != "PASS":
             fl = ", ".join(f"{f['feature']}{f.get('op', '')}{f.get('value', '')}" for f in intent.get("filters", []))
@@ -220,6 +260,10 @@ def main() -> int:
         print("\nnot passed:")
         for status, sid, detail, got in failures:
             print(f"  {status:<6} {sid:<12} {detail[:90]}\n         got {got[:100]}")
+    if tiers:
+        total = sum(admitted_in.values())
+        where = ", ".join(f"{sid} ({n})" for sid, n in admitted_in.items()) or "-"
+        print(f"\nadmitted by all_family on a family not shown: {total} tracks in {len(admitted_in)} scenarios: {where}")
     return 0
 
 

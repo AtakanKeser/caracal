@@ -152,6 +152,33 @@ class TrackCard(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class GenreLabel(Base):
+    """A genre family one source attached to a song, and exactly which source it was.
+
+    Only guesses and where they came from live here: the catalog's own genres stay in the catalog and
+    the stores' labels stay in track_facts. Keyed by track, family, source and version, so a second
+    model or a later prompt sits beside the first instead of overwriting it, and a better source
+    replaces a worse one by policy rather than by deleting evidence. Nothing in this table is shown to
+    a listener; scripts/build_genre_tiers.py decides, under caracal/genre_policy.py, how far each row
+    is trusted.
+
+    An empty `family` records that the source was asked and had nothing usable to say, so a resumed
+    run does not pay for the same silence twice, and a newer prompt that answered with nothing still
+    replaces what an older one guessed.
+    """
+
+    __tablename__ = "genre_labels"
+    __table_args__ = (Index("ix_genre_labels_source", "source", "version"),)
+
+    track_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    family: Mapped[str] = mapped_column(String(24), primary_key=True)  # "" = asked, nothing usable
+    source: Mapped[str] = mapped_column(String(16), primary_key=True)  # llm | audio-knn | artist
+    version: Mapped[str] = mapped_column(String(64), primary_key=True)  # "gpt-5.4-mini/genre-v2", a pool snapshot, "own-v1"
+    confidence: Mapped[str | None] = mapped_column(String(8), nullable=True)  # high | medium | low (llm only)
+    score: Mapped[float | None] = mapped_column(Float, nullable=True)  # vote share (audio-knn), evidence rows (artist)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class TrackAudio(Base):
     """What listening to a song's thirty-second preview measured.
 

@@ -113,16 +113,9 @@ def command(
         # tracks that share a genre family (pure audio neighbours cross languages too freely)
         i = catalog.id_to_idx[first.id]
         score = catalog.similarity(catalog.X[i]) + 0.15 * catalog.pop_norm
-        if first.families:
-            # rarer families say more about a song ("turkish" beats "pop"), so weight by 1/sqrt(size)
-            weights = {
-                f: 1.0 / np.sqrt(float(catalog.family_masks[f].sum()) + 1.0) for f in first.families if f in catalog.family_masks
-            }
-            total = sum(weights.values()) or 1.0
-            shared = np.zeros(catalog.size, dtype="float32")
-            for fam, w in weights.items():
-                shared += catalog.family_masks[fam].astype("float32") * (w / total)
-            score = score + np.where(shared > 0, 0.4 + 0.8 * shared, -0.5)
+        bonus = follow_up_bonus(catalog, i)
+        if bonus is not None:
+            score = score + bonus
         score[i] = -np.inf
         order = np.argsort(-score)[: size * 10]
         items = [QueueItemOut(track=TrackOut(**first.to_dict()), reason="you asked for it")]
@@ -170,6 +163,30 @@ def command(
     if note:  # the listener's rules stay in force; what gave way is said, not hidden
         out.reply = f"{out.reply} {note}".strip()
     return CommandOut(intent=out, queue=queue)
+
+
+def follow_up_bonus(catalog: Catalog, i: int) -> np.ndarray | None:
+    """How much each track gains for sharing a genre family with the song the listener asked to play.
+
+    Rarer families say more about a song ("turkish" beats "pop"), so each family counts by one over
+    the square root of how many songs carry it. A track in none of the song's families is pushed back.
+    Every tier takes part, each at its weight: a track known only by a guess gains less, and gets back
+    less of the push-back, than one whose genre is sourced. The seed's own best tier scales the whole
+    term, because the family shares cancel its weight out, and a song known only by one weak guess
+    would otherwise lead its follow-ups with the full force of a sourced family. None when the song
+    carries no family at any tier.
+    """
+    seed = {f: c for f, c in catalog.lean_families_at(i).items() if f in catalog.family_masks}
+    if not seed:
+        return None
+    weights = {f: c / np.sqrt(float(catalog.family_counts[f]) + 1.0) for f, c in seed.items()}
+    total = sum(weights.values()) or 1.0
+    shared = np.zeros(catalog.size, dtype="float32")
+    for fam, w in weights.items():
+        shared += catalog.family_lean(fam) * (w / total)
+    known = catalog.lean_known
+    raw = -0.5 * (1 - known) + np.where(shared > 0, 0.4 * known + 0.8 * shared, -0.5 * known)
+    return max(seed.values()) * raw
 
 
 def mark_inferred(interpreter: Interpreter, message: str, filters: list[dict[str, Any]]) -> None:

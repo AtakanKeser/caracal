@@ -31,6 +31,7 @@ from pathlib import Path
 
 import pandas as pd
 import yaml
+from llm_answers import PRICES, match_answers, read_batch_line
 from openai import OpenAI
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
@@ -49,8 +50,6 @@ BATCH = 16
 # an exhausted account or a revoked key answers instantly and forever; without this the run would
 # burn through every remaining batch printing the same error
 GIVE_UP_AFTER = 20
-# $ per million tokens, from the provider's pricing page on 2026-09-09; used only to report a cost
-PRICES = {"gpt-5.4-nano": (0.20, 1.25), "gpt-5.4-mini": (0.75, 4.50), "gpt-5-nano": (0.05, 0.40), "gpt-4.1-nano": (0.10, 0.40)}
 
 SYSTEM = """You write short knowledge cards for songs so a music app can match listener requests to them.
 
@@ -180,21 +179,12 @@ def request_line(custom_id: str, model: str, rows: pd.DataFrame) -> dict:
 
 def answer_of(line: dict) -> tuple[list[Card], tuple[int, int]]:
     """The cards in one line of a finished batch's output, or nothing when that request failed."""
-    if line.get("error") or (line.get("response") or {}).get("status_code") != 200:
-        return [], (0, 0)
-    body = line["response"]["body"]
-    text = "".join(
-        part.get("text", "")
-        for item in body.get("output", [])
-        for part in item.get("content", [])
-        if part.get("type") == "output_text"
-    )
-    usage = body.get("usage") or {}
-    tokens = (int(usage.get("input_tokens", 0)), int(usage.get("output_tokens", 0)))
-    if not text:
+    out = read_batch_line(line)
+    tokens = (out.usage.input, out.usage.output)
+    if not out.text:
         return [], tokens
     try:
-        return Cards.model_validate_json(text).cards, tokens
+        return Cards.model_validate_json(out.text).cards, tokens
     except ValidationError:
         return [], tokens
 
@@ -220,6 +210,14 @@ def store(session, model: str, cards: list[Card], valid: set[str]) -> int:
         )
         kept += 1
     return kept
+
+
+def store_answers(session, model: str, asked: list[str], cards: list[Card]) -> tuple[int, int]:
+    """Write one request's cards, each under the song it answers; returns the cards written and how many
+    of them were matched by position because the model miscopied the id (llm_answers.match_answers)."""
+    pairs, counts = match_answers(asked, cards, lambda c: c.id)
+    matched = [c if c.id == tid else c.model_copy(update={"id": tid}) for tid, c in pairs]
+    return store(session, model, matched, set(asked)), counts.by_position
 
 
 # ----------------------------------------------------------------------------- the batch path
@@ -256,7 +254,16 @@ def submit(client: OpenAI | None, model: str, by_id: pd.DataFrame, todo: list[st
             continue
         uploaded = client.files.create(file=path.open("rb"), purpose="batch")
         batch = client.batches.create(input_file_id=uploaded.id, endpoint="/v1/responses", completion_window="24h")
-        remember_batch({"id": batch.id, "model": model, "prompt_version": PROMPT_VERSION, "songs": songs, "file": str(path)})
+        remember_batch(
+            {
+                "id": batch.id,
+                "model": model,
+                "prompt_version": PROMPT_VERSION,
+                "songs": songs,
+                "batch_size": BATCH,
+                "file": str(path),
+            }
+        )
         print(f"  batch {batch.id}: {len(chunk):,} requests, {len(songs):,} songs, status {batch.status}")
     if client is not None:
         print("\nSent. Collect them with:  uv run --directory backend python scripts/enrich_cards.py --collect")
@@ -266,7 +273,7 @@ def submit(client: OpenAI | None, model: str, by_id: pd.DataFrame, todo: list[st
 def collect(client: OpenAI, session) -> int:
     """Write the cards from every batch that has finished, and say where the others stand."""
     pending: list[dict] = []
-    total, tok_in, tok_out, models = 0, 0, 0, set()
+    total, tok_in, tok_out, recovered, models = 0, 0, 0, 0, set()
     for entry in batches_on_file():
         batch = client.batches.retrieve(entry["id"])
         if batch.status != "completed":
@@ -276,13 +283,18 @@ def collect(client: OpenAI, session) -> int:
             print(f"  {entry['id']}: {batch.status}{done}")
             continue
         models.add(entry["model"])
-        valid, kept = set(entry["songs"]), 0
-        for raw in client.files.content(batch.output_file_id).text.splitlines():
+        size, kept = int(entry.get("batch_size", BATCH)), 0
+        output = client.files.content(batch.output_file_id).text if batch.output_file_id else ""  # none when all failed
+        for raw in output.splitlines():
             if not raw.strip():
                 continue
-            cards, (ti, to) = answer_of(json.loads(raw))
+            line = json.loads(raw)
+            cards, (ti, to) = answer_of(line)
             tok_in, tok_out = tok_in + ti, tok_out + to
-            kept += store(session, entry["model"], cards, valid)
+            k = int(str(line["custom_id"])[1:])
+            asked = entry["songs"][k * size : (k + 1) * size]
+            written, by_position = store_answers(session, entry["model"], asked, cards)
+            kept, recovered = kept + written, recovered + by_position
         session.commit()
         total += kept
         failed = ""
@@ -293,6 +305,7 @@ def collect(client: OpenAI, session) -> int:
     # written before the cost is worked out, so a crash below cannot make a finished batch look pending
     BATCH_STATE.write_text(json.dumps(pending, indent=1))
     print(f"\n{total:,} cards written, {len(pending)} batch(es) still running")
+    print(f"  recovered by position: {recovered}")
     if total:
         p_in, p_out = PRICES.get(next(iter(models)), (0.0, 0.0))
         cost = (tok_in / 1e6 * p_in + tok_out / 1e6 * p_out) / 2  # batch work is charged at half
@@ -364,7 +377,7 @@ def main() -> int:
     client = OpenAI(api_key=settings.openai_api_key, timeout=180, max_retries=3)
     if args.batch:
         return submit(client, model, by_id, todo, DATA / "raw")
-    t0, tok_in, tok_out, kept, asked = time.time(), 0, 0, 0, 0
+    t0, tok_in, tok_out, kept, asked, recovered = time.time(), 0, 0, 0, 0, 0
     batches = [by_id.loc[todo[i : i + BATCH]].reset_index() for i in range(0, len(todo), BATCH)]
 
     def work(rows: pd.DataFrame):
@@ -391,7 +404,8 @@ def main() -> int:
                 continue
             failures = 0
             tok_in, tok_out, asked = tok_in + ti, tok_out + to, asked + len(rows)
-            kept += store(session, model, cards, set(rows["id"]))
+            written, by_position = store_answers(session, model, list(rows["id"]), cards)
+            kept, recovered = kept + written, recovered + by_position
             session.commit()
             if asked % (BATCH * 16) < BATCH or asked >= len(todo):
                 rate = asked / max(1e-9, time.time() - t0)
@@ -403,6 +417,7 @@ def main() -> int:
     p_in, p_out = PRICES.get(model, (0.0, 0.0))
     cost = tok_in / 1e6 * p_in + tok_out / 1e6 * p_out
     print(f"\n{kept:,} cards in {time.time() - t0:.0f}s")
+    print(f"  recovered by position: {recovered}")
     print(f"  tokens: {tok_in:,} in + {tok_out:,} out  ({tok_in / max(kept, 1):.0f} + {tok_out / max(kept, 1):.0f} per song)")
     print(f"  cost: ${cost:.3f} for this run; ${cost / max(kept, 1) * 283_000:.0f} for the 283k hot tier at this rate")
     rows = session.execute(select(TrackCard).where(TrackCard.model == model)).scalars().all()

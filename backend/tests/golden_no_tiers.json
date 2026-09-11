@@ -1,0 +1,350 @@
+{
+ "build_queue": {
+  "a": [
+   {
+    "id": "t030",
+    "reason": "matches rock",
+    "score": 0.8239905834197998,
+    "explore": false
+   },
+   {
+    "id": "t000",
+    "reason": "matches rock",
+    "score": 0.8175936937332153,
+    "explore": false
+   },
+   {
+    "id": "t032",
+    "reason": "matches rock",
+    "score": 0.7609134316444397,
+    "explore": false
+   },
+   {
+    "id": "t011",
+    "reason": "matches rock",
+    "score": 0.7481744289398193,
+    "explore": false
+   },
+   {
+    "id": "t022",
+    "reason": "matches rock",
+    "score": 0.6322901248931885,
+    "explore": false
+   },
+   {
+    "id": "t020",
+    "reason": "matches rock",
+    "score": 0.4792860150337219,
+    "explore": false
+   }
+  ],
+  "b": [
+   {
+    "id": "t060",
+    "reason": "from your pop picks",
+    "score": 1.2499876022338867,
+    "explore": false
+   },
+   {
+    "id": "t041",
+    "reason": "from your pop picks",
+    "score": 1.2449952363967896,
+    "explore": false
+   },
+   {
+    "id": "t051",
+    "reason": "from your pop picks",
+    "score": 1.2308406829833984,
+    "explore": false
+   },
+   {
+    "id": "t071",
+    "reason": "from your pop picks",
+    "score": 1.038631558418274,
+    "explore": false
+   },
+   {
+    "id": "t080",
+    "reason": "matches no rock",
+    "score": 0.7731223702430725,
+    "explore": false
+   },
+   {
+    "id": "t110",
+    "reason": "matches no rock",
+    "score": 0.7354768514633179,
+    "explore": false
+   }
+  ],
+  "c": [
+   {
+    "id": "t141",
+    "reason": "matches electronic",
+    "score": 1.1966423988342285,
+    "explore": false
+   },
+   {
+    "id": "t030",
+    "reason": "matches electronic",
+    "score": 0.8239905834197998,
+    "explore": false
+   },
+   {
+    "id": "t000",
+    "reason": "matches electronic",
+    "score": 0.8175936937332153,
+    "explore": false
+   },
+   {
+    "id": "t080",
+    "reason": "matches electronic",
+    "score": 0.7731223702430725,
+    "explore": false
+   },
+   {
+    "id": "t060",
+    "reason": "matches electronic",
+    "score": 0.7499876022338867,
+    "explore": false
+   },
+   {
+    "id": "t041",
+    "reason": "matches electronic",
+    "score": 0.7449954152107239,
+    "explore": false
+   }
+  ],
+  "d": [
+   {
+    "id": "t000",
+    "reason": "one of the songs your request points to",
+    "score": 3.2251627445220947,
+    "explore": false
+   },
+   {
+    "id": "t140",
+    "reason": "one of the songs your request points to",
+    "score": 3.020372152328491,
+    "explore": false
+   },
+   {
+    "id": "t022",
+    "reason": "picked to go with “Queen anthem” by Queen",
+    "score": 1.4745447635650635,
+    "explore": false
+   },
+   {
+    "id": "t060",
+    "reason": "picked to go with “Queen anthem” by Queen",
+    "score": 1.4047820568084717,
+    "explore": false
+   },
+   {
+    "id": "t051",
+    "reason": "picked to go with “Queen anthem” by Queen",
+    "score": 1.3718478679656982,
+    "explore": false
+   },
+   {
+    "id": "t040",
+    "reason": "picked to go with “Queen anthem” by Queen",
+    "score": 1.2437013387680054,
+    "explore": false
+   }
+  ],
+  "e": [
+   {
+    "id": "t001",
+    "reason": "from your rock picks",
+    "score": 1.812582015991211,
+    "explore": false
+   },
+   {
+    "id": "t022",
+    "reason": "from your rock picks",
+    "score": 1.5284289121627808,
+    "explore": false
+   },
+   {
+    "id": "t051",
+    "reason": "close to your overall taste",
+    "score": 1.2383408546447754,
+    "explore": false
+   },
+   {
+    "id": "t060",
+    "reason": "close to your overall taste",
+    "score": 1.0888614654541016,
+    "explore": false
+   },
+   {
+    "id": "t042",
+    "reason": "close to your overall taste",
+    "score": 1.07634699344635,
+    "explore": false
+   },
+   {
+    "id": "t141",
+    "reason": "a small detour to see what else you like",
+    "score": 0.8228796124458313,
+    "explore": true
+   }
+  ]
+ },
+ "score_all_b": [
+  1.0175936222076416,
+  0.931544303894043,
+  0.7506704926490784,
+  0.6244679689407349,
+  0.9481744766235352,
+  0.7641460299491882,
+  0.679286003112793,
+  -0.02152084931731224,
+  0.8322901129722595,
+  1.0239906311035156,
+  0.11541236937046051,
+  0.960913360118866,
+  1.229543924331665,
+  1.2449952363967896,
+  1.1736114025115967,
+  1.2274243831634521,
+  1.2308406829833984,
+  0.38754379749298096,
+  1.2499876022338867,
+  1.0422608852386475,
+  0.9136021137237549,
+  1.0243780612945557,
+  1.038631558418274,
+  0.9744108319282532,
+  0.7731223702430725,
+  0.7166106700897217,
+  0.575147271156311,
+  0.35303786396980286,
+  0.48673349618911743,
+  0.577448308467865,
+  0.6609863042831421,
+  -0.197651669383049,
+  0.6913929581642151,
+  0.7354768514633179,
+  0.693315327167511,
+  0.603219211101532,
+  0.12605993449687958,
+  0.08095681667327881,
+  0.1261591911315918,
+  -0.7305969595909119,
+  -0.10151424258947372,
+  -0.22375206649303436,
+  0.6128028631210327,
+  0.6966424584388733,
+  0.6432426571846008,
+  -0.6874063014984131,
+  -0.08315735310316086,
+  -0.12492160499095917
+ ],
+ "filter_mask": {
+  "turkce": [
+   "t120",
+   "t121",
+   "t122",
+   "t130",
+   "t131",
+   "t132"
+  ],
+  "rock_exclude": [
+   "t040",
+   "t041",
+   "t042",
+   "t050",
+   "t051",
+   "t052",
+   "t060",
+   "t061",
+   "t062",
+   "t070",
+   "t071",
+   "t072",
+   "t080",
+   "t081",
+   "t082",
+   "t090",
+   "t091",
+   "t092",
+   "t100",
+   "t101",
+   "t102",
+   "t110",
+   "t111",
+   "t112",
+   "t120",
+   "t121",
+   "t122",
+   "t130",
+   "t131",
+   "t132",
+   "t140",
+   "t141",
+   "t142",
+   "t150",
+   "t151",
+   "t152"
+  ],
+  "jazz": [
+   "t100",
+   "t101",
+   "t102",
+   "t110",
+   "t111",
+   "t112"
+  ]
+ },
+ "play": [
+  {
+   "id": "t000",
+   "reason": "you asked for it"
+  },
+  {
+   "id": "t020",
+   "reason": "sounds like “Queen anthem”"
+  },
+  {
+   "id": "t030",
+   "reason": "sounds like “Queen anthem”"
+  },
+  {
+   "id": "t132",
+   "reason": "sounds like “Queen anthem”"
+  }
+ ],
+ "families": [
+  {
+   "name": "pop",
+   "count": 12
+  },
+  {
+   "name": "rock",
+   "count": 12
+  },
+  {
+   "name": "hip hop",
+   "count": 6
+  },
+  {
+   "name": "jazz",
+   "count": 6
+  },
+  {
+   "name": "turkish",
+   "count": 6
+  },
+  {
+   "name": "electronic",
+   "count": 6
+  }
+ ],
+ "build_profile_family_weights": {
+  "pop": 0.65,
+  "jazz": 0.65,
+  "rock": 1.0,
+  "electronic": 0.5
+ }
+}

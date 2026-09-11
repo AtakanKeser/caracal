@@ -32,7 +32,13 @@ async def lifespan(app: FastAPI):
     get_engine()
     interp = get_interpreter()
     videos = get_video_service()
-    log.info("catalog: %d tracks · interpreter: %s · youtube: %s", cat.size, interp.provider, videos.active)
+    log.info(
+        "catalog: %d tracks · genre tiers: %s · interpreter: %s · youtube: %s",
+        cat.size,
+        "on" if cat.tiers is not None else "off",
+        interp.provider,
+        videos.active,
+    )
     threading.Thread(target=_warm_cards, args=(settings.data_dir, cat), daemon=True).start()
     stop_audio = threading.Event()
     threading.Thread(target=_warm_audio, args=(cat, stop_audio), daemon=True).start()
@@ -89,6 +95,7 @@ def create_app() -> FastAPI:
             youtube=get_video_service().active,
             previews=get_preview_service().active,
             apple_music=apple_music_configured(),
+            genre_tiers=get_catalog().tiers is not None,
         )
 
     return app

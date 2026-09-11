@@ -20,7 +20,7 @@ router = APIRouter(prefix="/catalog", tags=["catalog"])
 
 @router.get("/families", response_model=list[FamilyOut])
 def families(catalog: Catalog = CatalogDep) -> list[FamilyOut]:
-    out = [FamilyOut(name=f, count=int(m.sum())) for f, m in catalog.family_masks.items()]
+    out = [FamilyOut(name=f, count=catalog.family_counts[f]) for f in catalog.family_masks]
     out.sort(key=lambda x: -x.count)
     return out
 

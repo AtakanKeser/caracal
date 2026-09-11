@@ -141,6 +141,9 @@ class TasteProfile:
     # the same taste in the space the previews measured, when enough of the liked songs were heard
     heard_positive: np.ndarray | None = None
     family_weights: dict[str, float] = field(default_factory=dict)
+    # the same affinity counted only from the genres a listener is shown, so "from your X picks" never
+    # rests on a guess. None: family_weights already rests only on shown genres
+    shown_family_weights: dict[str, float] | None = None
     decades: list[int] = field(default_factory=list)
     liked_ids: list[str] = field(default_factory=list)
     disliked_ids: set[str] = field(default_factory=set)
@@ -311,18 +314,7 @@ def build_profile(catalog: Catalog, session: Session, profile: Profile, recent_w
 
     # family affinity: onboarding picks, lifted by the families of liked tracks and pushed down by
     # the families of disliked ones; a family the listener keeps rejecting falls out altogether
-    fam: dict[str, float] = {f: 1.0 for f in ob.get("families", []) if f in catalog.family_masks}
-    verdicts = [(tid, FAM_LIKE) for tid in tp.liked_ids[-FAM_WINDOW:]]
-    verdicts += [(tid, -FAM_DISLIKE) for tid in disliked_order[-FAM_WINDOW:]]
-    for tid, w in verdicts:
-        track = catalog.get(tid)
-        if track:
-            for f in track.families:
-                fam[f] = fam.get(f, 0.0) + w
-    fam = {f: v for f, v in fam.items() if v > 0.0}
-    if fam:
-        mx = max(fam.values())
-        tp.family_weights = {k: v / mx for k, v in fam.items()}
+    tp.family_weights, tp.shown_family_weights = family_affinity(catalog, ob.get("families", []), tp.liked_ids, disliked_order)
     tp.decades = [int(d) for d in ob.get("decades", []) if str(d).isdigit()]
 
     # region / language: locale + onboarding families + feedback votes
@@ -352,6 +344,47 @@ def build_profile(catalog: Catalog, session: Session, profile: Profile, recent_w
     return tp
 
 
+def family_affinity(
+    catalog: Catalog, onboarding_families: list[str], liked_ids: list[str], disliked_ids: list[str]
+) -> tuple[dict[str, float], dict[str, float] | None]:
+    """The listener's genre families: onboarding picks, lifted by the families of liked tracks and pushed
+    down by the families of disliked ones, scaled so the strongest is 1.
+
+    Every tier counts, at its weight. The scale is taken as if every tier counted fully, so a family known
+    only from guesses never climbs above its tier's weight: one like of a weakly guessed rock song makes
+    rock 0.4, not 1.0, and never a core family the discovery slot would steer around.
+
+    The second dict is the same affinity from shown genres only, for the reasons that name a family; None
+    when no tier file is loaded, because then the first already rests on nothing else.
+    """
+    lean: dict[str, float] = {f: 1.0 for f in onboarding_families if f in catalog.family_masks}
+    full = dict(lean)
+    shown = dict(lean)
+    tiers = catalog.tiers is not None
+    verdicts = [(tid, FAM_LIKE) for tid in liked_ids[-FAM_WINDOW:]]
+    verdicts += [(tid, -FAM_DISLIKE) for tid in disliked_ids[-FAM_WINDOW:]]
+    for tid, w in verdicts:
+        i = catalog.id_to_idx.get(tid)
+        if i is None:
+            continue
+        for f, c in catalog.lean_families_at(i).items():
+            lean[f] = lean.get(f, 0.0) + w * c
+            full[f] = full.get(f, 0.0) + w
+        if tiers:
+            for f in catalog.families_at(i):
+                shown[f] = shown.get(f, 0.0) + w
+    kept = [f for f, v in lean.items() if v > 0.0]
+    weights: dict[str, float] = {}
+    if kept:
+        mx = max(max(full[f], lean[f]) for f in kept)
+        weights = {f: lean[f] / mx for f in kept}
+    if not tiers:
+        return weights, None
+    shown = {f: v for f, v in shown.items() if v > 0.0}
+    top = max(shown.values(), default=0.0)
+    return weights, {f: v / top for f, v in shown.items()}
+
+
 # --------------------------------------------------------------------------- scoring
 
 
@@ -377,7 +410,13 @@ def soft_bonus(catalog: Catalog, filters: list[dict[str, Any]]) -> np.ndarray | 
         return None
     bonus = np.zeros(catalog.size, dtype="float32")
     for f in soft:
-        bonus += catalog.filter_mask([f]).astype("float32")
+        # a family leans each track by its tier: a guessed family tilts the order less than a sourced one
+        is_genre = str(f.get("feature", "")).lower() in ("genre", "family")
+        fam = catalog.resolve_family(str(f.get("value", ""))) if is_genre else None
+        if fam is not None and fam in catalog.family_masks:
+            bonus += catalog.family_lean(fam)
+        else:
+            bonus += catalog.filter_mask([f]).astype("float32")
     return bonus / len(soft)
 
 
@@ -389,15 +428,14 @@ def score_all(catalog: Catalog, tp: TasteProfile, rng: np.random.Generator, text
     if tp.negative is not None:
         score -= W_NEG * np.clip(catalog.similarity(tp.negative), 0.0, 1.0)
     if tp.family_weights:
-        aff = np.full(n, 0.25, dtype="float32")  # tracks without any family get a neutral value
+        # each track leans by its tier's weight in the family; a track nobody has labelled gets the neutral
+        # 0.25, and one known only by a guess keeps the share of that neutral value its guess does not cover
+        known = catalog.lean_known
         best = np.zeros(n, dtype="float32")
         for fam, w in tp.family_weights.items():
-            m = catalog.family_masks.get(fam)
-            if m is not None:
-                best = np.maximum(best, m.astype("float32") * w)
-        has_any = catalog.has_family
-        aff[has_any] = best[has_any]
-        score += W_FAM * aff
+            if fam in catalog.family_masks:
+                best = np.maximum(best, catalog.family_lean(fam) * w)
+        score += W_FAM * (0.25 * (1 - known) + best)
     if tp.decades:
         dec = (catalog.year // 10) * 10
         score += W_ERA * np.isin(dec, tp.decades).astype("float32")
@@ -637,7 +675,8 @@ def _discovery_pick(
     core = [f for f, w in tp.family_weights.items() if w >= 0.5 and f in catalog.family_masks]
     if not core:
         return None
-    pool = mask & catalog.has_family
+    # "outside your usual genres" is said of the detour, so it is drawn only from songs whose genre is sourced
+    pool = mask & catalog.has_sourced_family
     for f in core:
         pool &= ~catalog.family_masks[f]
     for i in picks:
@@ -684,8 +723,9 @@ def _reason(
         return own
     if seeds is not None:
         return _seed_reason(catalog, i, seeds)
-    if filters:
-        return "matches " + describe_filters(filters)
+    claimed = _claimable(catalog, i, filters)
+    if claimed:
+        return "matches " + describe_filters(claimed)
     if tp.is_cold:
         return "a popular pick while I learn your taste"
     return "close to your overall taste"
@@ -702,18 +742,28 @@ def lean_on_seeds(catalog: Catalog, tp: TasteProfile, seed_rows: np.ndarray) -> 
     listener's own and their families lead, with the listener's families kept only to break ties.
     """
     regions = dict(tp.regions)
-    families: dict[str, float] = {}
+    seed_families: dict[str, float] = {}
     for i in seed_rows:
         region = str(catalog.region[i])
         if region in catalog.region_masks:
             regions[region] = 1.0
-        for f in catalog.families_at(int(i)):
+        for f, c in catalog.lean_families_at(int(i)).items():
             if f in catalog.family_masks:
-                families[f] = 1.0
-    if not families:  # songs the datasets never gave a genre say nothing about kind: keep the listener's
+                seed_families[f] = max(seed_families.get(f, 0.0), c)
+    if not seed_families:  # songs nobody has labelled at any tier say nothing about kind: keep the listener's
         return replace(tp, regions=regions)
-    for f, w in tp.family_weights.items():
-        families.setdefault(f, OWN_FAMILIES_BESIDE_SEEDS * w)
+    # decided by tier, not by weight: a seed with a sourced or strong family (every seed with a family when no
+    # tier file is loaded) leads, whatever the weights are tuned to
+    if catalog.has_family[np.asarray(seed_rows, dtype="int64")].any():
+        families = dict(seed_families)
+        for f, w in tp.family_weights.items():
+            families.setdefault(f, OWN_FAMILIES_BESIDE_SEEDS * w)
+    else:
+        # every family the seeds carry is a weak guess: not enough to push the listener's own families
+        # down, so they keep their weight and the guess only adds its lean beside them
+        families = dict(tp.family_weights)
+        for f, c in seed_families.items():
+            families[f] = max(families.get(f, 0.0), c)
     return replace(tp, regions=regions, family_weights=families)
 
 
@@ -738,10 +788,34 @@ def _own_reason(catalog: Catalog, tp: TasteProfile, i: int, liked_idx: np.ndarra
     if not by_family:
         return None
     t_fams = catalog.families_at(i)
-    fam_hit = [f for f in t_fams if f in tp.family_weights]
+    # the listener's families as their shown genres have it, so the claim never rests on a guess
+    weights = tp.family_weights if tp.shown_family_weights is None else tp.shown_family_weights
+    fam_hit = [f for f in t_fams if f in weights]
     if fam_hit:
         return f"from your {fam_hit[0]} picks"
     return None
+
+
+def _claimable(catalog: Catalog, i: int, filters: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The rules "matches …" may name for track `i`.
+
+    With a tier file loaded a song can be in a genre queue on the strength of a guess or of a store label
+    it is not shown with, and a reason naming that genre would be a claim resting on it; so a genre rule
+    is named only when the song's shown families hold it, or, for a genre phrase, when the song's own
+    genre text does. Without a tier file every rule is named, as it always was.
+    """
+    if catalog.tiers is None:
+        return filters
+    shown = set(catalog.families_at(i))
+    kept: list[dict[str, Any]] = []
+    for f in filters:
+        if not f.get("exclude") and str(f.get("feature", "")).lower() in ("genre", "family"):
+            value = str(f.get("value", ""))
+            fam = catalog.resolve_family(value)
+            if (fam not in shown) if fam is not None else not catalog.genre_mask(value)[i]:
+                continue
+        kept.append(f)
+    return kept
 
 
 # (feature, direction) -> plain word, so a steering label reads "sad · hip hop · 1990–1999"

@@ -21,6 +21,9 @@ import numpy as np
 import pandas as pd
 from rapidfuzz import fuzz, process
 
+from caracal import genre_policy
+from caracal.genre_tiers import GenreTiers, load_tiers
+
 SEP = "\x1f"
 
 # words users type -> catalog family names (see scripts/build_catalog.py FAMILY_PATTERNS)
@@ -177,6 +180,67 @@ def _as_list(v: Any) -> list[str]:
     return [str(v)]
 
 
+def family_bits_of(df: pd.DataFrame, families: list[str]) -> np.ndarray:
+    """Genre families as bit flags (bit i = families[i]), one int per row of a catalog frame.
+
+    Built catalogs carry them in `family_bits`; older and fixture parquets carry the family lists
+    instead. The catalog and scripts/build_genre_tiers.py both read them through here, so the tier
+    file and the catalog it is loaded into agree on every bit.
+    """
+    if "family_bits" in df.columns:
+        return df["family_bits"].to_numpy(dtype="int32")
+    bits = np.zeros(len(df), dtype="int32")
+    index = {fam: i for i, fam in enumerate(families)}
+    for row, fams in enumerate(df["families"].tolist()):
+        for fam in _as_list(fams):
+            if fam in index:
+                bits[row] |= 1 << index[fam]
+    return bits
+
+
+def _genre_text(value: Any) -> str:
+    return SEP.join(_as_list(value)).strip().lower()
+
+
+def genres_are_store_label(df: pd.DataFrame, store_label: pd.Series) -> np.ndarray:
+    """True where a row's genres are exactly the store label it carries (`store_label`, one per row).
+
+    That happens where the label was the only genre there ever was: a chart song arrives with its
+    store's genre as its genres, and a rebuild copies a store label into a song the datasets left
+    blank (build_catalog.apply_track_facts). Either way the genre is the store's word, not the datasets'.
+    """
+    labels = store_label.to_numpy()
+    genres = df["genres"].to_numpy()
+    out = np.zeros(len(df), dtype=bool)
+    for row in np.flatnonzero(pd.notna(labels)):
+        label = str(labels[row]).strip().lower()
+        out[row] = bool(label) and _genre_text(genres[row]) == label
+    return out
+
+
+def gap_mask(df: pd.DataFrame, store_label: pd.Series, min_popularity: int) -> np.ndarray:
+    """Songs listeners know that carry no genre of the datasets' own: the songs a genre pass is for.
+
+    Popular (`pop_known` and at least `min_popularity`), with audio features, and either no genre at
+    all or only the one a store label supplied. A genre a rebuild copied in from the store is not the
+    datasets' own, so the song stays in the gap and a rebuild never moves it out. Chart songs carry a
+    store label by construction and are left out.
+    """
+    n = len(df)
+    has_features = df["has_features"].to_numpy(dtype=bool) if "has_features" in df.columns else np.ones(n, dtype=bool)
+    popularity = df["popularity"].to_numpy(dtype="float32")
+    pop_known = df["pop_known"].to_numpy(dtype=bool) if "pop_known" in df.columns else popularity > 0
+    candidates = np.flatnonzero(has_features & pop_known & (popularity >= min_popularity))
+    labels = store_label.to_numpy()
+    genres = df["genres"].to_numpy()
+    out = np.zeros(n, dtype=bool)
+    for row in candidates:
+        text = _genre_text(genres[row])
+        label = labels[row]
+        out[row] = not text or (pd.notna(label) and text == str(label).strip().lower())
+    return out
+
+
 class Catalog:
     def __init__(self, data_dir: Path):
         parquet = data_dir / "catalog.parquet"
@@ -232,20 +296,29 @@ class Catalog:
         self._cols["duration_ms"] = self.df["duration_ms"].to_numpy(dtype="float32")
 
         # genre families as bit flags (bit i = self.families[i]); older / fixture parquets carry lists
-        if "family_bits" in self.df.columns:
-            self._family_bits: np.ndarray = self.df["family_bits"].to_numpy(dtype="int32")
+        self._family_bits: np.ndarray = family_bits_of(self.df, self.families)  # the datasets' families, as today
+        self._shown_bits: np.ndarray = self._family_bits  # what a listener is shown and what a reason may name
+        self.tiers: dict | None = None  # meta of a loaded tier file
+        self._levels: dict[str, np.ndarray] | None = None  # per family: 0 none, 1 weak, 2 strong, 3 sourced
+        self._row_level: np.ndarray | None = None
+        self._lean_known: np.ndarray | None = None
+        # what a lean counts each tier for, by level; read here, so a change takes effect at the next start
+        w = genre_policy.TIER_WEIGHTS
+        self._lean_weights: tuple[float, ...] = (0.0, w[genre_policy.WEAK], w[genre_policy.STRONG], w[genre_policy.SOURCED])
+        self._lean_table: np.ndarray = np.asarray(self._lean_weights, dtype="float32")
+        self.family_masks: dict[str, np.ndarray]
+        self.has_family: np.ndarray
+        self.has_sourced_family: np.ndarray
+        self.family_counts: dict[str, int]
+        loaded = load_tiers(data_dir, self._family_bits, self.families)
+        if loaded is None:  # exactly today's arrays
+            self.family_masks = {fam: ((self._family_bits >> i) & 1).astype(bool) for i, fam in enumerate(self.families)}
+            self.has_family = self._family_bits != 0
+            self.has_sourced_family = self.has_family
+            self.family_counts = {fam: int(m.sum()) for fam, m in self.family_masks.items()}
+            self._exclude_masks: dict[str, np.ndarray] = self.family_masks
         else:
-            bits = np.zeros(n, dtype="int32")
-            index = {fam: i for i, fam in enumerate(self.families)}
-            for row, fams in enumerate(self.df["families"].tolist()):
-                for fam in _as_list(fams):
-                    if fam in index:
-                        bits[row] |= 1 << index[fam]
-            self._family_bits = bits
-        self.family_masks: dict[str, np.ndarray] = {
-            fam: ((self._family_bits >> i) & 1).astype(bool) for i, fam in enumerate(self.families)
-        }
-        self.has_family: np.ndarray = self._family_bits != 0
+            self._use_tiers(loaded)
 
         # language / region tag per track ("" = global mainstream)
         if "region" in self.df.columns:
@@ -324,8 +397,65 @@ class Catalog:
         )
 
     def families_at(self, i: int) -> list[str]:
-        bits = int(self._family_bits[i])
+        """The families a listener is shown for track `i`, and the only ones a reason may name.
+
+        The datasets' own; with a tier file and genre_policy.STORE_DISPLAY on, store labels as well.
+        Never a guess, whatever the tier file says: a guess can place a song in a queue, not on screen.
+        """
+        bits = int(self._shown_bits[i])
         return [fam for k, fam in enumerate(self.families) if bits & (1 << k)]
+
+    # ------------------------------------------------------------------ genre tiers
+    def _use_tiers(self, loaded: GenreTiers) -> None:
+        """Serve filters, leans and counts from a tier file (caracal/genre_tiers.py).
+
+        Filters see sourced and strong families, leans see every tier at its weight, and counts and the
+        discovery slot see sourced families only. The strong and weak bitsets are not kept once the
+        per-family levels are built from them.
+        """
+        self.tiers = loaded.meta
+        levels: dict[str, np.ndarray] = {}
+        for k, fam in enumerate(self.families):
+            bit = 1 << k
+            lv = ((loaded.weak & bit) != 0).astype("uint8")
+            lv[(loaded.strong & bit) != 0] = 2
+            lv[(loaded.sourced & bit) != 0] = 3
+            levels[fam] = lv
+        self._levels = levels
+        self.family_masks = {fam: lv >= 2 for fam, lv in levels.items()}
+        self._row_level = np.select([loaded.sourced != 0, loaded.strong != 0, loaded.weak != 0], [3, 2, 1], 0).astype("uint8")
+        self.has_family = self._row_level >= 2
+        self.has_sourced_family = self._row_level == 3
+        self.family_counts = {fam: int((lv == 3).sum()) for fam, lv in levels.items()}
+        level_of = {genre_policy.WEAK: 1, genre_policy.STRONG: 2, genre_policy.SOURCED: 3}
+        lowest = min(level_of[t] for t in genre_policy.EXCLUDE_TIERS)
+        self._exclude_masks = self.family_masks if lowest == 2 else {fam: lv >= lowest for fam, lv in levels.items()}
+        self._lean_known = self._lean_table[self._row_level]
+        if genre_policy.STORE_DISPLAY:
+            self._shown_bits = loaded.sourced
+
+    def exclusion_mask(self, family: str) -> np.ndarray:
+        """Tracks a "no <family>" rule keeps out: the tiers genre_policy.EXCLUDE_TIERS names, sourced or strong by default."""
+        return self._exclude_masks[family]
+
+    def family_lean(self, family: str) -> np.ndarray:
+        """How far each track leans toward `family`: its tier's weight in that family, 0 where it has none."""
+        if self._levels is None:
+            return self.family_masks[family].astype("float32")
+        return self._lean_table[self._levels[family]]
+
+    @property
+    def lean_known(self) -> np.ndarray:
+        """Each track's best tier weight in any family: 1 where a family is sourced, 0 where nobody has said."""
+        if self._lean_known is None:
+            return self.has_family.astype("float32")
+        return self._lean_known
+
+    def lean_families_at(self, i: int) -> dict[str, float]:
+        """Every family track `i` carries at any tier, with that tier's weight."""
+        if self._levels is None:
+            return {fam: 1.0 for fam in self.families_at(i)}
+        return {fam: self._lean_weights[int(lv[i])] for fam, lv in self._levels.items() if lv[i]}
 
     def tracks_at(self, idx: np.ndarray | list[int]) -> list[Track]:
         return [self.track_at(int(i)) for i in idx]
@@ -378,11 +508,15 @@ class Catalog:
                 return fam
         return None
 
-    def genre_mask(self, word: str) -> np.ndarray:
-        """Boolean mask of tracks matching a genre word (family name, alias, or a genre token/phrase)."""
+    def genre_mask(self, word: str, exclude: bool = False) -> np.ndarray:
+        """Boolean mask of tracks matching a genre word (family name, alias, or a genre token/phrase).
+
+        A family word matches the tiers a filter trusts, or with `exclude` the tiers an exclusion
+        does; a genre phrase matches the datasets' own genre text either way.
+        """
         fam = self.resolve_family(word)
         if fam is not None:
-            return self.family_masks[fam]
+            return self.exclusion_mask(fam) if exclude else self.family_masks[fam]
         w = word.strip().lower()
         if not w:
             return np.zeros(self.size, dtype=bool)
@@ -410,7 +544,10 @@ class Catalog:
         mask = np.ones(self.size, dtype=bool)
         for rule in filters:
             if rule.get("exclude"):  # "rock but no metal": the rule says what must not be there
-                keep_out = self.filter_mask([{k: v for k, v in rule.items() if k != "exclude"}])
+                if str(rule.get("feature", "")).lower() in ("genre", "family"):
+                    keep_out = self.genre_mask(str(rule.get("value")), exclude=True)
+                else:
+                    keep_out = self.filter_mask([{k: v for k, v in rule.items() if k != "exclude"}])
                 # a rule the catalog could not apply matches everything, and negating that empties
                 # the catalog and then blames the listener's request for the silence
                 if not keep_out.all():

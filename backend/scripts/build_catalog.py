@@ -28,6 +28,7 @@ import sqlite3
 import sys
 import time
 import unicodedata
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -56,12 +57,53 @@ SIMILARITY_FEATURES = [
 
 # Coarse genre families shown in onboarding and used by the interpreter.
 # Each family matches if any of its patterns matches a genre string.
+#
+# The Cyrillic, Portuguese and French patterns are the stores' localized names for the same families
+# ("Поп", "Хип-хоп/Рэп", "Alternativo", "Banda sonora", "Variété française"), from store-label mapping
+# itunes-v2. Genre text is lower-cased but not folded here, so they match with or without accents, and
+# "инди" is a whole word so that "Индийская" (Indian) stays out of indie. Measured on the datasets'
+# genres, the next rebuild moves: "rock en español" (6,843 occurrences) gains latin; "variété
+# française" (3,959) gains pop and world; "dangdut" (208) and "khaleeji" (180) gain world. Chart
+# songs' labels such as "Alternativo" gain their families at the same rebuild.
 FAMILY_PATTERNS: dict[str, list[str]] = {
-    "pop": [r"\bpop\b", r"synthpop", r"britpop", r"electropop", r"europop", r"dance pop", r"\bpop-", r"k-pop", r"j-pop"],
-    "rock": [r"\brock\b", r"grunge", r"shoegaze", r"post-rock", r"new wave", r"rock-", r"alt-rock", r"psych-rock", r"punk-rock"],
+    "pop": [
+        r"\bpop\b",
+        r"synthpop",
+        r"britpop",
+        r"electropop",
+        r"europop",
+        r"dance pop",
+        r"\bpop-",
+        r"k-pop",
+        r"j-pop",
+        r"поп",
+        r"vari[eé]t[eé]",
+    ],
+    "rock": [
+        r"\brock\b",
+        r"grunge",
+        r"shoegaze",
+        r"post-rock",
+        r"new wave",
+        r"rock-",
+        r"alt-rock",
+        r"psych-rock",
+        r"punk-rock",
+        r"\bрок\b",
+    ],
     "metal": [r"metal", r"metalcore", r"deathcore", r"thrash", r"doom", r"grindcore"],
     # "rap metal" / "rap rock" belong to metal / rock, not hip hop
-    "hip hop": [r"hip hop", r"hip-hop", r"\brap\b(?! metal| rock)", r"\btrap\b(?! metal)", r"drill", r"grime", r"boom bap"],
+    "hip hop": [
+        r"hip hop",
+        r"hip-hop",
+        r"\brap\b(?! metal| rock)",
+        r"\btrap\b(?! metal)",
+        r"drill",
+        r"grime",
+        r"boom bap",
+        r"хип-хоп",
+        r"рэп",
+    ],
     "r&b / soul": [r"r&b", r"r-n-b", r"\bsoul\b", r"neo soul", r"quiet storm", r"motown"],
     "electronic": [
         r"\bedm\b",
@@ -87,13 +129,15 @@ FAMILY_PATTERNS: dict[str, list[str]] = {
         r"trip-hop",
         r"\bdance\b",
         r"club",
+        r"электрон",
+        r"танцевальн",
     ],
     "jazz": [r"jazz", r"bebop", r"swing", r"big band", r"bossa nova", r"bossanova"],
     "blues": [r"blues"],
     "classical": [r"classical", r"baroque", r"orchestra", r"opera", r"romantic era", r"chamber", r"piano"],
     "country": [r"country", r"bluegrass", r"honky tonk", r"honky-tonk"],
     "folk / acoustic": [r"\bfolk\b", r"singer-songwriter", r"americana", r"acoustic", r"songwriter"],
-    "indie / alternative": [r"indie", r"alternative", r"lo-fi indie", r"\balt-"],
+    "indie / alternative": [r"indie", r"alternative", r"lo-fi indie", r"\balt-", r"альтернатив", r"\bинди\b", r"alternativ[oa]"],
     "punk": [r"punk", r"hardcore", r"\bemo\b", r"\bska\b"],
     "latin": [
         r"latin",
@@ -111,6 +155,7 @@ FAMILY_PATTERNS: dict[str, list[str]] = {
         r"mpb",
         r"brazil",
         r"spanish",
+        r"espa[nñ]ol",
     ],
     "reggae": [r"reggae", r"dancehall", r"\bdub\b"],
     "turkish": [r"turkish", r"arabesk", r"anadolu", r"turkce"],
@@ -135,12 +180,103 @@ FAMILY_PATTERNS: dict[str, list[str]] = {
         r"german",
         r"swedish",
         r"world-music",
+        r"khaleeji",
+        r"levant",
+        r"antilles",
+        r"dangdut",
+        r"fran[cç]aise",
     ],
-    "soundtrack": [r"soundtrack", r"\bscore\b", r"disney", r"broadway", r"musical", r"show-tunes", r"anime", r"\bost\b"],
+    "soundtrack": [
+        r"soundtrack",
+        r"\bscore\b",
+        r"disney",
+        r"broadway",
+        r"musical",
+        r"show-tunes",
+        r"anime",
+        r"\bost\b",
+        r"саундтрек",
+        r"banda sonora",
+        r"trilha sonora",
+    ],
     "funk / disco": [r"funk", r"disco", r"boogie", r"groove"],
-    "chill / lo-fi": [r"lo-fi", r"lofi", r"chillhop", r"ambient", r"chillwave", r"downtempo", r"\bchill\b", r"sleep", r"study"],
+    "chill / lo-fi": [
+        r"lo-fi",
+        r"lofi",
+        r"chillhop",
+        r"ambient",
+        r"chillwave",
+        r"downtempo",
+        r"\bchill\b",
+        r"sleep",
+        r"study",
+        r"эмбиент",
+        r"relaxamento",
+        r"natureza",
+    ],
 }
 _COMPILED = {fam: re.compile("|".join(pats)) for fam, pats in FAMILY_PATTERNS.items()}
+
+# Store labels (the iTunes primaryGenreName of track_facts rows and chart songs) are mapped with
+# FAMILY_PATTERNS plus the table below, on the folded label. The table is kept apart from the datasets'
+# mapping on purpose: measured, adding it to FAMILY_PATTERNS itself would change 53 dataset genre strings
+# (106,444 occurrences) such as bolero, c-pop, new age, chanson and adult standards, and that mapping was
+# never measured on dataset genres. scripts/build_genre_tiers.py is its only reader.
+STORE_MAPPING_VERSION = "itunes-v2"
+STORE_FAMILY_PATTERNS: dict[str, list[str]] = {
+    "turkish": [r"\bhalk\b", r"\bfantezi\b", r"\bturk\b", r"sanat muzi", r"arabesque", r"\bozgun\b", r"\bturku\b"],
+    "latin": [
+        r"tropical",
+        r"mexican",
+        r"urbano",
+        r"raices",
+        r"bolero",
+        r"baladas",
+        r"\baxe\b",
+        r"south america",
+        r"iberia",
+        r"\bbanda\b(?! sonora)",  # Mexican banda; the Spanish storefront's "Banda sonora" is a soundtrack
+        r"norteno",
+        r"corrido",
+        r"ranchera",
+        r"brasil",
+    ],
+    "world": [
+        r"worldbeat",
+        r"\bworld\b",
+        r"tamil",
+        r"telugu",
+        r"malayalam",
+        r"kannada",
+        r"marathi",
+        r"punjabi",
+        r"bengali",
+        r"bhojpuri",
+        r"israeli",
+        r"african",
+        r"afro-?pop",
+        r"afro-?beat",
+        r"chanson",
+        r"hk-pop",
+        r"tai-pop",
+        r"\bthai\b",
+        r"indo pop",
+        r"caribbean",
+        r"korean",
+        r"japanese",
+        r"chinese",
+        r"\bc-pop\b",
+    ],
+    "chill / lo-fi": [r"new age", r"relaxation", r"lounge", r"meditation"],
+    "jazz": [r"\bfusion\b", r"standards"],
+    "electronic": [r"jungle", r"drum'?n'?bass", r"\bdnb\b"],
+    "rock": [r"psychedelic"],
+    "pop": [r"adult contemporary"],
+}
+# Labels that name an audience or an occasion, not a sound, and Apple's catch-all. Checked before any
+# pattern, so no pattern added later can give them a family.
+STORE_LABELS_UNMAPPED = ("Christian", "Gospel", "Children's Music", "Holiday", "Karaoke", "Worldwide")
+_STORE_COMPILED = {fam: re.compile("|".join(pats + STORE_FAMILY_PATTERNS.get(fam, []))) for fam, pats in FAMILY_PATTERNS.items()}
 
 # Language / region of a track from genre strings. Order matters: specific markers before broad
 # ones; the first matching region wins. No match = global (mostly anglophone) mainstream.
@@ -389,6 +525,56 @@ def families_for(genres: list[str]) -> list[str]:
     if not joined:
         return []
     return [fam for fam, rx in _COMPILED.items() if rx.search(joined)]
+
+
+_STORE_UNMAPPED = {fold(label).strip() for label in STORE_LABELS_UNMAPPED}
+
+
+def store_families_for(label: str) -> list[str]:
+    """The families one store label maps to under STORE_MAPPING_VERSION, in family order.
+
+    The label is folded first ("Forró" meets "forro", "Türk Halk Müziği" meets "turk"), and the labels
+    that name an audience rather than a sound map to nothing, whatever a pattern would say.
+    """
+    folded = fold(str(label)).strip()
+    if not folded or folded in _STORE_UNMAPPED:
+        return []
+    return [fam for fam, rx in _STORE_COMPILED.items() if rx.search(folded)]
+
+
+def _store_labels_in(value: object) -> list[str]:
+    if isinstance(value, list | tuple | np.ndarray):
+        return [str(x) for x in value if str(x).strip()]
+    if isinstance(value, str):
+        return [p for p in value.split(SEP) if p.strip()]
+    return []
+
+
+def store_family_bits(labels: pd.Series, families: list[str]) -> tuple[np.ndarray, Counter, Counter]:
+    """Family bits against `families` for one entry of store labels per row (a list, or labels joined with SEP).
+
+    Families outside `families` are ignored. Also returns how often each deliberately unmapped label came
+    up, and how often each label that maps to no family did, so the build can say what it could not use.
+    Each distinct label is mapped once.
+    """
+    index = {fam: k for k, fam in enumerate(families)}
+    cache: dict[str, int | None] = {}
+    unmapped: Counter = Counter()
+    nothing: Counter = Counter()
+    bits = np.zeros(len(labels), dtype="int32")
+    for row, value in enumerate(labels.tolist()):
+        for label in _store_labels_in(value):
+            if label not in cache:
+                deliberate = fold(label).strip() in _STORE_UNMAPPED
+                cache[label] = None if deliberate else sum(1 << index[f] for f in store_families_for(label) if f in index)
+            found = cache[label]
+            if found is None:
+                unmapped[label] += 1
+            elif found == 0:
+                nothing[label] += 1
+            else:
+                bits[row] |= found
+    return bits, unmapped, nothing
 
 
 def region_for(genres: list[str]) -> str:
@@ -823,6 +1009,7 @@ def main() -> int:
     fam_counts = {fam: int(((bits >> i) & 1).sum()) for i, fam in enumerate(FAMILY_PATTERNS)}
     print("  family coverage:", dict(sorted(fam_counts.items(), key=lambda kv: -kv[1])))
     print("  region coverage:", region[region != ""].value_counts().head(12).to_dict())
+    print("catalog rebuilt: run scripts/build_genre_tiers.py again; the old genre tiers no longer match")
     return 0
 
 

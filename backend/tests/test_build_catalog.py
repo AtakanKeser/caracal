@@ -174,3 +174,63 @@ def test_only_cards_the_model_stood_behind_reach_the_index(tmp_path):
     assert out["a"] == "A song about heartbreak. Good for breakup. It feels sad. A sad song. "
     assert out["c"] == "A song about Istanbul. "
     assert enrichment(tmp_path / "missing.sqlite3") == {}
+
+
+def test_store_labels_map_localized_storefront_names():
+    from build_catalog import store_families_for
+
+    assert store_families_for("Поп") == ["pop"]
+    assert store_families_for("Хип-хоп/Рэп") == ["hip hop"]
+    assert store_families_for("Рок") == ["rock"]
+    assert "indie / alternative" in store_families_for("Инди")
+    assert "indie / alternative" in store_families_for("Инди-поп")
+    assert "indie / alternative" not in store_families_for("Индийская")  # Indian, not indie
+    assert store_families_for("Rock y Alternativo") == ["rock", "indie / alternative"]
+    assert store_families_for("Alternativa y rock en español") == ["rock", "indie / alternative", "latin"]
+    assert store_families_for("Banda sonora") == ["soundtrack"]  # not Mexican banda
+    assert "latin" in store_families_for("Banda")
+    assert "soundtrack" in store_families_for("Trilha Sonora")
+
+
+def test_store_labels_map_what_only_the_stores_call_it():
+    from build_catalog import families_for, store_families_for
+
+    assert "latin" in store_families_for("Música tropical")
+    assert "latin" in store_families_for("Forró")
+    assert "turkish" in store_families_for("Arabesque")
+    assert "world" in store_families_for("Tamil")
+    assert store_families_for("Baile Funk") == ["funk / disco"]  # the datasets' "funk carioca" is funk / disco only
+    # the union of a store label's families with an older mapping rests on this: the datasets' mapping
+    # knows "fantezi pop" as pop, and the store mapping adds the scene
+    assert families_for(["fantezi pop"]) == ["pop"]
+    assert store_families_for("Fantezi Pop") == ["pop", "turkish"]
+
+
+def test_labels_that_name_an_audience_map_to_nothing():
+    from build_catalog import store_families_for
+
+    for label in ("Christian", "Gospel", "Children's Music", "Holiday", "Karaoke", "Worldwide"):
+        assert store_families_for(label) == [], label
+
+
+def test_store_family_bits_count_what_they_could_not_use():
+    import pandas as pd
+    from build_catalog import FAMILY_PATTERNS, SEP, store_family_bits
+
+    families = list(FAMILY_PATTERNS)
+    labels = pd.Series(["Christian", "Comedy", ["Pop", "Rock"], SEP.join(["Hip-Hop/Rap", "Comedy"]), None])
+    bits, unmapped, nothing = store_family_bits(labels, families)
+    pop, rock, hip_hop = (1 << families.index(f) for f in ("pop", "rock", "hip hop"))
+    assert bits.tolist() == [0, 0, pop | rock, hip_hop, 0]
+    assert unmapped == {"Christian": 1}
+    assert nothing == {"Comedy": 2}
+    # families outside the list asked for are ignored, not an error
+    only_pop, _, _ = store_family_bits(pd.Series(["Pop", "Rock"]), ["pop"])
+    assert only_pop.tolist() == [1, 0]
+
+
+def test_the_datasets_mapping_gains_only_the_measured_storefront_names():
+    assert families_for(["rock en español"]) == ["rock", "latin"]
+    assert families_for(["variété française"]) == ["pop", "world"]
+    assert families_for(["dangdut"]) == ["world"]
+    assert families_for(["bolero"]) == []  # store-only patterns stay out of the datasets' mapping

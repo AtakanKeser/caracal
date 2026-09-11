@@ -254,3 +254,4 @@ class HealthOut(BaseModel):
     youtube: str
     previews: str = "itunes"
     apple_music: bool = False
+    genre_tiers: bool = False  # a tier file matching this catalog and policy was loaded
