@@ -700,6 +700,47 @@ The overall move from 107 to 109 is inside the ±1 noise floor and nothing is cl
 went from 7 to 5 and that is outside its band**: "songs like Şımarık" is exactly the request a
 popularity tie-break should be expected to hurt, and it is the next thing to look at.
 
+## A named song now sets the kind and the language, 2026-09-11
+
+Seed was the one kind that left its band in the section above, 7 → 5. On the merged branch it
+measured 6 and 6 with the same four scenarios failing both times, so it was not a shuffle. Replaying
+those asks and splitting each queue's score into its terms found the cause, and it was not the card
+search's popularity tie-break: the named song was found every time and led its queue, and the other
+seven slots were the listener's own taste. Three terms did that.
+
+- **The seed's own region was pushed back.** The suite's listener is onboarded on pop and rock with no
+  Turkish region, so every Turkish song carried −0.6, the push-back meant for regional music the
+  listener never showed interest in. The best card match for "songs in the style of Sagopa Kajmer"
+  is worth 0.8.
+- **The family lift went to the listener, not to the request.** Toto and Dua Lipa got +0.5 as pop and
+  rock; Sagopa Kajmer's rap got nothing.
+- **Sounding like the seed does not know genre.** As neighbours of Şımarık the nine-feature term
+  scored Levitating 0.81 and Tarkan's own İnci Tanem −0.06.
+
+`lean_on_seeds` (`recommender.py`) now scores a request that named songs with the seeds' regions
+counted as the listener's own and the seeds' families leading; the listener's families stay at 0.3
+of their weight, to break ties. A region the request named is not rationed by the region quota, the
+discovery slot is skipped as it already is for filtered requests, and a song lifted this way says
+which named song it was picked to go with instead of "from your pop picks".
+
+| what was measured | all | seed | occasion |
+|---|---|---|---|
+| before, seed kind alone, twice | — | 6, 6 | — |
+| after, seed kind alone, twice | — | 8, 9 | — |
+| after, full suite | **111 / 128** | 8 | 8 |
+| after, occasion kind alone, twice | — | — | 7, 9 |
+
+The total is two over the previous best, 109, which is exactly the line this log draws for a change,
+so the claim rests on seed: three scenarios recovered, twice, out of the same four failures. Occasion
+went 9 → 8 in the full run and reads 8, 7, 9 over three; no occasion ask in the suite carries a seed,
+so this change cannot reach it, and the spread is the reranker's.
+
+What is left in seed is not scoring. seed-04's outlier, Buray's "Senin Yüzünden" (2020, popularity
+71), has neither a genre nor a region in the datasets, so no family check can pass it — and 54,494 of
+the 157,657 songs with popularity ≥ 40, 34.6%, have no genre at all. seed-08 fails now and then for a
+conversational reason: after "Tarkan Şımarık çal", a `play` command leaves nothing in the
+conversation until the player reports the play, so "buna benzer şeyler çal" has nothing to point at.
+
 ## Recommendation outcomes
 
 `uv run --directory backend python scripts/metrics.py --days 14`: impressions from the

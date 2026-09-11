@@ -202,3 +202,22 @@ def test_a_queue_does_not_repeat_one_reason_for_every_song(catalog):
     # and the song-specific ones are what most slots carry
     generic = [r for r in reasons if r.startswith("matches ")]
     assert len(generic) < len(reasons)
+
+
+def test_a_request_that_names_a_song_takes_its_language_and_kind(catalog):
+    """ "Sagopa Kajmer gibi" from a pop and rock listener came back as the named song and seven by Toto
+    and Dua Lipa: every Turkish song carried the push-back meant for regional music the listener never
+    showed interest in, and the family lift went to their pop and rock instead of the rap they asked
+    for. Naming a song is interest in its region and its kind."""
+    listener = TasteProfile(family_weights={"pop": 1.0, "rock": 1.0})
+    for named, kin in [("t120", "Tarkan"), ("t080", "Kendrick Lamar")]:  # Sezen Aksu: Turkish; Nas: hip hop
+        seed_rows = catalog.indices_for([named])
+        asked = catalog.track_at(int(seed_rows[0]))
+        for rng_seed in range(5):
+            q = build_queue(catalog, listener, size=6, seed=rng_seed, seed_rows=seed_rows)
+            reasons = {r.track.primary_artist: r.reason for r in q.items}
+            assert reasons[asked.primary_artist] == "one of the songs your request points to"
+            assert reasons.get(kin) == f"picked to go with “{asked.name}” by {asked.primary_artist}"
+
+            plain = build_queue(catalog, listener, size=6, seed=rng_seed)
+            assert kin not in {r.track.primary_artist for r in plain.items}

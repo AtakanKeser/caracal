@@ -12,7 +12,7 @@ diversity, near-duplicate suppression and, once the listener is known, one disco
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -109,6 +109,9 @@ W_SOFT = 0.5  # a preference the listener did not ask for in so many words: a le
 W_PICK = 1.6  # a song the model read the shortlist and chose; the first pick is worth the most
 W_SEED_HIT = 1.2  # a song the request actually named ("Eurovision winners", "the Thriller album")
 W_SEED_SIM = 0.9  # and songs that sound like the ones it named ("Şımarık gibi")
+# A request that names songs says where its answer lives. For that request their families lead and
+# the listener's usual families only break ties, at this share of their weight.
+OWN_FAMILIES_BESIDE_SEEDS = 0.3
 W_KNOWN = 0.15  # tracks with full metadata (year, popularity, genres) are a safer bet than the long tail
 # Tracks without audio features (current chart songs) have nothing to be similar to and a like on them
 # teaches the taste vector nothing, yet a cold pop listener does expect this year's hits. A share cap
@@ -515,6 +518,12 @@ def build_queue(
         if distinct < size:  # a narrow request: fill the queue rather than stop at one track per artist
             max_per_artist = max(max_per_artist, -(-size // max(1, distinct)))
 
+    listener = tp
+    named = seed_rows is not None and len(seed_rows) > 0
+    named_regions: set[str] = set()
+    if named:
+        tp = lean_on_seeds(catalog, tp, seed_rows)
+        named_regions = {str(catalog.region[i]) for i in seed_rows} - {""}
     score = score_all(catalog, tp, rng, text_scores)
     lean = soft_bonus(catalog, applied)
     if lean is not None:
@@ -537,7 +546,8 @@ def build_queue(
     picks: list[int] = []
     per_artist: dict[int, int] = {}
     per_region: dict[str, int] = {}
-    region_caps = _region_caps(tp, size)
+    # a region the request itself named is not rationed: "Sagopa Kajmer gibi" may be all Turkish
+    region_caps = {r: cap for r, cap in _region_caps(tp, size).items() if r not in named_regions}
     no_audio_cap = max(1, int(np.ceil(size * NO_AUDIO_SHARE)))
     no_audio = 0
 
@@ -582,7 +592,8 @@ def build_queue(
     if len(picks) < size:
         take(cand, False)  # give up on the quotas rather than hand back a short queue
 
-    explore_idx = _discovery_pick(catalog, tp, score, mask, picks, per_artist) if not filters else None
+    # a detour is for a queue that follows the listener, not for one that answers what they just asked
+    explore_idx = _discovery_pick(catalog, tp, score, mask, picks, per_artist) if not filters and not named else None
     if explore_idx is not None and len(picks) >= 3:
         picks[-1] = explore_idx  # the weakest regular pick makes room for the detour
 
@@ -591,7 +602,9 @@ def build_queue(
         Recommendation(
             track=catalog.track_at(i),
             score=float(score[i]),
-            reason=_reason(catalog, tp, i, liked_idx, applied, explore=i == explore_idx),
+            reason=_reason(
+                catalog, listener, i, liked_idx, applied, explore=i == explore_idx, seeds=seed_rows if named else None
+            ),
             explore=i == explore_idx,
         )
         for i in picks
@@ -640,7 +653,13 @@ def _discovery_pick(
 
 
 def _reason(
-    catalog: Catalog, tp: TasteProfile, i: int, liked_idx: np.ndarray, filters: list[dict[str, Any]], explore: bool = False
+    catalog: Catalog,
+    tp: TasteProfile,
+    i: int,
+    liked_idx: np.ndarray,
+    filters: list[dict[str, Any]],
+    explore: bool = False,
+    seeds: np.ndarray | None = None,
 ) -> str:
     """Why this song, for this listener, in this queue.
 
@@ -652,9 +671,14 @@ def _reason(
     """
     if explore:
         return "a small detour to see what else you like"
-    own = _own_reason(catalog, tp, i, liked_idx)
+    if seeds is not None and i in seeds:
+        return "one of the songs your request points to"
+    # beside a request that named songs, "from your pop picks" is a weaker truth than which of them it goes with
+    own = _own_reason(catalog, tp, i, liked_idx, by_family=seeds is None)
     if own:
         return own
+    if seeds is not None:
+        return _seed_reason(catalog, i, seeds)
     if filters:
         return "matches " + describe_filters(filters)
     if tp.is_cold:
@@ -662,7 +686,40 @@ def _reason(
     return "close to your overall taste"
 
 
-def _own_reason(catalog: Catalog, tp: TasteProfile, i: int, liked_idx: np.ndarray) -> str | None:
+def lean_on_seeds(catalog: Catalog, tp: TasteProfile, seed_rows: np.ndarray) -> TasteProfile:
+    """The taste to score a request that named songs with: their language and their kind of music first.
+
+    Asked for "Sagopa Kajmer gibi" by a listener who onboarded on pop and rock, the queue came back
+    as the named song and seven by Toto and Dua Lipa. Every Turkish song carried the push-back meant
+    for regional music the listener never showed interest in (-0.6, more than the best card match
+    is worth) and the family lift went to pop and rock, not to the rap just asked for. Naming a song
+    is interest in its region and its kind, so for this request the seeds' regions count as the
+    listener's own and their families lead, with the listener's families kept only to break ties.
+    """
+    regions = dict(tp.regions)
+    families: dict[str, float] = {}
+    for i in seed_rows:
+        region = str(catalog.region[i])
+        if region in catalog.region_masks:
+            regions[region] = 1.0
+        for f in catalog.families_at(int(i)):
+            if f in catalog.family_masks:
+                families[f] = 1.0
+    if not families:  # songs the datasets never gave a genre say nothing about kind: keep the listener's
+        return replace(tp, regions=regions)
+    for f, w in tp.family_weights.items():
+        families.setdefault(f, OWN_FAMILIES_BESIDE_SEEDS * w)
+    return replace(tp, regions=regions, family_weights=families)
+
+
+def _seed_reason(catalog: Catalog, i: int, seeds: np.ndarray) -> str:
+    """Which of the songs the request named this one was chosen to go with: the nearest of them."""
+    j = int(seeds[int(np.argmax(catalog.X[seeds] @ catalog.X[i]))])
+    seed = catalog.track_at(j)
+    return f"picked to go with “{seed.name}” by {seed.primary_artist}"
+
+
+def _own_reason(catalog: Catalog, tp: TasteProfile, i: int, liked_idx: np.ndarray, by_family: bool = True) -> str | None:
     """What is true about *this* song and this listener, or None when nothing is."""
     code = int(catalog.artist_codes[i])
     if tp.artist_affinity.get(code, 0.0) >= 0.45:
@@ -673,6 +730,8 @@ def _own_reason(catalog: Catalog, tp: TasteProfile, i: int, liked_idx: np.ndarra
         if sims[j] > 0.6:
             liked = catalog.track_at(int(liked_idx[j]))
             return f"sounds like “{liked.name}” by {liked.primary_artist}, which you liked"
+    if not by_family:
+        return None
     t_fams = catalog.families_at(i)
     fam_hit = [f for f in t_fams if f in tp.family_weights]
     if fam_hit:
