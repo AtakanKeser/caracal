@@ -60,10 +60,10 @@ def read_query(db: Path, sql: str) -> pd.DataFrame | None:
 
 def read_catalog(parquet: Path) -> pd.DataFrame:
     """The columns the tiers need, whichever shape the parquet has: family bits or family lists, and the
-    optional has_features / pop_known columns only when present."""
+    optional has_features / pop_known / region columns only when present."""
     names = set(pq.read_schema(parquet).names)
     columns = ["id", "family_bits" if "family_bits" in names else "families", "genres", "popularity"]
-    columns += [c for c in ("has_features", "pop_known") if c in names]
+    columns += [c for c in ("has_features", "pop_known", "region") if c in names]
     return pd.read_parquet(parquet, columns=columns)
 
 
@@ -163,9 +163,18 @@ def build(data: Path, db: Path, out: Path, dry_run: bool = False) -> int:
     foreign = ~gl["family"].isin(families)
     skipped["family not in this catalog"] = int(foreign.sum())
     gl = gl[~foreign]
+    # a gate may count a family as strong only where the song's own region tag agrees (prompt v3's turkish)
+    region_of = (
+        df["region"].fillna("").astype(str).to_numpy(dtype=object) if "region" in df.columns else np.full(n, "", dtype=object)
+    )
+    label_region = region_of[gl["row"].to_numpy(dtype="int64")]
     tiers = [
-        genre_policy.tier_for(str(s), str(v), None if pd.isna(c) else str(c), f, None if pd.isna(sc) else float(sc))
-        for s, v, c, f, sc in zip(gl["source"], gl["version"], gl["confidence"], gl["family"], gl["score"], strict=True)
+        genre_policy.tier_for(
+            str(s), str(v), None if pd.isna(c) else str(c), f, None if pd.isna(sc) else float(sc), region=str(rg)
+        )
+        for s, v, c, f, sc, rg in zip(
+            gl["source"], gl["version"], gl["confidence"], gl["family"], gl["score"], label_region, strict=True
+        )
     ]
     gl = gl.assign(tier=tiers)
     unused: Counter = Counter()

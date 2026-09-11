@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from conftest import V2, V3, add_labels, build_tiers
+from conftest import NEXT, V2, add_labels, build_tiers
 from eval_chat import check_queue
 
 from caracal import catalog as catalog_mod
@@ -288,13 +288,13 @@ def test_a_tier_file_built_under_another_policy_is_refused(gap_catalog_dir, gap_
 
 
 def test_a_newer_prompt_replaces_the_older_one_on_every_song_it_answered(gap_catalog_dir, gap_db, monkeypatch):
-    gates = {**gp.LLM_GATES, V3: PromptGate(prompt_sha256="3" * 64, strong={"high": frozenset({"pop"})}, replaces=(V2,))}
+    gates = {**gp.LLM_GATES, NEXT: PromptGate(prompt_sha256="3" * 64, strong={"high": frozenset({"pop"})}, replaces=(V2,))}
     cat = build_tiers(gap_catalog_dir, gap_db, monkeypatch, LLM_GATES=gates)
     idx = cat.id_to_idx
     assert cat.lean_families_at(idx["t030"]) == {}  # v3 had nothing to say, and that removed v2's rock
     assert cat.lean_families_at(idx["t031"]) == {"pop": 0.8}
     assert cat.lean_families_at(idx["t032"]) == {"rock": 0.4}  # v3 never answered it
-    assert cat.tiers["replaced"] == {f"{V2} -> {V3}": 2}
+    assert cat.tiers["replaced"] == {f"{V2} -> {NEXT}": 2}
 
 
 def test_a_reason_names_only_a_family_the_listener_is_shown(gap):
@@ -389,3 +389,14 @@ def test_the_ask_suite_counts_the_songs_a_hidden_family_let_in(gap):
     admitted = []  # a song no hidden family could have let in still fails
     assert check_queue(queue("t150", "t040"), {"all_family": "electronic"}, admitted) and admitted == []
     assert check_queue(queue("t150", "t141"), {"all_family_any": ["electronic"]}, [])
+
+
+def test_prompt_v3_s_turkish_counts_only_where_the_song_is_tagged_turkish(gap_catalog_dir, tmp_path, monkeypatch):
+    """The shipped v3 gate: its turkish narrows a queue for a song tagged turkish and only leans one that is not."""
+    db = tmp_path / "v3.sqlite3"
+    v3 = "gpt-5.4-mini/genre-v3"
+    add_labels(db, [("t130", "turkish", "llm", v3, "high", None), ("t140", "turkish", "llm", v3, "high", None)])
+    cat = build_tiers(gap_catalog_dir, db, monkeypatch)
+    turkish = _matching(cat, _genre("turkish"))
+    assert "t130" in turkish and "t140" not in turkish  # Tarkan is tagged turkish; Daft Punk is not
+    assert cat.lean_families_at(cat.id_to_idx["t140"]) == {"turkish": 0.4}

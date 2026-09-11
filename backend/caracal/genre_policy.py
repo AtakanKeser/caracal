@@ -24,7 +24,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
-RULES_VERSION = 1  # bump when tier_for's logic changes; edits to the tables below are caught by policy_hash
+RULES_VERSION = 2  # bump when tier_for's logic changes; edits to the tables below are caught by policy_hash
 
 SOURCED, STRONG, WEAK, UNUSED = "sourced", "strong", "weak", "unused"
 SCENE_FAMILIES = frozenset({"turkish", "latin", "world"})
@@ -43,7 +43,9 @@ STORE_MAPPING = "itunes-v2"  # must equal build_catalog.STORE_MAPPING_VERSION (v
 class PromptGate:
     prompt_sha256: str  # the exact prompt the gate measured; enrich_genres refuses to send any other
     strong: dict[str, frozenset[str]] = field(default_factory=dict)  # confidence -> families that passed on gap songs
-    scene_check: str = ""  # the scene check that passed the scene families named in `strong`; required when any is
+    # confidence -> {family: the region tag a song must carry too}: strong only where the song's own tag agrees
+    strong_with_region: dict[str, dict[str, str]] = field(default_factory=dict)
+    scene_check: str = ""  # the scene check that passed the scene families named above; required when any is
     replaces: tuple[str, ...] = ()  # older versions whose labels this one supersedes on every song it answered
     reasoning_effort: str = "none"  # the request shape the gate measured, checked on every response
     temperature: float = 0.0
@@ -59,6 +61,19 @@ LLM_GATES: dict[str, PromptGate] = {
         prompt_sha256="b097b0239e497374cbb49a2f6ca98c605570dfcb08481b832b735aafe8748ef7",
         strong={"high": frozenset({"pop", "hip hop", "electronic"})},
     ),
+    # Prompt v3 decides turkish and latin by the language a song is sung in. On the 608 G1 songs its high answers
+    # keep v2's precision (pop 0.75, hip hop 0.80, electronic 0.81; 0.669 on style families). On a fresh scene test
+    # it said "turkish" for 0 of 103 hard negatives at recall 0.88, and asked again about v2's 43 failures it took
+    # German-language rap from 14 to none but still called 4 Kurdish-language songs turkish at high confidence. So its
+    # turkish is strong only where the song's own region tag is turkish too; latin (7.8% false positives) and world
+    # stay weak. Re-derive these families from the full run's own answers on the G1 songs once it is collected.
+    "gpt-5.4-mini/genre-v3": PromptGate(
+        prompt_sha256="da65ce6063f0f35016cdfdea883e9245ebdd21e6586f993c21ca0e6a997c01b2",
+        strong={"high": frozenset({"pop", "hip hop", "electronic"})},
+        strong_with_region={"high": {"turkish": "turkish"}, "medium": {"turkish": "turkish"}},
+        scene_check="v3 scene test 2026-09-11: 0 of 103 false turkish, recall 0.88; v2's 43 failures asked again",
+        replaces=("gpt-5.4-mini/genre-v2",),
+    ),
 }
 
 AUDIO_KNN_VERSIONS: frozenset[str] = frozenset()  # neighbour-pool snapshots whose vote was checked; none yet
@@ -67,8 +82,14 @@ AUDIO_KNN_SCENES = False  # decision doc §2.2: the vote never creates scene fam
 ARTIST_VERSIONS = frozenset({"own-v1"})  # the artist's own labels only
 
 
-def tier_for(source: str, version: str, confidence: str | None, family: str, score: float | None) -> str:
-    """The tier one label earns: sourced, strong, weak or unused."""
+def tier_for(
+    source: str, version: str, confidence: str | None, family: str, score: float | None, region: str | None = None
+) -> str:
+    """The tier one label earns: sourced, strong, weak or unused.
+
+    `region` is the song's own region tag. It only ever confirms a family a gate names under
+    strong_with_region; a caller that passes none gets no strong label from such a rule.
+    """
     if not family:
         return UNUSED
     if source == "dataset":
@@ -79,7 +100,10 @@ def tier_for(source: str, version: str, confidence: str | None, family: str, sco
         gate = LLM_GATES.get(version)
         if gate is None or confidence not in ("high", "medium"):
             return UNUSED
-        return STRONG if family in gate.strong.get(confidence, frozenset()) else WEAK
+        if family in gate.strong.get(confidence, frozenset()):
+            return STRONG
+        needs = gate.strong_with_region.get(confidence, {}).get(family)
+        return STRONG if needs is not None and region == needs else WEAK
     if source == "audio-knn":
         if version not in AUDIO_KNN_VERSIONS or score is None:
             return UNUSED
@@ -109,6 +133,19 @@ def validate(families: list[str], store_mapping_version: str) -> list[str]:
             for fam in sorted(named - known):
                 problems.append(f"{version}: {fam!r} is not one of the catalog's families")
             scenes = sorted(named & SCENE_FAMILIES)
+            if scenes and not gate.scene_check:
+                problems.append(f"{version}: scene families {scenes} are named without the scene check that passed them")
+        for confidence, named in gate.strong_with_region.items():
+            if confidence not in ("high", "medium"):
+                problems.append(
+                    f"{version}: region-confirmed families are listed under {confidence!r}; only 'high' and 'medium' count"
+                )
+            for fam, tag in sorted(named.items()):
+                if fam not in known:
+                    problems.append(f"{version}: {fam!r} is not one of the catalog's families")
+                if not tag:
+                    problems.append(f"{version}: {fam!r} names no region tag to be confirmed by")
+            scenes = sorted(set(named) & SCENE_FAMILIES)
             if scenes and not gate.scene_check:
                 problems.append(f"{version}: scene families {scenes} are named without the scene check that passed them")
         if not re.fullmatch(r"[0-9a-f]{64}", gate.prompt_sha256):
@@ -151,6 +188,7 @@ def describe() -> dict:
             version: {
                 "prompt_sha256": gate.prompt_sha256,
                 "strong": {confidence: sorted(named) for confidence, named in sorted(gate.strong.items())},
+                "strong_with_region": {c: dict(sorted(named.items())) for c, named in sorted(gate.strong_with_region.items())},
                 "scene_check": gate.scene_check,
                 "replaces": list(gate.replaces),
                 "reasoning_effort": gate.reasoning_effort,

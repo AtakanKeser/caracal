@@ -37,7 +37,7 @@ DEFAULTS = [  # (source, version, confidence, family, score) -> tier, one row pe
     *[("llm", V2, "medium", fam, None, WEAK) for fam in ("pop", "rock", "turkish")],
     ("llm", V2, "low", "pop", None, UNUSED),
     ("llm", "gpt-5.4-nano/genre-v2", "high", "pop", None, UNUSED),
-    ("llm", "gpt-5.4-mini/genre-v3", "high", "pop", None, UNUSED),
+    ("llm", "gpt-5.4-mini/genre-v9", "high", "pop", None, UNUSED),
     ("llm", "gpt-5.4-mini/genre-v2+shape-low-t1", "high", "pop", None, UNUSED),
     ("audio-knn", "snapshot", None, "rock", 0.80, STRONG),
     ("audio-knn", "snapshot", None, "rock", 0.95, STRONG),
@@ -152,3 +152,34 @@ def test_the_hash_covers_build_time_settings_and_nothing_read_at_runtime(monkeyp
         monkeypatch.setattr(gp, name, value)
         assert gp.policy_hash() != shipped, name
         monkeypatch.undo()
+
+
+V3 = "gpt-5.4-mini/genre-v3"
+
+
+def test_prompt_v3_counts_turkish_as_strong_only_where_the_songs_region_tag_agrees():
+    """Asked again about v2's failures, v3 still called four Kurdish-language songs turkish at high confidence."""
+    assert tier_for("llm", V3, "high", "turkish", None, region="turkish") == STRONG
+    assert tier_for("llm", V3, "medium", "turkish", None, region="turkish") == STRONG
+    assert tier_for("llm", V3, "high", "turkish", None, region="") == WEAK
+    assert tier_for("llm", V3, "high", "turkish", None) == WEAK  # a caller that passes no region never gets strong
+    assert tier_for("llm", V3, "medium", "pop", None, region="turkish") == WEAK  # the tag confirms only what is named
+    assert tier_for("llm", V3, "high", "latin", None, region="latin") == WEAK
+    assert tier_for("llm", V3, "high", "pop", None) == STRONG
+    assert tier_for("llm", V3, "low", "turkish", None, region="turkish") == UNUSED
+
+
+def test_validate_catches_region_confirmed_families_it_cannot_check(monkeypatch):
+    assert "scene check" in _problems(monkeypatch, LLM_GATES=_gate(strong_with_region={"high": {"turkish": "turkish"}}))
+    monkeypatch.undo()
+    assert "'hip-hop'" in _problems(monkeypatch, LLM_GATES=_gate(strong_with_region={"high": {"hip-hop": "x"}}, scene_check="t"))
+    monkeypatch.undo()
+    assert "region tag" in _problems(monkeypatch, LLM_GATES=_gate(strong_with_region={"high": {"pop": ""}}))
+    monkeypatch.undo()
+    assert "'low'" in _problems(monkeypatch, LLM_GATES=_gate(strong_with_region={"low": {"pop": "x"}}))
+
+
+def test_the_hash_changes_with_a_region_confirmed_family(monkeypatch):
+    shipped = gp.policy_hash()
+    monkeypatch.setattr(gp, "LLM_GATES", {**gp.LLM_GATES, **_gate(strong_with_region={"high": {"pop": "turkish"}})})
+    assert gp.policy_hash() != shipped

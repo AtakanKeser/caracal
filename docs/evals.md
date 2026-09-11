@@ -760,6 +760,78 @@ line is part of the intent cache key, so each song gets its own cached answer.
 seed-08 passed both times. The one seed failure left is seed-04, the missing genre described above;
 memory's two failures, memory-02 and memory-08, are scenarios that were failing before.
 
+## Where the missing genres should come from, 2026-09-11
+
+54,494 of the 157,657 songs at popularity ≥ 40 have no genre, so no genre filter and no family lean
+can reach them; the seed suite's last failure is one of them. Five sources were measured on one
+shared sample — 2,000 songs that have genres, stratified by region and popularity band, and 600 that
+do not — with the iTunes store label as the only yardstick not derived from the catalog's own genres.
+
+| source | share of the gap it can label | on gap songs, against the store label | per 1,000 songs |
+|---|---|---|---|
+| artist inheritance | 36% | hit 0.37–0.45; always "pop" scores 0.35 | $0 |
+| iTunes store label | 1.1% stored today | the yardstick itself (0.665 against catalog genres) | $0, about 68 min of iTunes time |
+| CLAP zero-shot family prompts | 77% have an embedding | 0.19; always "pop" 0.38 | $0 |
+| CLAP neighbour vote ≥ 0.80, style families | 5.6% | 0.82 | $0 |
+| gpt-5.4-mini, genre prompt v2 | 97 of 100 asked | the gate check below | $0.093 at batch price |
+
+**The free sources do not carry genres for these songs.** Inheritance looks perfect on songs that
+already have genres, but that truth is the same artist-level crawl it copies; on real gap songs it is
+no better than guessing "pop", and build_catalog's name copies contaminate it (Tracy Chapman rows
+labelled opera). CLAP's text tower carries no genre signal at all: it tags a fifth of non-Turkish
+songs "turkish" and never says "latin". Together the free sources label 41.5% of the gap, and only
+6.7% at a quality a filter that is never relaxed can trust.
+
+**A gate check on the songs it would apply to.** Both models were asked about the 608 gap songs that
+have a store label (G1), and about 100 held-out Turkish songs against 112 hard negatives (G2), for
+$0.198; an independent verifier recomputed every number from the raw files.
+
+| | mini, high | mini, high + medium | nano, high + medium |
+|---|---|---|---|
+| G1 style families: hit / precision | 0.784 / 0.667 | 0.744 / 0.633 | 0.632 / 0.519 |
+| G1 all families: hit / precision | 0.799 / 0.546 | 0.743 / 0.507 | 0.671 / 0.401 |
+| G2 "turkish": recall / false positives | 0.52 / 9.8% | 0.86 / 17.9% | 0.70 / 20.5% |
+
+Family by family, mini's high labels are right for pop (0.79), hip hop (0.82) and electronic (0.87),
+and wrong more often than right for rock (0.35), folk / acoustic (0.27) and indie / alternative
+(0.22). Its "turkish" mistakes are all of one kind — German-language rap by Turkish-German artists
+(8 of 12) and Kurdish-language songs (9 of 19) — while Greek, Arabic, Egyptian, Khaleeji and
+Azerbaijani songs drew none in 69: it reads the artist's heritage, not the song. On the 608 real gap
+songs its 38 "turkish" labels look right. Nano fails both gates.
+
+**What follows.** Genres go in tiers. Sourced: the dataset genres and the store label. Strong guess:
+only what passed on gap songs — mini's high pop, hip hop and electronic, and the neighbour vote at
+0.80 on style families. Weak guess: the rest that is kept. Filters take sourced and strong, leans take
+all three, and nothing guessed is ever displayed as a genre. The model's scene labels needed one more step first, below. For new releases a language model is no answer either way — mini claims to
+know 6 or 7 of 50 songs from 2025 on — and the store label that comes with the chart lookup is the
+source. The theme and occasion re-card waits: the last one moved the suite by a single occasion
+scenario, inside noise.
+
+**The scene prompt, revised.** Prompt v3 tells the model to decide "turkish" and "latin" by the
+language a song is sung in, never by the artist's heritage, home country or name. It was tuned on a
+separate 124-song set that shares no song and no credited artist with any test set, then tested on
+fresh songs, and every number was recomputed by a second reader.
+
+| | prompt v2 | prompt v3 |
+|---|---|---|
+| scene test, high + medium: "turkish" recall / false positives | 0.86 / 17.9% of 112 | 0.88 / 0 of 103 (fresh set) |
+| G1, high, style families: hit / precision | 0.784 / 0.667 | 0.753 / 0.669 |
+| G1, high + medium: labels per answer | 1.66 | 1.47 |
+
+Precision did not move; v3 simply attaches fewer families, which shortens a queue rather than putting
+a wrong song in it. Two limits are worth writing down. The fresh set has few songs of the kinds v2 got
+wrong (Turkish-German rap 0 of 3, Kurdish 0 of 16), so the 43 songs v2 got wrong in the first scene test
+were asked again with v3 ($0.004). That settles the German case and not the Kurdish one: "turkish" on
+German-language rap went from 14 songs to none, 8 of them by Turkish-German artists, but four
+Kurdish-language songs — three by artists based in Turkey — are still "turkish" at high confidence
+(v2 had six). And "latin" is still wrong for 7.8% of
+non-Latin songs in a batch that looks like the real gap. So filters admit gpt-5.4-mini v3's high answers
+for pop, hip hop and electronic, and its "turkish" — high or medium — only when the song's region tag
+agrees; rock, folk, indie, latin, world and every other medium answer only lean the queue. Confidence
+tiers move between runs — on G1, 92 songs went from medium to high and 79 the other way — so these
+admissions are re-derived from the full run's own answers on the 608 store-labelled songs. The whole
+gap is about $5.24 at batch price; tuning and testing v3 cost $0.16.
+
 ## Recommendation outcomes
 
 `uv run --directory backend python scripts/metrics.py --days 14`: impressions from the

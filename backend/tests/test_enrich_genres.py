@@ -17,7 +17,7 @@ import enrich_genres as eg
 import pandas as pd
 import pytest
 from build_catalog import FAMILY_PATTERNS, SEP
-from conftest import V2, V3, gap_rows
+from conftest import NEXT, V2, gap_rows
 from sqlalchemy import insert, inspect, select
 from sqlalchemy.exc import IntegrityError
 
@@ -115,7 +115,7 @@ def test_songs_in_a_batch_not_yet_collected_are_not_sent_again(gap_catalog_dir, 
     state = _state(gap_catalog_dir, ("b1", {"r0": ["t070", "t071"]}))
     assert eg.in_pending_batches(state, V2, GATED_SHA) == {"t070", "t071"}
     assert eg.in_pending_batches(state, V2, "0" * 64) == set()  # sent with another prompt: this one has not asked yet
-    assert eg.in_pending_batches(state, V3, GATED_SHA) == set()
+    assert eg.in_pending_batches(state, NEXT, GATED_SHA) == set()
 
     df = eg.read_catalog(gap_catalog_dir)
     todo, notes = eg.select(df, gap_db, V2, waiting={"t070", "t071"})
@@ -137,7 +137,7 @@ def test_an_ids_file_keeps_its_order_and_skips_what_was_answered(tmp_path, gap_c
     todo, notes = eg.select(df, gap_db, V2, ids_path=path)
     assert todo == ["t070"] and notes["already answered"] == 3
     assert eg.select(df, gap_db, V2, ids_path=path, redo=True)[0] == ["t141", "t070", "t030", "t000"]
-    assert eg.select(df, gap_db, V3, ids_path=path)[0] == ["t141", "t070", "t000"]
+    assert eg.select(df, gap_db, NEXT, ids_path=path)[0] == ["t141", "t070", "t000"]
 
 
 def _guess(tid: str, families: list[str], confidence: str = "high") -> eg.Guess:
@@ -162,11 +162,11 @@ def test_store_writes_one_row_per_family_and_replaces_its_own_earlier_answer(tmp
     assert tally["high"] == 1 and tally["low"] == 1
 
     eg.store(session, V2, [("t1", _guess("t1", ["electronic"], "medium"))])
-    eg.store(session, V3, [("t1", _guess("t1", ["pop"]))])  # another version sits beside it
+    eg.store(session, NEXT, [("t1", _guess("t1", ["pop"]))])  # another version sits beside it
     session.commit()
     assert {row for row in _labels(session) if row[0] == "t1"} == {
         ("t1", "electronic", "llm", V2, "medium"),
-        ("t1", "pop", "llm", V3, "high"),
+        ("t1", "pop", "llm", NEXT, "high"),
     }
 
     with pytest.raises(IntegrityError):
@@ -439,24 +439,24 @@ def test_the_live_path_holds_no_write_lock_while_a_request_is_out(tmp_path, gap_
 def test_answers_to_a_version_no_gate_names_stay_untrusted_when_a_gate_arrives(tmp_path, gap_catalog_dir, monkeypatch, capsys):
     prompts = tmp_path / "prompts"
     prompts.mkdir()
-    (prompts / "genre-v3.txt").write_text("a prompt still being tuned", encoding="utf-8")
+    (prompts / "genre-v9.txt").write_text("a prompt still being tuned", encoding="utf-8")
     monkeypatch.setattr(eg, "PROMPTS", prompts)
     client = LiveClient(lambda ids: ([_guess(t, ["turkish"]) for t in ids], "none"))
     monkeypatch.setattr(eg, "OpenAI", lambda **kwargs: client)
     ids = tmp_path / "ids.txt"
     ids.write_text("t130\nt131\n")
     db = tmp_path / "labels.sqlite3"
-    args = ["--prompt-version", "3", "--ids", str(ids), "--data", str(gap_catalog_dir), "--db", str(db)]
+    args = ["--prompt-version", "9", "--ids", str(ids), "--data", str(gap_catalog_dir), "--db", str(db)]
 
     assert eg.main(args) == 0
-    stored = f"{V3}+sha-{eg.sha256_of('a prompt still being tuned')[:8]}"
+    stored = f"{NEXT}+sha-{eg.sha256_of('a prompt still being tuned')[:8]}"
     assert "trusted by no policy" in capsys.readouterr().out
     with closing(sqlite3.connect(db)) as conn:
         assert {v for (v,) in conn.execute("SELECT version FROM genre_labels")} == {stored}
     tuned = PromptGate(prompt_sha256="3" * 64, strong={"high": frozenset({"turkish"})}, scene_check="test")
-    monkeypatch.setitem(gp.LLM_GATES, V3, tuned)  # the gate the tuned prompt earned
+    monkeypatch.setitem(gp.LLM_GATES, NEXT, tuned)  # the gate the tuned prompt earned
     assert gp.tier_for("llm", stored, "high", "turkish", None) == gp.UNUSED
-    monkeypatch.delitem(gp.LLM_GATES, V3)
+    monkeypatch.delitem(gp.LLM_GATES, NEXT)
 
     assert eg.main(args) == 0 and len(client.sent) == 1  # asked once: the same prompt does not pay twice
 

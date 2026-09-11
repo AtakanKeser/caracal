@@ -140,7 +140,7 @@ def catalog(catalog_dir) -> catalog_mod.Catalog:
 # ----------------------------------------------------------------------------- a catalog with a genre gap
 
 V2 = "gpt-5.4-mini/genre-v2"
-V3 = "gpt-5.4-mini/genre-v3"
+NEXT = "gpt-5.4-mini/genre-v9"  # a prompt version no shipped gate names
 
 
 def gap_rows() -> list[dict]:
@@ -201,7 +201,7 @@ def gap_db(tmp_path) -> Path:
     labels += [(t, "rock", "llm", V2, "high", None) for t in ("t030", "t031", "t032")]  # weak
     labels += [(t, f, "llm", V2, "high", None) for t in ("t130", "t131", "t132") for f in ("pop", "turkish")]
     labels += [("t000", "pop", "llm", V2, "high", None)]  # Queen's sourced rock beats it
-    labels += [("t030", "", "llm", V3, "low", None), ("t031", "pop", "llm", V3, "high", None)]  # unused until listed
+    labels += [("t030", "", "llm", NEXT, "low", None), ("t031", "pop", "llm", NEXT, "high", None)]  # unused until listed
     labels += [("t140", "hip hop", "audio-knn", "knn-test", None, 0.9)]  # unused until the snapshot is listed
     facts = [("t071", "Hip-Hop/Rap"), ("t072", "Christian"), ("t000", "Comedy"), ("t001", "Hip-Hop/Rap"), ("t122", "Fantezi Pop")]
     add_labels(path, labels, facts)
