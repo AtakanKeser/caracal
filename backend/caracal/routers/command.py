@@ -12,9 +12,9 @@ from sqlalchemy.orm import Session
 
 from caracal import intent_cache
 from caracal.cards import get_card_index
-from caracal.catalog import Catalog, fold
+from caracal.catalog import Catalog, Track, fold
 from caracal.config import get_settings
-from caracal.db import Play, Profile
+from caracal.db import Play, Profile, Recommendation
 from caracal.deps import CatalogDep, InterpreterDep, ProfileDep, SessionDep
 from caracal.interpreter import Interpreter
 from caracal.interpreter.rules import references_earlier
@@ -247,9 +247,34 @@ def conversation_context(catalog: Catalog, session: Session, profile: Profile) -
         select(Play.track_id).where(Play.profile_id == profile.id).order_by(Play.started_at.desc()).limit(RECENT_PLAYS)
     ).scalars()
     played = [catalog.track_at(catalog.id_to_idx[t]) for t in rows if t in catalog.id_to_idx]
+    asked = asked_to_play(catalog, session, profile)
+    if asked and all(t.id != asked.id for t in played):
+        lines.append(f"Asked to play just now: {asked.name} by {asked.primary_artist}")
     if played:
         lines.append("Just played: " + "; ".join(f"{t.name} by {t.primary_artist}" for t in played))
     return "\n".join(lines)
+
+
+def asked_to_play(catalog: Catalog, session: Session, profile: Profile) -> Track | None:
+    """The song the listener's current queue was started from, when they asked for it by name.
+
+    "Tarkan Şımarık çal" and then "buna benzer şeyler çal": the second message points at a song the
+    player may not have reported yet — a play is logged when the sound starts, and a listener can type
+    faster than a preview loads — so the conversation had nothing for "buna" to mean. Only while that
+    queue is still the latest one: once a request or a refill has replaced it, it is not "this" any more.
+    """
+    latest = session.execute(
+        select(Recommendation.queue_id, Recommendation.source)
+        .where(Recommendation.profile_id == profile.id)
+        .order_by(Recommendation.id.desc())
+        .limit(1)
+    ).first()
+    if latest is None or latest.source != "play":
+        return None
+    first = session.execute(
+        select(Recommendation.track_id).where(Recommendation.queue_id == latest.queue_id, Recommendation.position == 0)
+    ).scalar()
+    return catalog.get(first) if first else None
 
 
 def best_of_shortlist(

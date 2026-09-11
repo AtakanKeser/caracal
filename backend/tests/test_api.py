@@ -308,3 +308,25 @@ def test_a_set_only_counts_as_waiting_if_it_was_put_aside_before_this_visit(app_
     back = app_client.get(f"/profiles/{pid}").json()["held"]
     assert back["waiting"] is True
     assert back["made_at"] is not None
+
+
+def test_a_song_asked_for_by_name_is_what_the_next_message_can_point_at(app_client, catalog):
+    """ "Tarkan Şımarık çal" and then "buna benzer şeyler çal": until the player reports the play, the
+    second message had nothing to point at. The song asked for is part of the conversation for as long
+    as its queue is the current one."""
+    from sqlalchemy import select
+
+    from caracal.db import Profile, get_session
+    from caracal.routers.command import conversation_context
+
+    pid = app_client.post("/profiles", json={"name": "Play then more like it"}).json()["id"]
+    played = app_client.post(f"/profiles/{pid}/command", json={"message": "play tarkan anthem"}).json()
+    song = played["queue"]["items"][0]["track"]
+    session = next(get_session())
+    profile = session.execute(select(Profile).where(Profile.id == pid)).scalar_one()
+    line = f"Asked to play just now: {song['name']} by {song['primary_artist']}"
+    assert line in conversation_context(catalog, session, profile)
+
+    app_client.post(f"/profiles/{pid}/command", json={"message": "sad jazz"})  # a new request replaces it
+    session.expire_all()
+    assert "Asked to play just now" not in conversation_context(catalog, session, profile)

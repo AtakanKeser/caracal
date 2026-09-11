@@ -741,6 +741,25 @@ the 157,657 songs with popularity ≥ 40, 34.6%, have no genre at all. seed-08 f
 conversational reason: after "Tarkan Şımarık çal", a `play` command leaves nothing in the
 conversation until the player reports the play, so "buna benzer şeyler çal" has nothing to point at.
 
+## The song just asked for is part of the conversation, 2026-09-11
+
+seed-08 is "Tarkan Şımarık çal" followed by "buna benzer şeyler çal", and it had failed in two of the
+three runs since the change above. A `play` command stored nothing a later message could point at:
+the conversation lists the request steering the queue and the songs the player has reported, and the
+player reports a play only once the sound starts. The suite never plays anything, and a listener can
+type faster than a preview loads, so "buna" had nothing to mean and the answer was the listener's
+usual taste. `conversation_context` now adds "Asked to play just now: Şımarık by Tarkan" for as long
+as that play queue is the latest one the listener got; a new request or a refill replaces it. The
+line is part of the intent cache key, so each song gets its own cached answer.
+
+| what was measured | seed | memory |
+|---|---|---|
+| before, full suite | 8 | 7 |
+| after, seed and memory together, twice | 9, 9 | 8, 8 |
+
+seed-08 passed both times. The one seed failure left is seed-04, the missing genre described above;
+memory's two failures, memory-02 and memory-08, are scenarios that were failing before.
+
 ## Recommendation outcomes
 
 `uv run --directory backend python scripts/metrics.py --days 14`: impressions from the
