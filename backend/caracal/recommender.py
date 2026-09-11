@@ -652,6 +652,11 @@ def _discovery_pick(
     return i if np.isfinite(local[i]) else None
 
 
+# Said of a song the request itself named. It is about that request, so it stops being true once another one
+# replaces it, and a set put aside does not carry it into a later visit.
+SEED_HIT_REASON = "one of the songs your request points to"
+
+
 def _reason(
     catalog: Catalog,
     tp: TasteProfile,
@@ -672,7 +677,7 @@ def _reason(
     if explore:
         return "a small detour to see what else you like"
     if seeds is not None and i in seeds:
-        return "one of the songs your request points to"
+        return SEED_HIT_REASON
     # beside a request that named songs, "from your pop picks" is a weaker truth than which of them it goes with
     own = _own_reason(catalog, tp, i, liked_idx, by_family=seeds is None)
     if own:

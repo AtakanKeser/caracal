@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class TrackOut(BaseModel):
@@ -86,14 +87,31 @@ class HeldSet(BaseModel):
     note: str | None = None
     context: dict | None = None
     made_at: datetime | None = None
+    played_at: datetime | None = None  # when the listener last started it; a played set is not waiting
     # True only when it was written before this visit began — the server, not the browser, decides
     waiting: bool = False
 
 
+HELD_CONTEXT_BYTES = 4096
+
+
 class HeldIn(BaseModel):
-    track_ids: list[str] = Field(default_factory=list, max_length=50)
+    track_ids: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(default_factory=list, max_length=50)
     note: str | None = Field(default=None, max_length=300)
     context: dict | None = None
+    # made_at of the waiting set this client showed the listener; a waiting set is only replaced by naming it
+    replaces: datetime | None = None
+
+    @field_validator("context")
+    @classmethod
+    def _context_is_small(cls, value: dict | None) -> dict | None:
+        if value is not None and len(json.dumps(value, ensure_ascii=False).encode()) > HELD_CONTEXT_BYTES:
+            raise ValueError(f"context is limited to {HELD_CONTEXT_BYTES} bytes")
+        return value
+
+
+class HeldPlayIn(BaseModel):
+    made_at: datetime  # the made_at of the set the listener was shown
 
 
 class ProfileStats(BaseModel):
@@ -103,6 +121,9 @@ class ProfileStats(BaseModel):
     # the gap the listener just came back across, and what happened before it
     last_seen_at: datetime | None = None
     previous_seen_at: datetime | None = None
+    # the last sign the listener was here; every answer that marks the visit stamps it, so it is the server's "now"
+    # to count "yesterday" from, where last_seen_at only moves on a profile read
+    active_at: datetime | None = None
     away_seconds: float | None = None  # how long they were gone, None on a first visit
     plays_since: int = 0  # played in the session before this one, not in this one
     likes_since: int = 0
@@ -167,6 +188,7 @@ class OnboardingIn(BaseModel):
 class QueueRequest(BaseModel):
     size: int = Field(default=8, ge=1, le=20)
     exclude_ids: list[str] = Field(default_factory=list, max_length=200)
+    for_later: bool = False  # built to be put aside, not shown now: not logged as impressions
 
 
 class FeedbackIn(BaseModel):

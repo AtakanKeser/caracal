@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 import pytest
 
 from caracal import auth as authlib
 from caracal.config import get_settings
+from caracal.db import Profile, as_utc, get_session
 
 
 @pytest.fixture()
@@ -84,3 +87,56 @@ def test_sign_in_is_off_without_a_client_id(app_client, monkeypatch):
     monkeypatch.setattr(settings, "google_client_id", None)
     assert app_client.get("/auth/config").json() == {"google_client_id": None}
     assert app_client.post("/auth/google", json={"credential": "good:someone-someone-someone"}).status_code == 401
+
+
+def _backdate(profile_id: str, by: timedelta, *columns: str) -> None:
+    """Move a profile's stamps into the past, as if the listener had been away that long."""
+    session = next(get_session())
+    row = session.get(Profile, profile_id)
+    for column in columns:
+        setattr(row, column, as_utc(getattr(row, column)) - by)
+    session.commit()
+
+
+def test_restoring_a_session_starts_the_visit_for_the_set_put_aside(app_client, google):
+    """At boot the client reads /auth/me next to the profile; both have to agree that the set was waiting."""
+    signed = app_client.post("/auth/google", json={"credential": "good:dana-sub-0000000000000000"}).json()
+    pid, auth = signed["profile"]["id"], {"Authorization": f"Bearer {signed['token']}"}
+    assert app_client.put(f"/profiles/{pid}/held", json={"track_ids": ["t000"]}, headers=auth).status_code == 200
+    _backdate(pid, timedelta(hours=12), "active_at", "visit_started_at", "held_at")
+
+    assert app_client.get("/auth/me", headers=auth).json()["held"]["waiting"] is True
+    assert app_client.get(f"/profiles/{pid}", headers=auth).json()["held"]["waiting"] is True
+
+
+def test_signing_in_on_a_second_device_carries_the_set_without_calling_it_waiting(app_client, google):
+    """A set put aside minutes ago as a guest was put aside in this visit, however long the account was away."""
+    credential = "good:erin-sub-0000000000000000"
+    account = app_client.post("/auth/google", json={"credential": credential}).json()["profile"]["id"]
+    _backdate(account, timedelta(days=2), "active_at", "visit_started_at")
+    guest = app_client.post("/profiles", json={"name": "Listener"}).json()["id"]
+    app_client.get(f"/profiles/{guest}")
+    app_client.put(f"/profiles/{guest}/held", json={"track_ids": ["t001"]})
+
+    signed = app_client.post("/auth/google", json={"credential": credential, "profile_id": guest}).json()
+    assert signed["profile"]["held"]["track_ids"] == ["t001"] and signed["profile"]["held"]["waiting"] is False
+    auth = {"Authorization": f"Bearer {signed['token']}"}
+    assert app_client.get(f"/profiles/{account}", headers=auth).json()["held"]["waiting"] is False
+
+
+def test_a_set_waiting_on_the_account_stays_when_a_guest_signs_in(app_client, google):
+    """What was put aside for the account is still waiting for it; a guest's newer set does not replace it."""
+    credential = "good:fern-sub-0000000000000000"
+    signed = app_client.post("/auth/google", json={"credential": credential}).json()
+    account, auth = signed["profile"]["id"], {"Authorization": f"Bearer {signed['token']}"}
+    app_client.put(f"/profiles/{account}/held", json={"track_ids": ["t000"]}, headers=auth)
+    _backdate(account, timedelta(hours=12), "active_at", "visit_started_at", "held_at")
+    guest = app_client.post("/profiles", json={"name": "Listener"}).json()["id"]
+    app_client.get(f"/profiles/{guest}")
+    app_client.put(f"/profiles/{guest}/held", json={"track_ids": ["t001"]})
+
+    merged = app_client.post("/auth/google", json={"credential": credential, "profile_id": guest}).json()["profile"]
+    held = merged["held"]
+    assert held["track_ids"] == ["t000"] and held["waiting"] is True
+    # "put aside yesterday" is counted from this answer's own clock, not from the account's last profile read
+    assert datetime.fromisoformat(merged["stats"]["active_at"]) - datetime.fromisoformat(held["made_at"]) > timedelta(hours=11)

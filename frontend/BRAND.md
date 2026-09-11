@@ -29,6 +29,9 @@ The Caracal mark remains the original geometric desert cat. Its two colors follo
 - Artist and decade actions start contextual requests. Queue explanations expand in place.
 - A sleep timer with 5/15/30/60-minute presets and a custom 1–120-minute duration uses a wall-clock deadline. Playback stays suspended after
   expiration until the listener explicitly plays again. Changing listeners cancels the timer.
+- After a like, a few songs are put aside for the next visit. The topbar offers them
+  ("Waiting for you") only when the server says they were put aside before this visit began;
+  playing them replaces the queue like a request does.
 - Onboarding has three optional steps and keeps choices when moving back or skipping ahead.
 
 Real album artwork always takes precedence; missing art gets a printed record sleeve.

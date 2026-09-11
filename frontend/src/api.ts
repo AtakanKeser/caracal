@@ -9,6 +9,7 @@ import type {
   FeedbackResponse,
   FeedbackSource,
   Health,
+  HeldRequest,
   HistoryEntry,
   MusicConfig,
   OnboardingRequest,
@@ -64,6 +65,11 @@ export class ApiError extends Error {
 
 export function isNotFound(err: unknown): boolean {
   return err instanceof ApiError && err.status === 404
+}
+
+/** The server refused because what it holds has changed since this page last read it. */
+export function isConflict(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 409
 }
 
 export function isUnauthorized(err: unknown): boolean {
@@ -200,6 +206,16 @@ export function fetchQueue(id: string, body: QueueRequest = {}): Promise<Queue> 
   return request<Queue>(`/profiles/${enc(id)}/queue`, { method: 'POST', body })
 }
 
+/** Put a set aside for the next visit. 409 while a set is waiting and `replaces` does not name it. */
+export function putHeld(id: string, body: HeldRequest): Promise<Profile> {
+  return request<Profile>(`/profiles/${enc(id)}/held`, { method: 'PUT', body })
+}
+
+/** Start the set put aside, as a queue. 409 when the stored set is no longer the one made at `madeAt`. */
+export function playHeld(id: string, madeAt: string): Promise<Queue> {
+  return request<Queue>(`/profiles/${enc(id)}/held/play`, { method: 'POST', body: { made_at: madeAt } })
+}
+
 export interface FeedbackOptions {
   /** Which sound source the listener heard (a preview completion is a weaker signal than a full play). */
   source?: FeedbackSource
@@ -271,6 +287,15 @@ export function searchTracks(q: string, limit = 10, signal?: AbortSignal): Promi
 
 export function getTrack(id: string): Promise<Track> {
   return request<Track>(`/catalog/tracks/${enc(id)}`)
+}
+
+/** Several tracks in the order asked, each once; ids the catalog no longer has are left out. At most 50. */
+export function getTracks(ids: readonly string[], signal?: AbortSignal): Promise<Track[]> {
+  if (ids.length === 0) return Promise.resolve([])
+  // one `ids` parameter per id, which query() cannot build
+  const params = new URLSearchParams()
+  for (const id of ids.slice(0, 50)) params.append('ids', id)
+  return request<Track[]>(`/catalog/tracks?${params.toString()}`, { signal })
 }
 
 export function getVideo(trackId: string, signal?: AbortSignal): Promise<Video> {

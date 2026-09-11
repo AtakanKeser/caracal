@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
@@ -28,6 +30,18 @@ def search(
     q: str = Query(min_length=1, max_length=120), limit: int = Query(default=10, ge=1, le=30), catalog: Catalog = CatalogDep
 ):
     return [TrackOut(**t.to_dict()) for t in catalog.search(q, limit)]
+
+
+MAX_TRACKS_PER_LOOKUP = 50
+
+
+@router.get("/tracks", response_model=list[TrackOut])
+def tracks(ids: Annotated[list[str] | None, Query()] = None, catalog: Catalog = CatalogDep):
+    """Several tracks by id, in the order asked, each once. Ids the catalog no longer has are left out, not an error."""
+    ids = ids or []
+    if len(ids) > MAX_TRACKS_PER_LOOKUP:
+        raise HTTPException(422, f"at most {MAX_TRACKS_PER_LOOKUP} ids")
+    return [TrackOut(**t.to_dict()) for tid in dict.fromkeys(ids) if (t := catalog.get(tid)) is not None]
 
 
 @router.get("/tracks/{track_id}", response_model=TrackOut)

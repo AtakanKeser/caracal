@@ -14,10 +14,12 @@ import { Player } from './components/Player'
 import { QueuePanel } from './components/QueuePanel'
 import { Splash } from './components/Splash'
 import { Toasts } from './components/Toasts'
+import { WaitingSet } from './components/WaitingSet'
 import { useAppleMusicPlayer } from './hooks/useAppleMusicPlayer'
 import { useAuth } from './hooks/useAuth'
 import { useAudioPlayer } from './hooks/useAudioPlayer'
 import { useChat } from './hooks/useChat'
+import { useHeldSet } from './hooks/useHeldSet'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 import { useMusicConfig } from './hooks/useMusicConfig'
 import { usePlaybackMode } from './hooks/usePlaybackMode'
@@ -26,6 +28,7 @@ import { useQueue, type QueueControls } from './hooks/useQueue'
 import { useVolume } from './hooks/useVolume'
 import { useYouTubePlayer } from './hooks/useYouTubePlayer'
 import { APP_NAME } from './lib/constants'
+import { offerSummary } from './lib/held'
 import { detectCountry } from './lib/locale'
 import {
   mediaKindFor,
@@ -126,6 +129,12 @@ export default function App() {
 
   // The players report to the queue and the queue picks the player: the hooks meet through a ref.
   const queueRef = useRef<QueueControls | null>(null)
+  const readQueue = useCallback(
+    () => ({ current: queueRef.current?.current ?? null, upcoming: queueRef.current?.upcoming ?? [] }),
+    [],
+  )
+  // The set put aside after a like, offered back on a later visit.
+  const held = useHeldSet({ profile: activeProfile, setProfile, readQueue })
 
   const handleEnded = useCallback(() => {
     queueRef.current?.onEnded()
@@ -200,6 +209,8 @@ export default function App() {
     mediaKind: mediaKindFor(mode),
     country: COUNTRY,
     sourceFor: sourceForMedia,
+    holdBack: held.holdBack,
+    onLiked: held.keepAfterLike,
   })
   useEffect(() => {
     queueRef.current = queue
@@ -437,6 +448,34 @@ export default function App() {
 
   const chat = useChat(activeProfileId, handleCommand)
 
+  // Playing the set put aside replaces the queue exactly as a request does.
+  const { start: startHeld } = held
+  const playHeld = useCallback(async () => {
+    const q = await startHeld()
+    if (!q) {
+      // Play was pressed in the panel and disabled while it waited, which can drop focus to the page: give it
+      // back to the offer if it is still there, or to the room if it is gone.
+      window.requestAnimationFrame(() => {
+        if (document.activeElement !== null && document.activeElement !== document.body) return
+        const target =
+          document.querySelector<HTMLElement>('.waiting-set > button') ?? document.getElementById('main-content')
+        target?.focus({ preventScroll: true })
+      })
+      return
+    }
+    setSleepSuspension(null)
+    replaceQueue(q)
+    toast.info(`Playing the ${q.items.length === 1 ? 'song' : `${q.items.length} songs`} put aside for you.`)
+    // The offer's button is gone with it, so focus moves to the room.
+    document.getElementById('main-content')?.focus({ preventScroll: true })
+  }, [startHeld, replaceQueue])
+
+  // History is modal, so the status line outside it is inert while it is open: an offer that appears then
+  // is said once History closes, and one already said is not said again.
+  const offerLine = held.offer ? `${offerSummary(held.offer.tracks.length, held.offer.when)}.` : ''
+  const [spokenOffer, setSpokenOffer] = useState(offerLine)
+  if (!historyOpen && spokenOffer !== offerLine) setSpokenOffer(offerLine)
+
   const clearSteering = useCallback(async () => {
     if (!activeProfileId) return
     setClearing(true)
@@ -541,6 +580,15 @@ export default function App() {
               </h1>
             </div>
             <div className="studio-tools">
+              {held.offer && (
+                <WaitingSet
+                  offer={held.offer}
+                  disabled={chat.busy}
+                  starting={held.starting}
+                  onOpen={held.markSeen}
+                  onPlay={() => void playHeld()}
+                />
+              )}
               <SleepTimer
                 active={sleepTimer.active}
                 remaining={sleepTimer.remaining}
@@ -571,6 +619,9 @@ export default function App() {
                 <span>{focusMode ? 'Back to the room' : 'Focus view'}</span>
               </button>
             </div>
+            <p className="sr-only" role="status">
+              {spokenOffer}
+            </p>
           </div>
           <div className="studio-layout">
             <div className="studio-listen">
@@ -597,6 +648,8 @@ export default function App() {
                 liked={queue.likedCurrent}
                 chatBusy={chat.busy}
                 dislikeTick={dislikeTick}
+                keptTick={held.kept.tick}
+                keptCount={held.kept.count}
                 onModeChange={setMode}
                 onConnectApple={handleConnectApple}
                 onTogglePlay={toggleFromUser}
@@ -670,6 +723,7 @@ export default function App() {
                   items={queue.upcoming}
                   loading={queueLoading}
                   coldStart={queue.meta?.cold_start ?? false}
+                  keeping={held.keeping}
                   onJump={jumpToItem}
                 />
                 <button className="studio-ask" type="button" onClick={focusChat}>

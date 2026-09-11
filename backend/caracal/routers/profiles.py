@@ -14,10 +14,11 @@ from caracal.catalog import Catalog
 from caracal.config import get_settings
 from caracal.db import FEEDBACK_KINDS, Feedback, Play, Profile, Recommendation, as_utc, utcnow
 from caracal.deps import CatalogDep, ProfileDep, SessionDep
-from caracal.recommender import build_profile, build_queue, describe_filters
+from caracal.recommender import SEED_HIT_REASON, build_profile, build_queue, describe_filters
 from caracal.schemas import (
     FeedbackIn,
     HeldIn,
+    HeldPlayIn,
     HeldSet,
     HistoryItem,
     OnboardingIn,
@@ -84,6 +85,14 @@ def touch_visit(profile: Profile) -> None:
     profile.last_seen_at = now
 
 
+def mark_active(profile: Profile) -> None:
+    """Any sign the listener is here. A visit starts at the first one after VISIT_GAP of quiet."""
+    now = utcnow()
+    if profile.active_at is None or now - as_utc(profile.active_at) > VISIT_GAP:
+        profile.visit_started_at = now
+    profile.active_at = now
+
+
 def _since_stats(profile: Profile, session: Session) -> dict:
     """What happened before the gap the listener has just come back across."""
     edge = profile.previous_seen_at
@@ -113,22 +122,29 @@ def _since_stats(profile: Profile, session: Session) -> dict:
     }
 
 
+# the most songs a set put aside can hold
+HELD_MAX = 50
+
+
 def held_out(profile: Profile) -> HeldSet | None:
     """The set put aside, and whether it was genuinely waiting.
 
-    Waiting means written before this visit began, which only the server can vouch for: a browser
-    can always claim a set it made a minute ago was there all along.
+    Waiting means put aside before this visit began and not played since, which only the server can
+    vouch for: a browser can always claim a set it made a minute ago was there all along.
     """
-    if not profile.held or not profile.held_at:
+    ids = list((profile.held or {}).get("track_ids") or [])[:HELD_MAX]
+    if not ids or profile.held_at is None:
         return None
     made = as_utc(profile.held_at)
-    edge = as_utc(profile.previous_seen_at) if profile.previous_seen_at else None
+    start = as_utc(profile.visit_started_at) if profile.visit_started_at else None
+    played = as_utc(profile.held_played_at) if profile.held_played_at else None
     return HeldSet(
-        track_ids=list(profile.held.get("track_ids") or [])[:50],
+        track_ids=ids,
         note=profile.held.get("note"),
         context=profile.held.get("context"),
         made_at=made,
-        waiting=edge is not None and made <= edge,
+        played_at=played,
+        waiting=start is not None and made < start and played is None,
     )
 
 
@@ -151,6 +167,7 @@ def profile_out(profile: Profile, session: Session) -> ProfileOut:
             plays=plays,
             last_seen_at=as_utc(profile.last_seen_at) if profile.last_seen_at else None,
             previous_seen_at=as_utc(profile.previous_seen_at) if profile.previous_seen_at else None,
+            active_at=as_utc(profile.active_at) if profile.active_at else None,
             **_since_stats(profile, session),
         ),
         plan=plan_out(profile),
@@ -216,7 +233,13 @@ def record_queue(
 
 
 def make_queue(
-    catalog: Catalog, session: Session, profile: Profile, size: int, exclude: set[str] | None = None, source: str = "queue"
+    catalog: Catalog,
+    session: Session,
+    profile: Profile,
+    size: int,
+    exclude: set[str] | None = None,
+    source: str = "queue",
+    record: bool = True,
 ) -> QueueOut:
     settings = get_settings()
     tp = build_profile(catalog, session, profile, settings.recent_play_window)
@@ -233,15 +256,17 @@ def make_queue(
         picked_rows=catalog.indices_for(profile.active_picks or []),
     )
     label = profile.active_label or seed_label(catalog, profile) or ("Your taste" if not tp.is_cold else "Getting to know you")
-    queue_id = record_queue(
-        session,
-        profile.id,
-        [(r.track.id, r.score, r.reason, r.explore) for r in result.items],
-        source=source,
-        label=label,
-        dropped=result.dropped,
-        catalog_size=catalog.size,
-    )
+    queue_id = None
+    if record:  # a queue built to be put aside is in front of nobody yet, so it is not an impression
+        queue_id = record_queue(
+            session,
+            profile.id,
+            [(r.track.id, r.score, r.reason, r.explore) for r in result.items],
+            source=source,
+            label=label,
+            dropped=result.dropped,
+            catalog_size=catalog.size,
+        )
     return QueueOut(
         items=[QueueItemOut(track=TrackOut(**r.track.to_dict()), reason=r.reason, explore=r.explore) for r in result.items],
         queue_id=queue_id,
@@ -266,18 +291,72 @@ def create_profile(body: ProfileCreate, session: Session = SessionDep):
 def get_profile(profile: Profile = ProfileDep, session: Session = SessionDep):
     """Reading the profile is a listener arriving, so this is where the visit is stamped."""
     touch_visit(profile)
+    mark_active(profile)
     out = profile_out(profile, session)
     session.commit()
     return out
 
 
 @router.put("/{profile_id}/held", response_model=ProfileOut)
-def put_held(body: HeldIn, profile: Profile = ProfileDep, session: Session = SessionDep):
-    """Put a set aside for next time. The stamp is the server's, so it cannot be backdated."""
-    profile.held = {"track_ids": body.track_ids, "note": body.note, "context": body.context}
-    profile.held_at = utcnow()
+def put_held(body: HeldIn, profile: Profile = ProfileDep, session: Session = SessionDep, catalog: Catalog = CatalogDep):
+    """Put a set aside for next time. The stamp is the server's, so it cannot be backdated; a set that is
+    still waiting is only replaced by a client that showed it."""
+    mark_active(profile)
+    current = held_out(profile)
+    protected = current is not None and current.waiting and any(t in catalog.id_to_idx for t in current.track_ids)
+    if protected and (body.replaces is None or as_utc(body.replaces) != current.made_at):
+        session.commit()  # the activity still counts
+        raise HTTPException(409, "a set put aside earlier is still waiting")
+    ids = list(dict.fromkeys(t for t in body.track_ids if t in catalog.id_to_idx))[:HELD_MAX]
+    if ids:
+        profile.held = {"track_ids": ids, "note": (body.note or "").strip() or None, "context": body.context}
+        profile.held_at = utcnow()
+    else:
+        profile.held, profile.held_at = None, None
+    profile.held_played_at = None
     session.commit()
     return profile_out(profile, session)
+
+
+@router.post("/{profile_id}/held/play", response_model=QueueOut)
+def play_held(body: HeldPlayIn, profile: Profile = ProfileDep, session: Session = SessionDep, catalog: Catalog = CatalogDep):
+    """Start the set put aside. It is logged as impressions now, when it is shown, and stops counting as waiting."""
+    mark_active(profile)
+    held = held_out(profile)
+    if held is None or as_utc(body.made_at) != held.made_at:
+        session.commit()
+        raise HTTPException(409, "the set put aside has changed")
+    tp = build_profile(catalog, session, profile, get_settings().recent_play_window)
+    ctx = held.context or {}
+    reasons = ctx.get("reasons") if isinstance(ctx.get("reasons"), dict) else {}
+    explore = {t for t in ctx["explore"] if isinstance(t, str)} if isinstance(ctx.get("explore"), list) else set()
+    items: list[QueueItemOut] = []
+    for tid in dict.fromkeys(held.track_ids):
+        track = catalog.get(tid)
+        if track is None or tid in tp.disliked_ids:  # gone from the catalog, or disliked since it was put aside
+            continue
+        stored = reasons.get(tid)
+        text = stored.strip()[:120] if isinstance(stored, str) else ""
+        # "your request" meant the request of the evening it was put aside, which this one need not share
+        reason = text if text and text != SEED_HIT_REASON else "put aside for you"
+        items.append(QueueItemOut(track=TrackOut(**track.to_dict()), reason=reason, explore=tid in explore))
+    profile.held_played_at = utcnow()  # even with nothing left to play, so it is not offered again
+    label = "Put aside for you"
+    queue_id = None
+    if items:
+        queue_id = record_queue(
+            session,
+            profile.id,
+            [(it.track.id, None, it.reason, it.explore) for it in items],
+            source="held",
+            label=label,
+            dropped=None,
+            catalog_size=catalog.size,
+        )
+    session.commit()
+    return QueueOut(
+        items=items, queue_id=queue_id, label=label, filters=[], relaxed=False, dropped=[], pool_size=len(items), cold_start=False
+    )
 
 
 @router.patch("/{profile_id}", response_model=ProfileOut)
@@ -312,7 +391,10 @@ def set_onboarding(
 
 @router.post("/{profile_id}/queue", response_model=QueueOut)
 def queue(body: QueueRequest, profile: Profile = ProfileDep, session: Session = SessionDep, catalog: Catalog = CatalogDep):
-    return make_queue(catalog, session, profile, body.size, set(body.exclude_ids))
+    mark_active(profile)
+    out = make_queue(catalog, session, profile, body.size, set(body.exclude_ids), record=not body.for_later)
+    session.commit()
+    return out
 
 
 @router.post("/{profile_id}/feedback", status_code=201)
@@ -324,6 +406,7 @@ def feedback(body: FeedbackIn, profile: Profile = ProfileDep, session: Session =
     session.add(
         Feedback(profile_id=profile.id, track_id=body.track_id, kind=body.kind, progress=body.fraction(), source=body.source)
     )
+    mark_active(profile)
     session.commit()
     return {"ok": True, "kind": body.kind}
 
@@ -333,6 +416,7 @@ def play(body: PlayIn, profile: Profile = ProfileDep, session: Session = Session
     if body.track_id not in catalog.id_to_idx:
         raise HTTPException(404, "track not found")
     session.add(Play(profile_id=profile.id, track_id=body.track_id, video_id=body.video_id))
+    mark_active(profile)
     session.commit()
     return {"ok": True}
 
@@ -390,6 +474,8 @@ def reset_taste(profile: Profile = ProfileDep, session: Session = SessionDep):
         session.execute(delete(table).where(table.profile_id == profile.id))
     clear_steering(profile)
     profile.recent_requests = None
+    # the set put aside was chosen from what is being forgotten
+    profile.held, profile.held_at, profile.held_played_at = None, None, None
     session.commit()
     return profile_out(profile, session)
 

@@ -85,6 +85,13 @@ class Profile(Base):
     # and so that "this was chosen before you got here" is something the server can vouch for.
     held: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     held_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # activity, not arrival: the last time anything said the listener was here
+    active_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # the first activity after VISIT_GAP of quiet; only held `waiting` reads it; last_seen_at/previous_seen_at
+    # keep their meaning for the since-stats
+    visit_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # when the listener last started the held set; a played set is not waiting
+    held_played_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # ids the reranker put at the front of this request, best first
     active_picks: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
@@ -188,7 +195,7 @@ class Recommendation(Base):
     queue_id: Mapped[str] = mapped_column(String(32), nullable=False)
     position: Mapped[int] = mapped_column(Integer, nullable=False)
     track_id: Mapped[str] = mapped_column(String(32), nullable=False)
-    source: Mapped[str] = mapped_column(String(16), nullable=False)  # queue | command | play
+    source: Mapped[str] = mapped_column(String(16), nullable=False)  # queue | command | play | held
     explore: Mapped[bool] = mapped_column(Boolean, default=False)
     score: Mapped[float | None] = mapped_column(Float, nullable=True)
     reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
@@ -313,6 +320,9 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("profiles", "previous_seen_at", "DATETIME"),
     ("profiles", "held", "JSON"),
     ("profiles", "held_at", "DATETIME"),
+    ("profiles", "active_at", "DATETIME"),
+    ("profiles", "visit_started_at", "DATETIME"),
+    ("profiles", "held_played_at", "DATETIME"),
     ("feedback", "progress", "FLOAT"),
     ("feedback", "source", "VARCHAR(16)"),
     ("preview_links", "provider", "VARCHAR(16)"),

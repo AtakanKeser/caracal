@@ -1,3 +1,6 @@
+import pytest
+
+
 def _profile(client, name="Ada", locale=None):
     r = client.post("/profiles", json={"name": name, "locale": locale})
     assert r.status_code == 201, r.text
@@ -330,3 +333,224 @@ def test_a_song_asked_for_by_name_is_what_the_next_message_can_point_at(app_clie
     app_client.post(f"/profiles/{pid}/command", json={"message": "sad jazz"})  # a new request replaces it
     session.expire_all()
     assert "Asked to play just now" not in conversation_context(catalog, session, profile)
+
+
+@pytest.fixture()
+def clock(monkeypatch):
+    """The server's clock, moved by hand: whether a set was waiting is a matter of hours between requests."""
+    from datetime import UTC, datetime
+
+    from caracal.routers import profiles
+
+    now = [datetime(2026, 9, 10, 20, 0, tzinfo=UTC)]
+    monkeypatch.setattr(profiles, "utcnow", lambda: now[0])  # touch_visit, mark_active, put_held, play_held
+    return now
+
+
+def test_a_set_put_aside_late_in_a_sitting_is_waiting_next_visit(app_client, clock):
+    """A sitting that plays and likes before a set is put aside is still one visit, and the next one
+    starts after it; the last profile read of the old sitting has nothing to do with it."""
+    from datetime import timedelta
+
+    t0 = clock[0]
+    pid = app_client.post("/profiles", json={"name": "late"}).json()["id"]
+    app_client.get(f"/profiles/{pid}")
+    clock[0] = t0 + timedelta(minutes=30)
+    assert app_client.post(f"/profiles/{pid}/plays", json={"track_id": "t000"}).status_code == 201
+    clock[0] = t0 + timedelta(minutes=60)
+    assert app_client.post(f"/profiles/{pid}/feedback", json={"track_id": "t000", "kind": "like"}).status_code == 201
+    clock[0] = t0 + timedelta(minutes=100)
+    put = app_client.put(f"/profiles/{pid}/held", json={"track_ids": ["t010", "t020"]}).json()["held"]
+    assert put["waiting"] is False and put["played_at"] is None
+    clock[0] = t0 + timedelta(minutes=130)
+    assert app_client.post(f"/profiles/{pid}/plays", json={"track_id": "t030"}).status_code == 201
+
+    clock[0] = t0 + timedelta(minutes=160, hours=12)
+    back = app_client.get(f"/profiles/{pid}").json()["held"]
+    assert back["waiting"] is True
+    assert back["track_ids"] == ["t010", "t020"] and back["made_at"] == put["made_at"]
+
+
+def test_a_set_is_not_waiting_while_the_sitting_that_wrote_it_goes_on(app_client, clock):
+    """Plays keep a sitting going. Two hours of listening after a set was put aside is not a new visit,
+    however long ago the profile was last read."""
+    from datetime import timedelta
+
+    t0 = clock[0]
+    pid = app_client.post("/profiles", json={"name": "sitting"}).json()["id"]
+    app_client.get(f"/profiles/{pid}")
+    clock[0] = t0 + timedelta(minutes=10)
+    app_client.put(f"/profiles/{pid}/held", json={"track_ids": ["t000"]})
+    for minutes, track in ((40, "t010"), (70, "t020"), (100, "t030")):
+        clock[0] = t0 + timedelta(minutes=minutes)
+        assert app_client.post(f"/profiles/{pid}/plays", json={"track_id": track}).status_code == 201
+
+    clock[0] = t0 + timedelta(minutes=120)
+    assert app_client.get(f"/profiles/{pid}").json()["held"]["waiting"] is False
+
+
+def test_likes_and_sets_composed_for_later_keep_a_sitting_going(app_client, clock):
+    """Plays are not the only sign of a listener. Without the like and the set composed for later, an hour
+    of liking with nothing played would read as a new visit, and the set put aside minutes into it as waiting."""
+    from datetime import timedelta
+
+    t0 = clock[0]
+    pid = app_client.post("/profiles", json={"name": "liking"}).json()["id"]
+    app_client.get(f"/profiles/{pid}")
+    clock[0] = t0 + timedelta(minutes=10)
+    app_client.put(f"/profiles/{pid}/held", json={"track_ids": ["t000"]})
+    clock[0] = t0 + timedelta(minutes=40)
+    assert app_client.post(f"/profiles/{pid}/feedback", json={"track_id": "t010", "kind": "like"}).status_code == 201
+    clock[0] = t0 + timedelta(minutes=80)
+    later = app_client.post(f"/profiles/{pid}/queue", json={"size": 8, "exclude_ids": ["t010"], "for_later": True})
+    assert later.status_code == 200, later.text
+
+    clock[0] = t0 + timedelta(minutes=120)
+    assert app_client.get(f"/profiles/{pid}").json()["held"]["waiting"] is False
+
+
+def test_a_waiting_set_is_only_replaced_by_a_client_that_showed_it(app_client, clock):
+    """A tab left open overnight must not overwrite last night's set with tonight's before anyone saw it."""
+    from datetime import timedelta
+
+    pid = app_client.post("/profiles", json={"name": "guarded"}).json()["id"]
+    url = f"/profiles/{pid}/held"
+    app_client.get(f"/profiles/{pid}")
+    made = app_client.put(url, json={"track_ids": ["t000"]}).json()["held"]["made_at"]
+    clock[0] += timedelta(hours=12)
+    assert app_client.get(f"/profiles/{pid}").json()["held"]["waiting"] is True
+
+    assert app_client.put(url, json={"track_ids": ["t001"]}).status_code == 409
+    still = app_client.get(f"/profiles/{pid}").json()["held"]
+    assert still["track_ids"] == ["t000"] and still["waiting"] is True
+    assert app_client.put(url, json={"track_ids": ["t001"], "replaces": "2020-01-01T00:00:00Z"}).status_code == 409
+
+    replaced = app_client.put(url, json={"track_ids": ["t001"], "replaces": made})
+    assert replaced.status_code == 200, replaced.text
+    assert replaced.json()["held"]["track_ids"] == ["t001"] and replaced.json()["held"]["waiting"] is False
+
+
+def test_playing_the_set_serves_it_in_order_logs_it_and_stops_it_waiting(app_client, clock):
+    """The set is shown when it is played, so that is when it becomes impressions. A song disliked since
+    it was put aside does not come back, and a set that was played is never offered again."""
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    from caracal.db import Recommendation, get_session
+    from caracal.recommender import SEED_HIT_REASON
+
+    pid = app_client.post("/profiles", json={"name": "player"}).json()["id"]
+    # a reason that spoke of the request of that evening is not repeated on a later one
+    reasons = {"t000": "close to your overall taste", "t020": SEED_HIT_REASON}
+    context = {"reasons": reasons, "explore": ["t000"]}
+    body = {"track_ids": ["t020", "nope", "t000", "t010", "t020"], "context": context}
+    stored = app_client.put(f"/profiles/{pid}/held", json=body).json()["held"]
+    assert stored["track_ids"] == ["t020", "t000", "t010"]
+    app_client.post(f"/profiles/{pid}/feedback", json={"track_id": "t010", "kind": "dislike"})
+    clock[0] += timedelta(hours=12)
+    held = app_client.get(f"/profiles/{pid}").json()["held"]
+    assert held["waiting"] is True
+
+    r = app_client.post(f"/profiles/{pid}/held/play", json={"made_at": held["made_at"]})
+    assert r.status_code == 200, r.text
+    q = r.json()
+    assert [it["track"]["id"] for it in q["items"]] == ["t020", "t000"]
+    assert [it["reason"] for it in q["items"]] == ["put aside for you", "close to your overall taste"]
+    assert [it["explore"] for it in q["items"]] == [False, True]
+    assert q["label"] == "Put aside for you" and q["queue_id"]
+    session = next(get_session())
+    rows = (
+        session.execute(select(Recommendation).where(Recommendation.queue_id == q["queue_id"]).order_by(Recommendation.id))
+        .scalars()
+        .all()
+    )
+    assert {row.source for row in rows} == {"held"} and [row.position for row in rows] == [0, 1]
+
+    after = app_client.get(f"/profiles/{pid}").json()["held"]
+    assert after["waiting"] is False and after["played_at"] is not None
+    assert after["track_ids"] == ["t020", "t000", "t010"]
+    clock[0] += timedelta(hours=12)
+    assert app_client.get(f"/profiles/{pid}").json()["held"]["waiting"] is False
+    assert app_client.put(f"/profiles/{pid}/held", json={"track_ids": ["t030"]}).json()["held"]["played_at"] is None
+
+
+def test_playing_a_changed_set_is_refused_and_an_unplayable_set_is_retired(app_client, clock):
+    """An offer that no longer matches the stored set is refused rather than played as something else;
+    a set with nothing left to play still counts as played, so it is not offered again."""
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    from caracal.db import Recommendation, get_session
+
+    pid = app_client.post("/profiles", json={"name": "changed"}).json()["id"]
+    play = f"/profiles/{pid}/held/play"
+    assert app_client.post(play, json={"made_at": "2026-01-01T00:00:00Z"}).status_code == 409  # nothing put aside
+
+    app_client.get(f"/profiles/{pid}")
+    made = app_client.put(f"/profiles/{pid}/held", json={"track_ids": ["t000"]}).json()["held"]["made_at"]
+    clock[0] += timedelta(hours=12)
+    assert app_client.get(f"/profiles/{pid}").json()["held"]["waiting"] is True
+    assert app_client.post(play, json={"made_at": "2020-01-01T00:00:00Z"}).status_code == 409
+    session = next(get_session())
+    shown = select(Recommendation).where(Recommendation.profile_id == pid, Recommendation.source == "held")
+    assert session.execute(shown).scalars().all() == []
+    assert app_client.get(f"/profiles/{pid}").json()["held"]["waiting"] is True
+
+    app_client.post(f"/profiles/{pid}/feedback", json={"track_id": "t000", "kind": "dislike"})
+    r = app_client.post(play, json={"made_at": made})
+    assert r.status_code == 200, r.text
+    assert r.json()["items"] == [] and r.json()["queue_id"] is None
+    after = app_client.get(f"/profiles/{pid}").json()["held"]
+    assert after["waiting"] is False and after["played_at"] is not None
+
+
+def test_put_held_keeps_catalog_ids_once_and_bounds_its_input(app_client):
+    """What is put aside is a short list of songs the catalog has, with a short note; nothing else fits."""
+    pid = app_client.post("/profiles", json={"name": "bounded"}).json()["id"]
+    url = f"/profiles/{pid}/held"
+    kept = app_client.put(url, json={"track_ids": ["t001", "nope", "t001", "t000"]}).json()["held"]
+    assert kept["track_ids"] == ["t001", "t000"]
+    for body in (
+        {"track_ids": [f"t{n:03d}" for n in range(51)]},
+        {"track_ids": ["t000"], "note": "n" * 301},
+        {"track_ids": ["t000"], "context": {"x": "a" * 5000}},
+        {"track_ids": ["t" * 65]},
+    ):
+        assert app_client.put(url, json=body).status_code == 422, body
+    assert app_client.put(url, json={"track_ids": []}).json()["held"] is None
+
+
+def test_a_queue_for_later_is_not_logged_as_impressions(app_client):
+    """A set composed to be put aside is not in front of anyone yet; it becomes impressions when played."""
+    from sqlalchemy import func, select
+
+    from caracal.db import Recommendation, get_session
+
+    pid = app_client.post("/profiles", json={"name": "later"}).json()["id"]
+    app_client.post(f"/profiles/{pid}/queue", json={"size": 4})
+    session = next(get_session())
+    logged = select(func.count()).select_from(Recommendation).where(Recommendation.profile_id == pid)
+    before = session.scalar(logged)
+    assert before > 0
+
+    q = app_client.post(f"/profiles/{pid}/queue", json={"size": 4, "exclude_ids": ["t000"], "for_later": True}).json()
+    assert session.scalar(logged) == before
+    assert q["queue_id"] is None and q["items"]
+    assert "t000" not in {it["track"]["id"] for it in q["items"]}
+
+
+def test_tracks_by_id_keep_order_and_leave_out_the_missing(app_client):
+    """A set put aside is looked up in one request, in the order it was kept, without what the catalog lost."""
+    ids = [("ids", "t002"), ("ids", "gone"), ("ids", "t000"), ("ids", "t002")]
+    assert [t["id"] for t in app_client.get("/catalog/tracks", params=ids).json()] == ["t002", "t000"]
+    assert app_client.get("/catalog/tracks").json() == []
+    assert app_client.get("/catalog/tracks", params=[("ids", f"t{n:03d}") for n in range(51)]).status_code == 422
+
+
+def test_resetting_the_taste_forgets_the_set_put_aside(app_client):
+    """The set was chosen from everything the reset forgets."""
+    pid = app_client.post("/profiles", json={"name": "clean slate"}).json()["id"]
+    assert app_client.put(f"/profiles/{pid}/held", json={"track_ids": ["t000"]}).json()["held"] is not None
+    assert app_client.delete(f"/profiles/{pid}/taste").json()["held"] is None

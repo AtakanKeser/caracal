@@ -8,9 +8,9 @@ from sqlalchemy.orm import Session
 
 from caracal import auth as authlib
 from caracal.config import get_settings
-from caracal.db import Feedback, Play, Profile
+from caracal.db import Feedback, Play, Profile, as_utc
 from caracal.deps import SessionDep
-from caracal.routers.profiles import profile_out
+from caracal.routers.profiles import held_out, mark_active, profile_out
 from caracal.schemas import AuthConfigOut, GoogleSignInIn, ProfileOut, SessionOut
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -31,6 +31,13 @@ def _merge_profiles(session: Session, source: Profile, target: Profile) -> None:
         target.onboarding = source.onboarding
     if not target.locale and source.locale:
         target.locale = source.locale
+    # activity first: the account is as recently here as either side, and in that side's visit
+    if source.active_at is not None and (target.active_at is None or as_utc(source.active_at) > as_utc(target.active_at)):
+        target.active_at, target.visit_started_at = source.active_at, source.visit_started_at
+    # the set put aside: one waiting on the account stays; otherwise the later of the two, with its own stamps
+    ours, theirs = held_out(target), held_out(source)
+    if theirs is not None and not (ours is not None and ours.waiting) and (ours is None or theirs.made_at > ours.made_at):
+        target.held, target.held_at, target.held_played_at = source.held, source.held_at, source.held_played_at
     session.delete(source)
 
 
@@ -60,6 +67,7 @@ def google_sign_in(body: GoogleSignInIn, session: Session = SessionDep):
         account.name = identity.name[:80]
     account.email = identity.email
     account.avatar_url = identity.picture
+    mark_active(account)
     session.commit()
     session.refresh(account)
     return SessionOut(token=authlib.issue_session(account.id), profile=profile_out(account, session))
@@ -72,4 +80,7 @@ def me(authorization: str | None = Header(default=None), session: Session = Sess
     profile = session.get(Profile, profile_id) if profile_id else None
     if profile is None:
         raise HTTPException(401, "not signed in")
+    # restoring a session is read next to the profile at boot, so it marks the visit the same way
+    mark_active(profile)
+    session.commit()
     return profile_out(profile, session)

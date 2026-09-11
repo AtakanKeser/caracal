@@ -26,7 +26,13 @@ type Profile = {
   id: string; name: string; created_at: string; locale: string | null;
   onboarding: { families: string[]; decades: number[]; moods: string[]; seed_track_ids: string[] } | null;
   active_filters: Filter[] | null; active_label: string | null;
-  stats: { likes: number; dislikes: number; plays: number };
+  // a set put aside for the next visit; waiting = put aside before this visit began and not played since
+  held: { track_ids: string[]; note: string | null; context: object | null; made_at: string;
+          played_at: string | null; waiting: boolean } | null;
+  // active_at = the last sign the listener was here, stamped now by every answer that marks the visit
+  stats: { likes: number; dislikes: number; plays: number;
+           last_seen_at: string | null; previous_seen_at: string | null; away_seconds: number | null;
+           plays_since: number; likes_since: number; new_artists_since: number; active_at: string | null };
   plan: Plan;
 };
 type Intent = {
@@ -45,7 +51,9 @@ type Intent = {
 | POST | `/profiles` | `{name?, locale?}` | `Profile` (201) | create a listener; `locale` = `navigator.language`, seeds the language preference |
 | GET | `/profiles/{id}` | | `Profile` | 404 if unknown |
 | PUT | `/profiles/{id}/onboarding` | `{name?, locale?, families[], decades[], moods[], seed_track_ids[]}` | `Profile` | moods: happy, sad, energetic, calm, dark, focus, party, romantic, nostalgic, angry |
-| POST | `/profiles/{id}/queue` | `{size?=8, exclude_ids?[]}` | `Queue` | fresh queue from taste + active filters; tracks come **without** video |
+| POST | `/profiles/{id}/queue` | `{size?=8, exclude_ids?[], for_later?}` | `Queue` | fresh queue from taste + active filters; tracks come **without** video; `for_later: true` builds a set to put aside and does not log it as impressions |
+| PUT | `/profiles/{id}/held` | `{track_ids[≤50], note?≤300, context?≤4KB, replaces?}` | `Profile` | put a set aside for next time; unknown ids are dropped and `[]` clears the set; **409** while a set is waiting, unless `replaces` equals its `made_at` |
+| POST | `/profiles/{id}/held/play` | `{made_at}` | `Queue` | start the set put aside: drops unknown and disliked songs, logs impressions with source `held` and stamps it played; empty `items` when nothing can play; **409** if the set changed |
 | POST | `/profiles/{id}/feedback` | `{track_id, kind, source?, progress?}` or `{…, position_s, duration_s}` | `{ok, kind}` (201) | kind: like, dislike, skip, complete; `source`: preview, youtube, apple (a preview completion is a weak signal); `progress` 0..1 says how far the listener got |
 | POST | `/profiles/{id}/plays` | `{track_id, video_id?}` | `{ok}` (201) | call when playback starts |
 | GET | `/profiles/{id}/history?limit=50` | | `{track, played_at, feedback}[]` | newest first |
@@ -53,6 +61,7 @@ type Intent = {
 | POST | `/profiles/{id}/command` | `{message}` | `{intent: Intent, queue: Queue \| null}` | see below |
 | GET | `/catalog/families` | | `{name, count}[]` | for onboarding chips |
 | GET | `/catalog/search?q=&limit=10` | | `Track[]` | name / artist search, fuzzy |
+| GET | `/catalog/tracks?ids=…` | | `Track[]` | several tracks by repeated `ids`, in request order and each once; missing ids are left out; at most 50 (422 above) |
 | GET | `/catalog/tracks/{id}` | | `Track` | |
 | GET | `/catalog/tracks/{id}/video` | | `Video` | resolves + caches a YouTube video (title/duration matched, embeddability verified); 404 when no convincing video exists; can take 1–3 s the first time |
 | POST | `/catalog/tracks/{id}/video/unplayable` | `{video_id}` | `Video` | the embed refused that video; returns an alternative or 404 |

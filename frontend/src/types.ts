@@ -119,6 +119,34 @@ export interface ProfileStats {
   likes: number
   dislikes: number
   plays: number
+  last_seen_at?: string | null
+  previous_seen_at?: string | null
+  away_seconds?: number | null
+  plays_since?: number
+  likes_since?: number
+  new_artists_since?: number
+  /** The last sign the listener was here. Every answer that marks the visit stamps it, so it is the server's now. */
+  active_at?: string | null
+}
+
+/** One set put aside for the next visit. Only the server decides `waiting`. */
+export interface HeldSet {
+  track_ids: string[]
+  note: string | null
+  /** Written by clients; this app never reads it back. */
+  context: Record<string, unknown> | null
+  made_at: string | null
+  played_at: string | null
+  waiting: boolean
+}
+
+export interface HeldContext {
+  v: 1
+  cause: 'like'
+  liked_id: string
+  label: string
+  reasons?: Record<string, string>
+  explore: string[]
 }
 
 export interface Profile {
@@ -129,6 +157,8 @@ export interface Profile {
   onboarding: Onboarding | null
   active_filters: Filter[] | null
   active_label: string | null
+  /** Optional, so a backend without sets put aside leaves the feature inert. */
+  held?: HeldSet | null
   stats: ProfileStats
   plan: Plan
   signed_in?: boolean
@@ -225,6 +255,16 @@ export interface OnboardingRequest extends Onboarding {
 export interface QueueRequest {
   size?: number
   exclude_ids?: string[]
+  /** Built to be put aside, not shown now: the server does not log it as impressions. */
+  for_later?: boolean
+}
+
+export interface HeldRequest {
+  track_ids: string[]
+  note: string | null
+  context: HeldContext | null
+  /** made_at of the waiting set this page showed; a waiting set is only replaced by naming it. */
+  replaces: string | null
 }
 
 export interface FeedbackRequest {

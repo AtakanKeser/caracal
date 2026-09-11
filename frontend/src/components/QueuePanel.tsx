@@ -7,10 +7,12 @@ interface QueuePanelProps {
   items: QueueItem[]
   loading: boolean
   coldStart: boolean
+  /** A set put aside in this visit: how many songs, and the time it was put aside. */
+  keeping?: { count: number; time: string } | null
   onJump: (index: number) => void
 }
 
-export function QueuePanel({ items, loading, coldStart, onJump }: QueuePanelProps) {
+export function QueuePanel({ items, loading, coldStart, keeping = null, onJump }: QueuePanelProps) {
   const headingId = useId()
   return (
     <section className="queue next-panel" aria-labelledby={headingId}>
@@ -125,6 +127,11 @@ export function QueuePanel({ items, loading, coldStart, onJump }: QueuePanelProp
       {coldStart && items.length > 0 && (
         <p className="next-panel__foot">
           These are your first selections. Likes and skips help shape the next ones.
+        </p>
+      )}
+      {keeping && (
+        <p className="next-panel__foot">
+          {pluralize(keeping.count, 'song')} put aside for next time{keeping.time ? ` · ${keeping.time}` : ''}
         </p>
       )}
     </section>

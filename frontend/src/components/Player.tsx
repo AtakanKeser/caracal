@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import type { AppleMusicStatus } from '../hooks/useAppleMusicPlayer'
-import { appleMusicLink, formatTime } from '../lib/format'
+import { appleMusicLink, formatTime, pluralize } from '../lib/format'
 import type { Media, PlaybackMode, PlayerKind, PlayerState } from '../lib/playback'
 import type { QueueItem } from '../types'
 import { CaracalMark } from './CaracalMark'
@@ -57,6 +57,9 @@ interface PlayerProps {
   chatBusy: boolean
   /** Bumped for every dislike, including keyboard and chat, to acknowledge feedback. */
   dislikeTick: number
+  /** Bumped when songs were put aside for next time and that is worth saying; `keptCount` is how many. */
+  keptTick?: number
+  keptCount?: number
   onModeChange: (mode: PlaybackMode) => void
   onConnectApple: () => void
   onTogglePlay: () => void
@@ -121,6 +124,8 @@ export function Player(props: PlayerProps) {
     liked,
     chatBusy,
     dislikeTick,
+    keptTick = 0,
+    keptCount = 0,
     onModeChange,
     onConnectApple,
     onTogglePlay,
@@ -155,18 +160,21 @@ export function Player(props: PlayerProps) {
   const sourceRefs = useRef<(HTMLButtonElement | null)[]>([])
   const [feedback, setFeedback] = useState('')
   const [feedbackTick, setFeedbackTick] = useState(0)
-  const seenFeedback = useRef({ liked, dislikeTick })
+  const seenFeedback = useRef({ liked, dislikeTick, keptTick })
 
   useEffect(() => {
     if (dislikeTick !== seenFeedback.current.dislikeTick) {
       setFeedback('Noted. Finding a better fit.')
       setFeedbackTick((tick) => tick + 1)
+    } else if (keptTick !== seenFeedback.current.keptTick) {
+      setFeedback(`Put ${pluralize(keptCount, 'song')} aside for next time.`)
+      setFeedbackTick((tick) => tick + 1)
     } else if (liked && !seenFeedback.current.liked) {
       setFeedback('More like this. Got it.')
       setFeedbackTick((tick) => tick + 1)
     }
-    seenFeedback.current = { liked, dislikeTick }
-  }, [liked, dislikeTick])
+    seenFeedback.current = { liked, dislikeTick, keptTick }
+  }, [liked, dislikeTick, keptTick, keptCount])
   useEffect(() => {
     if (!feedback) return
     const timeout = window.setTimeout(() => setFeedback(''), 2800)

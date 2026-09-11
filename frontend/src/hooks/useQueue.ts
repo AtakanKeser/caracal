@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as api from '../api'
 import { describeError, isNotFound } from '../api'
+import { unique } from '../lib/held'
 import type { Media, MediaKind } from '../lib/playback'
 import { toast } from '../lib/toast'
 import type { FeedbackKind, FeedbackSource, Filter, Preview, Queue, QueueItem, Video } from '../types'
@@ -21,6 +22,10 @@ export interface QueueOptions {
   country: string
   /** Which sound source carries the current item; reported as feedback `source`. */
   sourceFor: (media: Media | null) => FeedbackSource
+  /** Ids kept for another visit: never queued in this one. */
+  holdBack?: readonly string[]
+  /** Called once the server has accepted a like. */
+  onLiked?: (item: QueueItem) => void
 }
 
 interface QueueState {
@@ -73,6 +78,8 @@ const MAX_UNPLAYABLE_ATTEMPTS = 3
  * songs, and marching through the whole queue announcing each one is worse than stopping to say so.
  */
 const MAX_SKIPS_IN_A_ROW = 3
+/** The server takes at most this many `exclude_ids`. */
+const MAX_EXCLUDE = 200
 
 const EMPTY: QueueState = {
   current: null,
@@ -226,7 +233,11 @@ export function useQueue(profileId: string | null, options: QueueOptions): Queue
     const gen = (generation.current += 1)
     update((prev) => ({ ...prev, loading: true }))
     try {
-      const queue = await api.fetchQueue(profileId, { size: QUEUE_SIZE })
+      const held = unique(optionsRef.current.holdBack ?? []).slice(0, MAX_EXCLUDE)
+      const queue = await api.fetchQueue(
+        profileId,
+        held.length ? { size: QUEUE_SIZE, exclude_ids: held } : { size: QUEUE_SIZE },
+      )
       if (gen !== generation.current) return
       applyQueue(queue)
     } catch (err) {
@@ -243,12 +254,19 @@ export function useQueue(profileId: string | null, options: QueueOptions): Queue
     const state = qsRef.current
     const excludeIds = [state.current, ...state.upcoming].flatMap((item) => (item ? [item.track.id] : []))
     try {
-      const queue = await api.fetchQueue(profileId, { size: QUEUE_SIZE, exclude_ids: excludeIds })
+      const queue = await api.fetchQueue(profileId, {
+        size: QUEUE_SIZE,
+        exclude_ids: unique([...excludeIds, ...(optionsRef.current.holdBack ?? [])]).slice(0, MAX_EXCLUDE),
+      })
       if (gen !== generation.current) return
       update((prev) => {
         const known = new Set<string>(prev.upcoming.map((item) => item.track.id))
         if (prev.current) known.add(prev.current.track.id)
-        const fresh = queue.items.filter((item) => !known.has(item.track.id))
+        const unseen = queue.items.filter((item) => !known.has(item.track.id))
+        // A set put aside while this was on its way keeps its songs for the next visit, unless nothing else came.
+        const heldBack = new Set(optionsRef.current.holdBack ?? [])
+        const kept = unseen.filter((item) => !heldBack.has(item.track.id))
+        const fresh = kept.length > 0 ? kept : unseen
         if (fresh.length === 0) {
           exhausted.current = true
           return { ...prev, meta: metaOf(queue) }
@@ -333,10 +351,14 @@ export function useQueue(profileId: string | null, options: QueueOptions): Queue
     if (!item || !profileId) return
     update((prev) => ({ ...prev, likedCurrent: true }))
     const source = optionsRef.current.sourceFor(qsRef.current.media)
-    api.sendFeedback(profileId, item.track.id, 'like', { source }).catch((err: unknown) => {
-      toast.error(describeError(err))
-      update((prev) => (prev.current === item ? { ...prev, likedCurrent: false } : prev))
-    })
+    // Two callbacks rather than then + catch, so nothing onLiked does can take the heart back.
+    api.sendFeedback(profileId, item.track.id, 'like', { source }).then(
+      () => optionsRef.current.onLiked?.(item),
+      (err: unknown) => {
+        toast.error(describeError(err))
+        update((prev) => (prev.current === item ? { ...prev, likedCurrent: false } : prev))
+      },
+    )
   }, [profileId, update])
 
   const dislike = useCallback(() => {
