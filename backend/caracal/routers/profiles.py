@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import secrets
+from datetime import timedelta
 
 import numpy as np
 from fastapi import APIRouter, HTTPException, Query
@@ -11,11 +12,13 @@ from sqlalchemy.orm import Session
 
 from caracal.catalog import Catalog
 from caracal.config import get_settings
-from caracal.db import FEEDBACK_KINDS, Feedback, Play, Profile, Recommendation, as_utc
+from caracal.db import FEEDBACK_KINDS, Feedback, Play, Profile, Recommendation, as_utc, utcnow
 from caracal.deps import CatalogDep, ProfileDep, SessionDep
 from caracal.recommender import build_profile, build_queue, describe_filters
 from caracal.schemas import (
     FeedbackIn,
+    HeldIn,
+    HeldSet,
     HistoryItem,
     OnboardingIn,
     PlanOut,
@@ -63,6 +66,72 @@ def charge_llm_use(profile: Profile) -> None:
     profile.llm_used = (profile.llm_used or 0) + 1
 
 
+# A visit is over once this long has passed with nothing played. Shorter and a listener who makes
+# lunch comes back to a "welcome back"; longer and two evenings in one day read as one visit.
+VISIT_GAP = timedelta(minutes=45)
+
+
+def touch_visit(profile: Profile) -> None:
+    """Mark the listener as here now, and remember where the previous visit ended.
+
+    Everything a design can honestly say about coming back is computed from these two stamps: how
+    long they were away, and what happened in the session before this one rather than in this one.
+    """
+    now = utcnow()
+    last = profile.last_seen_at
+    if last is not None and now - as_utc(last) > VISIT_GAP:
+        profile.previous_seen_at = last
+    profile.last_seen_at = now
+
+
+def _since_stats(profile: Profile, session: Session) -> dict:
+    """What happened before the gap the listener has just come back across."""
+    edge = profile.previous_seen_at
+    if edge is None:
+        return {"plays_since": 0, "likes_since": 0, "new_artists_since": 0, "away_seconds": None}
+    edge_utc = as_utc(edge)
+    since = select(Play.track_id).where(Play.profile_id == profile.id, Play.started_at >= edge_utc)
+    plays = session.execute(since).scalars().all()
+    likes = (
+        session.scalar(
+            select(func.count()).where(
+                Feedback.profile_id == profile.id, Feedback.kind == "like", Feedback.created_at >= edge_utc
+            )
+        )
+        or 0
+    )
+    earlier = select(Play.track_id).where(Play.profile_id == profile.id, Play.started_at < edge_utc)
+    before = set(session.execute(earlier).scalars().all())
+    away = None
+    if profile.last_seen_at is not None:
+        away = max(0.0, (as_utc(profile.last_seen_at) - edge_utc).total_seconds())
+    return {
+        "plays_since": len(plays),
+        "likes_since": int(likes),
+        "new_artists_since": len(set(plays) - before),
+        "away_seconds": away,
+    }
+
+
+def held_out(profile: Profile) -> HeldSet | None:
+    """The set put aside, and whether it was genuinely waiting.
+
+    Waiting means written before this visit began, which only the server can vouch for: a browser
+    can always claim a set it made a minute ago was there all along.
+    """
+    if not profile.held or not profile.held_at:
+        return None
+    made = as_utc(profile.held_at)
+    edge = as_utc(profile.previous_seen_at) if profile.previous_seen_at else None
+    return HeldSet(
+        track_ids=list(profile.held.get("track_ids") or [])[:50],
+        note=profile.held.get("note"),
+        context=profile.held.get("context"),
+        made_at=made,
+        waiting=edge is not None and made <= edge,
+    )
+
+
 def profile_out(profile: Profile, session: Session) -> ProfileOut:
     likes = session.scalar(select(func.count()).where(Feedback.profile_id == profile.id, Feedback.kind == "like")) or 0
     dislikes = session.scalar(select(func.count()).where(Feedback.profile_id == profile.id, Feedback.kind == "dislike")) or 0
@@ -75,7 +144,15 @@ def profile_out(profile: Profile, session: Session) -> ProfileOut:
         onboarding=profile.onboarding,
         active_filters=profile.active_filters,
         active_label=profile.active_label,
-        stats=ProfileStats(likes=likes, dislikes=dislikes, plays=plays),
+        held=held_out(profile),
+        stats=ProfileStats(
+            likes=likes,
+            dislikes=dislikes,
+            plays=plays,
+            last_seen_at=as_utc(profile.last_seen_at) if profile.last_seen_at else None,
+            previous_seen_at=as_utc(profile.previous_seen_at) if profile.previous_seen_at else None,
+            **_since_stats(profile, session),
+        ),
         plan=plan_out(profile),
         signed_in=bool(profile.google_sub),
         email=profile.email,
@@ -187,6 +264,19 @@ def create_profile(body: ProfileCreate, session: Session = SessionDep):
 
 @router.get("/{profile_id}", response_model=ProfileOut)
 def get_profile(profile: Profile = ProfileDep, session: Session = SessionDep):
+    """Reading the profile is a listener arriving, so this is where the visit is stamped."""
+    touch_visit(profile)
+    out = profile_out(profile, session)
+    session.commit()
+    return out
+
+
+@router.put("/{profile_id}/held", response_model=ProfileOut)
+def put_held(body: HeldIn, profile: Profile = ProfileDep, session: Session = SessionDep):
+    """Put a set aside for next time. The stamp is the server's, so it cannot be backdated."""
+    profile.held = {"track_ids": body.track_ids, "note": body.note, "context": body.context}
+    profile.held_at = utcnow()
+    session.commit()
     return profile_out(profile, session)
 
 

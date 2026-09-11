@@ -186,3 +186,40 @@ def test_preview_endpoint_reports_temporary_outage_as_503(app_client, fake_previ
     monkeypatch.setattr(fake_previews, "search", limited)
     r = app_client.get("/catalog/tracks/t001/preview", params={"country": "us"})
     assert r.status_code == 503 and r.headers.get("retry-after") == "5"
+
+
+def test_an_expired_deezer_clip_is_looked_up_again():
+    """Deezer signs its URLs and they stop serving after about a quarter of an hour, so a cached
+    one may be remembered but not handed out."""
+    from datetime import timedelta
+
+    from caracal.db import PreviewLink, utcnow
+    from caracal.previews import FRESH_FOR, is_stale
+
+    fresh = PreviewLink(
+        track_id="t000",
+        country="us",
+        provider="deezer",
+        preview_url="https://cdn.deezer.com/fresh.mp3",
+        resolved_at=utcnow(),
+        unavailable=False,
+    )
+    stale = PreviewLink(
+        track_id="t001",
+        country="us",
+        provider="deezer",
+        preview_url="https://cdn.deezer.com/stale.mp3",
+        resolved_at=utcnow() - FRESH_FOR - timedelta(minutes=1),
+        unavailable=False,
+    )
+    old_itunes = PreviewLink(
+        track_id="t002",
+        country="us",
+        provider="itunes",
+        preview_url="https://audio-ssl.itunes.apple.com/old.m4a",
+        resolved_at=utcnow() - timedelta(days=30),
+        unavailable=False,
+    )
+    assert not is_stale(fresh)
+    assert is_stale(stale)
+    assert not is_stale(old_itunes)  # Apple's keep serving for months

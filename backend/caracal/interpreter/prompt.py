@@ -16,7 +16,7 @@ EXAMPLES: list[tuple[str, dict]] = [
                 {"feature": "valence", "op": "<", "value": 0.35},
                 {"feature": "acousticness", "op": ">", "value": 0.6},
             ],
-            "description": "quiet, sad, acoustic songs",
+            "description": "",
             "reply": "Quiet, sad and acoustic coming up.",
             "limit": 8,
         },
@@ -48,7 +48,7 @@ EXAMPLES: list[tuple[str, dict]] = [
             "kind": "recommend",
             "filters": [],
             "soft": [{"feature": "valence", "op": ">", "value": 0.6}],
-            "description": "happy, celebratory songs that fit a wedding",
+            "description": "songs for a wedding",
             "reply": "Düğüne yakışan şarkılar hazırlıyorum.",
             "limit": 8,
         },
@@ -70,7 +70,7 @@ EXAMPLES: list[tuple[str, dict]] = [
             "kind": "recommend",
             "filters": [],
             "seeds": ["Şımarık Tarkan"],
-            "description": "playful, danceable Turkish pop like Tarkan's Şımarık",
+            "description": "Turkish pop like Tarkan's Şımarık",
             "reply": "Şımarık tadında şeyler geliyor.",
             "limit": 8,
         },
@@ -95,7 +95,7 @@ EXAMPLES: list[tuple[str, dict]] = [
                 {"feature": "year", "op": "between", "value": [1980, 1989]},
                 {"feature": "popularity", "op": ">", "value": 60},
             ],
-            "description": "well-known rock anthems from the 1980s",
+            "description": "rock anthems from the 1980s",
             "reply": "Big 80s rock anthems it is.",
             "limit": 8,
         },
@@ -182,7 +182,7 @@ EXAMPLES: list[tuple[str, dict]] = [
             "kind": "recommend",
             "filters": [],
             "seeds": ["Şımarık Tarkan"],
-            "description": "playful, danceable Turkish pop like Tarkan's Şımarık",
+            "description": "Turkish pop like Tarkan's Şımarık",
             "reply": "Şımarık tadında devam ediyoruz.",
             "limit": 8,
         },
@@ -237,6 +237,12 @@ Feature cheat-sheet (all in raw units):
   recordings", "sad but not slow" need no description. When you do write one, write it in English
   however the user wrote to you (it is matched against English descriptions of the songs) and keep
   it to one plain sentence.
+  Write the subject and nothing else. Mood words have already left as `soft` filters and must not
+  appear here as well: "songs for a wedding", not "happy, celebratory songs that fit a wedding";
+  "songs for a road trip", not "feel-good tracks that keep the drive moving". The sentence is
+  matched against what each song is about, so an adjective in it pulls the match toward songs that
+  merely feel that way. And name an occasion in the words the songs themselves use: "yılbaşı" is
+  written "Christmas and New Year holiday songs", because that is what those songs are about.
 - `language` filters on the language of the lyrics, as an English name: "sadece türkçe şarkılar"
   is `language = Turkish`. Use it only when the user asks about the words being sung; a country's
   music is a genre family ("turkish"), and neither is ever an `artist`, which is a performer's

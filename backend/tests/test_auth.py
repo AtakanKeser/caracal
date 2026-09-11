@@ -64,7 +64,8 @@ def test_second_device_merges_into_the_existing_account(app_client, google):
     app_client.post(f"/profiles/{other['id']}/plays", json={"track_id": "t001"})
     r = app_client.post("/auth/google", json={"credential": "good:bob-sub-0000000000000000", "profile_id": other["id"]}).json()
     assert r["profile"]["id"] == account_id
-    assert r["profile"]["stats"] == {"likes": 1, "dislikes": 0, "plays": 1}
+    got = r["profile"]["stats"]
+    assert {k: got[k] for k in ("likes", "dislikes", "plays")} == {"likes": 1, "dislikes": 0, "plays": 1}
     assert app_client.get(f"/profiles/{other['id']}").status_code == 404  # merged away
 
 

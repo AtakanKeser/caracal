@@ -642,10 +642,28 @@ def _discovery_pick(
 def _reason(
     catalog: Catalog, tp: TasteProfile, i: int, liked_idx: np.ndarray, filters: list[dict[str, Any]], explore: bool = False
 ) -> str:
+    """Why this song, for this listener, in this queue.
+
+    The rule the listener asked for is the *least* interesting true thing to say, because it is the
+    same sentence for every song in the queue: ask for "turkish and fast" and all eight slots read
+    "matches turkish, fast", and the one claim this app is built on — that it can say why it chose
+    each record — collapses into a single line repeated eight times. So the song-specific reasons
+    are tried first and the request is added to them, not printed instead of them.
+    """
     if explore:
         return "a small detour to see what else you like"
+    own = _own_reason(catalog, tp, i, liked_idx)
+    if own:
+        return own
     if filters:
         return "matches " + describe_filters(filters)
+    if tp.is_cold:
+        return "a popular pick while I learn your taste"
+    return "close to your overall taste"
+
+
+def _own_reason(catalog: Catalog, tp: TasteProfile, i: int, liked_idx: np.ndarray) -> str | None:
+    """What is true about *this* song and this listener, or None when nothing is."""
     code = int(catalog.artist_codes[i])
     if tp.artist_affinity.get(code, 0.0) >= 0.45:
         return f"more from {catalog.track_at(i).primary_artist}, whom you liked"
@@ -659,9 +677,7 @@ def _reason(
     fam_hit = [f for f in t_fams if f in tp.family_weights]
     if fam_hit:
         return f"from your {fam_hit[0]} picks"
-    if tp.is_cold:
-        return "a popular pick while I learn your taste"
-    return "close to your overall taste"
+    return None
 
 
 # (feature, direction) -> plain word, so a steering label reads "sad · hip hop · 1990–1999"

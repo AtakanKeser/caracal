@@ -19,7 +19,11 @@ class TrackOut(BaseModel):
     explicit: bool
     genres: list[str]
     families: list[str]
-    features: dict[str, float]
+    # None where the datasets never carried a value. Songs released after the feature dumps — the
+    # current charts — have none at all, and they are deliberately in the catalogue and in queues,
+    # so this is the normal case rather than an error, and saying `float` here was a lie that every
+    # client believed until one of them called .toFixed() on a null.
+    features: dict[str, float | None]
     region: str | None = None
     key: int | None = None  # pitch class, 0 = C … 11 = B
     mode: int | None = None  # 1 major, 0 minor
@@ -75,10 +79,34 @@ class QueueOut(BaseModel):
     cold_start: bool
 
 
+class HeldSet(BaseModel):
+    """Songs set aside in an earlier visit, and whether they were really waiting."""
+
+    track_ids: list[str] = []
+    note: str | None = None
+    context: dict | None = None
+    made_at: datetime | None = None
+    # True only when it was written before this visit began — the server, not the browser, decides
+    waiting: bool = False
+
+
+class HeldIn(BaseModel):
+    track_ids: list[str] = Field(default_factory=list, max_length=50)
+    note: str | None = Field(default=None, max_length=300)
+    context: dict | None = None
+
+
 class ProfileStats(BaseModel):
     likes: int = 0
     dislikes: int = 0
     plays: int = 0
+    # the gap the listener just came back across, and what happened before it
+    last_seen_at: datetime | None = None
+    previous_seen_at: datetime | None = None
+    away_seconds: float | None = None  # how long they were gone, None on a first visit
+    plays_since: int = 0  # played in the session before this one, not in this one
+    likes_since: int = 0
+    new_artists_since: int = 0
 
 
 class PlanOut(BaseModel):
@@ -95,6 +123,7 @@ class ProfileOut(BaseModel):
     onboarding: dict[str, Any] | None
     active_filters: list[dict[str, Any]] | None
     active_label: str | None
+    held: HeldSet | None = None
     stats: ProfileStats
     plan: PlanOut
     signed_in: bool = False

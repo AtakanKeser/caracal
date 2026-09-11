@@ -19,11 +19,13 @@ class FakeIndex:
         return self.hits[:keep]
 
 
-def _index(vectors, rows, searchable, monkeypatch, query=(1.0, 0.0)):
+def _index(vectors, rows, searchable, monkeypatch, query=(1.0, 0.0), pop=None):
     index = cards_mod.CardIndex.__new__(cards_mod.CardIndex)
     index.vectors = np.array(vectors, dtype="float16")
     index.rows = np.array(rows)
     index.searchable = np.array(searchable)
+    # equally well known unless a test says otherwise, so the popularity tie-break stays out of the way
+    index.pop = np.zeros(len(index.searchable), dtype="float32") if pop is None else np.array(pop, dtype="float32")
     monkeypatch.setattr(index, "_encode", lambda text: np.array(query, dtype="float32"))
     return index
 
@@ -222,3 +224,15 @@ def test_clearing_the_steering_clears_all_of_it(app_client, catalog):
     session.expire_all()
     assert session.execute(select(Profile.active_picks).where(Profile.id == pid)).scalar_one() is None
     clear_steering(profile)  # and it is safe to call twice
+
+
+def test_a_song_people_know_wins_a_tie_between_two_equal_cards(catalog, monkeypatch):
+    """The cosines of this model sit inside a band 0.04 wide, so ties are the normal case. Broken at
+    random they fill the shortlist with songs nobody has heard of whose title carries the word."""
+    same = [[1.0, 0.0], [1.0, 0.0]]
+    index = _index(same, [5, 6], [0, 1], monkeypatch, pop=[0.1, 0.9])
+    assert [row for row, _ in index.search("anything", keep=2)] == [6, 5]
+    # and a real difference in the card still outranks being well known
+    better = [[1.0, 0.0], [0.6, 0.8]]
+    index = _index(better, [5, 6], [0, 1], monkeypatch, pop=[0.0, 1.0])
+    assert [row for row, _ in index.search("anything", keep=2)] == [5, 6]

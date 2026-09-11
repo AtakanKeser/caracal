@@ -71,7 +71,7 @@ def test_queue_feedback_and_history(app_client):
     assert hist[0]["played_at"].endswith(("+00:00", "Z")) and p["created_at"].endswith(("+00:00", "Z"))
 
     stats = app_client.get(f"/profiles/{p['id']}").json()["stats"]
-    assert stats == {"likes": 1, "dislikes": 0, "plays": 1}
+    assert {k: stats[k] for k in ("likes", "dislikes", "plays")} == {"likes": 1, "dislikes": 0, "plays": 1}
 
     # a liked track is no longer cold-start, and recently played tracks are not queued again
     q2 = app_client.post(f"/profiles/{p['id']}/queue", json={"size": 10}).json()
@@ -257,3 +257,54 @@ def test_resetting_the_taste_keeps_the_listener(app_client, catalog):
     assert profile.onboarding["families"] == ["jazz"]  # their own choice, kept
     assert (profile.active_filters, profile.active_picks, profile.recent_requests) == (None, None, None)
     assert app_client.post(f"/profiles/{pid}/queue", json={"size": 3, "exclude_ids": []}).json()["cold_start"] is True
+
+
+def test_the_profile_remembers_the_gap_between_visits(app_client):
+    """Without two stamps nothing can tell a coffee break from three days away, and every
+    "since you were last here" line is a recap of the listener's own last session."""
+    from datetime import timedelta
+
+    from caracal.db import Profile, get_session, utcnow
+    from caracal.routers.profiles import VISIT_GAP
+
+    pid = app_client.post("/profiles", json={"name": "returner"}).json()["id"]
+    first = app_client.get(f"/profiles/{pid}").json()["stats"]
+    assert first["last_seen_at"] is not None
+    assert first["previous_seen_at"] is None and first["away_seconds"] is None
+
+    # coming straight back is the same visit
+    same = app_client.get(f"/profiles/{pid}").json()["stats"]
+    assert same["previous_seen_at"] is None
+
+    # three days later is not
+    session = next(get_session())
+    row = session.get(Profile, pid)
+    row.last_seen_at = utcnow() - VISIT_GAP - timedelta(days=3)
+    session.commit()
+    back = app_client.get(f"/profiles/{pid}").json()["stats"]
+    assert back["previous_seen_at"] is not None
+    assert back["away_seconds"] > 3 * 24 * 3600
+
+
+def test_a_set_only_counts_as_waiting_if_it_was_put_aside_before_this_visit(app_client):
+    """A browser can always claim a set it made a minute ago was there all along; the server cannot."""
+    from datetime import timedelta
+
+    from caracal.db import Profile, get_session, utcnow
+    from caracal.routers.profiles import VISIT_GAP
+
+    pid = app_client.post("/profiles", json={"name": "ledge"}).json()["id"]
+    app_client.get(f"/profiles/{pid}")
+    held = app_client.put(f"/profiles/{pid}/held", json={"track_ids": ["t000", "t001"], "note": "for next time"}).json()["held"]
+    assert held["track_ids"] == ["t000", "t001"]
+    assert held["waiting"] is False  # made in this very visit
+
+    session = next(get_session())
+    row = session.get(Profile, pid)
+    earlier = utcnow() - VISIT_GAP - timedelta(hours=8)
+    row.last_seen_at = earlier
+    row.held_at = earlier - timedelta(minutes=1)  # put aside just before that visit ended
+    session.commit()
+    back = app_client.get(f"/profiles/{pid}").json()["held"]
+    assert back["waiting"] is True
+    assert back["made_at"] is not None

@@ -67,6 +67,12 @@ export interface QueueControls {
 const QUEUE_SIZE = 8
 const REFILL_THRESHOLD = 2
 const MAX_UNPLAYABLE_ATTEMPTS = 3
+/**
+ * Songs in a row whose clip will not play before the queue stops walking forward. One dead clip is
+ * worth skipping past; a run of them means something is wrong with the source rather than with the
+ * songs, and marching through the whole queue announcing each one is worse than stopping to say so.
+ */
+const MAX_SKIPS_IN_A_ROW = 3
 
 const EMPTY: QueueState = {
   current: null,
@@ -114,6 +120,7 @@ export function useQueue(profileId: string | null, options: QueueOptions): Queue
   const refilling = useRef(false)
   const exhausted = useRef(false)
   const unplayableAttempts = useRef(0)
+  const skipsInARow = useRef(0)
   const lastLoggedPlay = useRef<string | null>(null)
 
   useEffect(() => {
@@ -369,6 +376,12 @@ export function useQueue(profileId: string | null, options: QueueOptions): Queue
       const media = state.media
       // There is no alternative clip to ask for: forget it and move on.
       if (media?.kind === 'preview') previewCache.current.delete(previewKey(item.track.id, media.preview.country))
+      skipsInARow.current += 1
+      if (skipsInARow.current >= MAX_SKIPS_IN_A_ROW) {
+        skipsInARow.current = 0
+        toast.error('Nothing here will play right now. Press play to try again.')
+        return
+      }
       toast.info(reason ? `${reason} — skipping ${item.track.name}` : noMediaMessage(item, mediaKind))
       advance(null)
     },
@@ -411,6 +424,8 @@ export function useQueue(profileId: string | null, options: QueueOptions): Queue
     const state = qsRef.current
     const item = state.current
     const media = state.media
+    // Something played, so whatever went wrong before was about those songs, not about the source.
+    skipsInARow.current = 0
     if (!item || !media || !profileId) return
     const videoId = media.kind === 'video' ? media.video.video_id : undefined
     const key = `${item.track.id}:${videoId ?? media.kind}`
