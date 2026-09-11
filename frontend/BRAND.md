@@ -1,49 +1,55 @@
-# Caracal — the listening room
+# Caracal Studio
 
-Caracal is a personal music station. The interface should feel like a good record shop:
-knowledgeable, welcoming, and particular about the details. Keep the music in the foreground.
+A personal music station with a record shop's eye for design. The music is the main event:
+an album sleeve, a turning record, a few good directions, and controls that stay within reach.
 
-## Visual language
+## Visual identity
 
-- Warm paper (`#f5f3ed`), ink (`#252923`), and fine ruled dividers establish the page.
-- Cobalt (`#2849da`) identifies interactive choices. Use it sparingly and consistently.
-- The player is a dark olive instrument (`#272e25`), with a pale chartreuse play control.
-- Inter carries the interface. An occasional Georgia italic supplies the editorial contrast.
-- Use open layouts and clear type hierarchy. Rounded corners are small and functional.
-- Real album artwork has priority. Missing covers get a purpose-built record sleeve;
-  queue miniatures use deterministic geometric sleeve illustrations without extra network requests.
+Warm cream (`#f3f0e8`) and ink (`#262822`) carry the application. Vermilion (`#c84b31`)
+marks choices. The record stage and permanent transport use deep olive (`#242b23` and
+`#1c231c`); the play button is pale chartreuse (`#d9e5a7`). Fine dividers and restrained
+corners keep the structure clear. Inter carries the interface; occasional serif type belongs
+to the printed sleeve illustrations.
 
-## Identity
+The Caracal mark remains the original geometric desert cat. Its two colors follow
+`--accent` and `--tuft`. The logo is an identity, not a repeating ornament.
 
-The name is **Caracal**, the desert cat with tall black-tufted ears (Turkish *karakulak*).
-The existing geometric mark remains in `src/components/CaracalMark.tsx`. Its colors follow
-`--accent` and `--tuft`; individual surfaces may override them. The favicon uses the same
-geometry. Older mascot illustrations are retained as source assets but are not part of the
-listening room layout.
+## Composition and behavior
 
-## Interaction
+- Desktop: a 188px navigation sidebar, the record stage, and a tabbed queue/request panel.
+- Mobile: a compact header and stacked content, with permanent playback controls. The extra
+  controls menu keeps volume, mute, and negative feedback available at every width.
+- The transport stays visible while browsing the queue, writing requests, or exploring scenes.
+- Focus view gives the cover and current track the room. Escape returns to the application;
+  `/` opens and focuses the request composer from either view.
+- Three original CSS sleeve illustrations are working listening directions: After hours,
+  Headspace, and Off duty. They submit actual requests to the existing recommendation service.
+- Artist and decade actions start contextual requests. Queue explanations expand in place.
+- A sleep timer with 5/15/30/60-minute presets and a custom 1–120-minute duration uses a wall-clock deadline. Playback stays suspended after
+  expiration until the listener explicitly plays again. Changing listeners cancels the timer.
+- Onboarding has three optional steps and keeps choices when moving back or skipping ahead.
 
-Every action has an appropriate response: pressed and selected states, an inline status,
-a loading indicator, or a notification. Motion explains a change; it should not compete
-with the music. Sleeves enter gently, a like has a brief pulse, and source selection is immediate.
-Honor `prefers-reduced-motion` everywhere. Decorative equalizers follow catalog tempo;
-they do not claim to visualize the actual audio waveform.
+Real album artwork always takes precedence; missing art gets a printed record sleeve.
+The record rotates only during playback. Decorative equalizer bars use catalog tempo;
+they do not represent a measured audio waveform. Respect reduced motion throughout.
 
-Use native controls, meaningful accessible names, visible focus, and at least 44px touch
-controls for the main transport. Native dialogs trap focus, close with Escape, and restore
-the trigger. Global music shortcuts preserve native text and button keyboard behavior.
+## Interaction standards
 
-## Voice
+Use native controls, meaningful names, visible focus, and usable touch targets. Dialogs trap
+focus, close with Escape, and restore their trigger. Music shortcuts must not intercept typing,
+native button activation, source navigation, or expanded dialog interactions. Every meaningful
+action needs a selected state, an inline acknowledgment, or a concise notification.
 
-Keep the interface in English. Write like a considerate host: short, specific, and useful.
-“Press play. Settle in.” is welcome; claims about magic or intelligence are unnecessary.
-Label 30-second previews and full-song sources accurately. Empty and failed states should
-always suggest a useful next action.
+Label previews and full-song sources accurately. Keep copy specific and brief. Original API
+behavior, recommendation logic, account handling, and playback providers remain the source
+of truth. Stored artist, year, and recommendation text should never be embellished with
+invented facts.
 
-## Styles
+## Files
 
-- `src/styles.css`: tokens, primitives, page composition, shared accessibility and motion.
-- `src/player.css`: artwork, playback sources, transport, and feedback.
-- `src/listening-panels.css`: request composer and upcoming track list.
-- `src/navigation.css`: header, listener menu, history, dialogs, and notifications.
-- `src/onboarding.css`: first-session preferences, song search, and connection splash.
+- `src/styles.css`: shared tokens, primitives, accessibility, motion.
+- `src/studio.css`: shell, focus view, scenes, tabs, timer popover.
+- `src/player.css`: cover, vinyl, source controls, permanent transport.
+- `src/listening-panels.css`: queue explanations and requests.
+- `src/navigation.css`: navigation, account, history, dialogs, notifications.
+- `src/onboarding.css`: first-session setup and connection splash.

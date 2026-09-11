@@ -4,6 +4,9 @@ import { describeError } from './api'
 import { Chat, type PlanStatus } from './components/Chat'
 import { Header } from './components/Header'
 import { History } from './components/History'
+import { ListeningScenes } from './components/ListeningScenes'
+import { SleepTimer } from './components/SleepTimer'
+import { useSleepTimer } from './hooks/useSleepTimer'
 import { RefreshIcon } from './components/Icons'
 import { OfflineBanner } from './components/OfflineBanner'
 import { Onboarding } from './components/Onboarding'
@@ -24,7 +27,14 @@ import { useVolume } from './hooks/useVolume'
 import { useYouTubePlayer } from './hooks/useYouTubePlayer'
 import { APP_NAME } from './lib/constants'
 import { detectCountry } from './lib/locale'
-import { mediaKindFor, playerFor, sourceFor, type Media, type PlaybackMode, type PlayerControls } from './lib/playback'
+import {
+  mediaKindFor,
+  playerFor,
+  sourceFor,
+  type Media,
+  type PlaybackMode,
+  type PlayerControls,
+} from './lib/playback'
 import { toast } from './lib/toast'
 import { volumeStore } from './lib/volume'
 import type { CommandResponse, ControlAction, OnboardingRequest, Profile } from './types'
@@ -52,6 +62,9 @@ export default function App() {
   const [healthAttempt, setHealthAttempt] = useState(0)
   const [healthResult, setHealthResult] = useState<HealthResult | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [focusMode, setFocusMode] = useState(false)
+  const [sleepSuspension, setSleepSuspension] = useState<string | null>(null)
+  const [sideTab, setSideTab] = useState<'queue' | 'requests'>('queue')
   const [savingOnboarding, setSavingOnboarding] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [commandBudget, setCommandBudget] = useState<CommandBudget | null>(null)
@@ -95,10 +108,16 @@ export default function App() {
   } = useProfile(health === 'ok')
 
   // Sign in with Google: the account profile replaces whatever profile was in use.
-  const auth = useAuth({ enabled: health === 'ok', currentProfileId: profile?.id ?? null, onAccount: setProfile })
+  const auth = useAuth({
+    enabled: health === 'ok',
+    currentProfileId: profile?.id ?? null,
+    onAccount: setProfile,
+  })
 
   const activeProfile = profile && profile.onboarding ? profile : null
   const activeProfileId = activeProfile?.id ?? null
+  const sleepPaused = activeProfileId !== null && sleepSuspension === activeProfileId
+  if (sleepSuspension !== null && sleepSuspension !== activeProfileId) setSleepSuspension(null)
 
   const { config: musicConfig, loaded: musicConfigLoaded } = useMusicConfig(health === 'ok')
 
@@ -148,10 +167,18 @@ export default function App() {
     void queueRef.current?.reportUnplayable()
   }, [])
 
-  const apple = useAppleMusicPlayer({ onEnded: handleEnded, onError: handleMediaError, onStalled: handleStalled })
+  const apple = useAppleMusicPlayer({
+    onEnded: handleEnded,
+    onError: handleMediaError,
+    onStalled: handleStalled,
+  })
   const appleConnected = apple.status === 'connected'
 
-  const { requested: requestedMode, mode, setMode } = usePlaybackMode(musicConfig, musicConfigLoaded, appleConnected)
+  const {
+    requested: requestedMode,
+    mode,
+    setMode,
+  } = usePlaybackMode(musicConfig, musicConfigLoaded, appleConnected)
 
   // Which player carries the sound is decided per item (Apple Music needs the storefront id),
   // and feedback reports that player as its `source`.
@@ -169,7 +196,11 @@ export default function App() {
 
   // The first queue waits for the sound-source answer, so a remembered mode starts in its own source.
   const queueProfileId = musicConfigLoaded ? activeProfileId : null
-  const queue = useQueue(queueProfileId, { mediaKind: mediaKindFor(mode), country: COUNTRY, sourceFor: sourceForMedia })
+  const queue = useQueue(queueProfileId, {
+    mediaKind: mediaKindFor(mode),
+    country: COUNTRY,
+    sourceFor: sourceForMedia,
+  })
   useEffect(() => {
     queueRef.current = queue
   })
@@ -197,6 +228,37 @@ export default function App() {
   const { play: activePlay, pause: activePause, toggle: activeToggle } = active
   const { state: activeState, currentTime: activeTime, duration: activeDuration } = active
   const { volume, muted } = useVolume()
+  const handedOffRef = useRef<{ media: Media; kind: typeof activePlayerKind } | null>(null)
+  const sleepTimer = useSleepTimer(() => {
+    setSleepSuspension(activeProfileId)
+    activePause()
+    toast.info('Sleep timer ended. Rest easy.')
+  }, activeProfileId)
+  const playFromUser = useCallback(() => {
+    setSleepSuspension(null)
+    // Resume a loaded track in place. A new pending item is handed off by the effect below.
+    if (handedOffRef.current?.media === media && handedOffRef.current.kind === activePlayerKind) activePlay()
+  }, [media, activePlayerKind, activePlay])
+  const toggleFromUser = useCallback(() => {
+    if (sleepPaused) playFromUser()
+    else activeToggle()
+  }, [sleepPaused, playFromUser, activeToggle])
+  // Also catch a provider that finishes an asynchronous load after the timer expires.
+  useEffect(() => {
+    if (sleepPaused && (activeState === 'playing' || activeState === 'buffering')) activePause()
+  }, [sleepPaused, activeState, activePause])
+  useEffect(() => {
+    if (activeProfileId) window.scrollTo({ top: 0, behavior: 'instant' })
+  }, [activeProfileId])
+  useEffect(() => {
+    if (!focusMode) return
+    const exitFocus = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented && !document.querySelector('dialog[open]'))
+        setFocusMode(false)
+    }
+    window.addEventListener('keydown', exitFocus)
+    return () => window.removeEventListener('keydown', exitFocus)
+  }, [focusMode])
 
   useEffect(() => {
     progressRef.current = activeDuration > 0 ? activeTime / activeDuration : undefined
@@ -220,23 +282,30 @@ export default function App() {
     if (activePlayerKind !== 'audio' || !media) stopClip()
     if (activePlayerKind !== 'youtube' || !media) stopVideo()
     if (activePlayerKind !== 'apple' || !media) stopSong()
-    if (!media) return
+    if (!media) {
+      handedOffRef.current = null
+      return
+    }
+    if (sleepPaused) return
+    if (handedOffRef.current?.media === media && handedOffRef.current.kind === activePlayerKind) return
+    handedOffRef.current = { media, kind: activePlayerKind }
     if (activePlayerKind === 'youtube') {
       if (media.kind === 'video') loadVideo(media.video.video_id)
     } else if (activePlayerKind === 'apple') {
-      if (media.kind === 'preview' && media.preview.apple_track_id !== null) loadSong(media.preview.apple_track_id)
+      if (media.kind === 'preview' && media.preview.apple_track_id !== null)
+        loadSong(media.preview.apple_track_id)
     } else if (media.kind === 'preview') {
       loadClip(media.preview.preview_url)
     }
-  }, [media, activePlayerKind, loadClip, stopClip, loadVideo, stopVideo, loadSong, stopSong])
+  }, [media, activePlayerKind, sleepPaused, loadClip, stopClip, loadVideo, stopVideo, loadSong, stopSong])
 
   // Log a play once the active player actually starts. A video that plays also clears the run of
   // refusals: whatever the embed disliked, it was not this browser.
   useEffect(() => {
-    if (activeState !== 'playing') return
+    if (activeState !== 'playing' || sleepPaused) return
     refusedRef.current = { track: '', songs: 0 }
     onPlaybackStarted()
-  }, [activeState, onPlaybackStarted])
+  }, [activeState, sleepPaused, onPlaybackStarted])
 
   // A listener who chose Apple Music last time: reconnect quietly, fall back to previews if that fails.
   const { connect: connectApple, status: appleStatus } = apple
@@ -246,7 +315,15 @@ export default function App() {
     void connectApple().then((ok) => {
       if (!ok) setMode('preview')
     })
-  }, [activeProfileId, musicConfigLoaded, musicConfig.apple_music, requestedMode, appleStatus, connectApple, setMode])
+  }, [
+    activeProfileId,
+    musicConfigLoaded,
+    musicConfig.apple_music,
+    requestedMode,
+    appleStatus,
+    connectApple,
+    setMode,
+  ])
 
   const handleConnectApple = useCallback(() => {
     void connectApple().then((ok) => {
@@ -264,7 +341,11 @@ export default function App() {
       const artwork: MediaImage[] = []
       if (artworkUrl) artwork.push({ src: artworkUrl, sizes: '600x600', type: 'image/jpeg' })
       else if (videoId) {
-        artwork.push({ src: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`, sizes: '480x360', type: 'image/jpeg' })
+        artwork.push({
+          src: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+          sizes: '480x360',
+          type: 'image/jpeg',
+        })
       }
       session.metadata = new MediaMetadata({
         title: nowPlaying.track.name,
@@ -275,7 +356,8 @@ export default function App() {
     } else {
       session.metadata = null
     }
-    session.playbackState = activeState === 'playing' ? 'playing' : activeState === 'paused' ? 'paused' : 'none'
+    session.playbackState =
+      activeState === 'playing' ? 'playing' : activeState === 'paused' ? 'paused' : 'none'
     const bind = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
       try {
         session.setActionHandler(action, handler)
@@ -283,7 +365,7 @@ export default function App() {
         // Action not supported by this browser.
       }
     }
-    bind('play', () => activePlay())
+    bind('play', () => playFromUser())
     bind('pause', () => activePause())
     bind('nexttrack', () => skip())
     return () => {
@@ -291,7 +373,7 @@ export default function App() {
       bind('pause', null)
       bind('nexttrack', null)
     }
-  }, [nowPlaying, artworkUrl, videoId, activeState, activePlay, activePause, skip])
+  }, [nowPlaying, artworkUrl, videoId, activeState, playFromUser, activePause, skip])
 
   const runControl = useCallback(
     (action: ControlAction | null) => {
@@ -300,7 +382,7 @@ export default function App() {
           activePause()
           break
         case 'resume':
-          activePlay()
+          playFromUser()
           break
         case 'skip':
           skip()
@@ -327,7 +409,7 @@ export default function App() {
           break
       }
     },
-    [activePause, activePlay, skip, like, dislikeWithShake],
+    [activePause, playFromUser, skip, like, dislikeWithShake],
   )
 
   const handleCommand = useCallback(
@@ -388,10 +470,27 @@ export default function App() {
     void refresh()
   }, [refresh])
   const closeHistory = useCallback(() => setHistoryOpen(false), [])
-  const focusChat = useCallback(() => chatInputRef.current?.focus(), [])
+  const focusChat = useCallback(() => {
+    setFocusMode(false)
+    setSideTab('requests')
+    window.requestAnimationFrame(() => chatInputRef.current?.focus())
+  }, [])
+  const requestMusic = (message: string) => {
+    setFocusMode(false)
+    setSideTab('requests')
+    void chat.send(message)
+    window.requestAnimationFrame(() => {
+      if (window.matchMedia('(max-width: 780px)').matches) {
+        document.getElementById('studio-panel-requests')?.scrollIntoView({
+          block: 'nearest',
+          behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+        })
+      }
+    })
+  }
 
   useKeyboardShortcuts(
-    { togglePlay: activeToggle, next: skip, like, dislike: dislikeWithShake, focusChat },
+    { togglePlay: toggleFromUser, next: skip, like, dislike: dislikeWithShake, focusChat },
     activeProfile !== null && !historyOpen,
   )
 
@@ -403,7 +502,8 @@ export default function App() {
   const plan = activeProfile?.plan ?? null
   let planStatus: PlanStatus | null = null
   if (activeProfile && plan) {
-    const fromCommand = commandBudget && commandBudget.profile === activeProfile ? commandBudget.remaining : null
+    const fromCommand =
+      commandBudget && commandBudget.profile === activeProfile ? commandBudget.remaining : null
     planStatus = {
       name: plan.name,
       limit: plan.llm_limit_per_day,
@@ -431,69 +531,171 @@ export default function App() {
           onCredential={(credential) => void auth.signIn(credential)}
           onSignOut={auth.signOut}
         />
-        <main className="room" id="main-content" tabIndex={-1}>
-          <div className="room__intro">
+        <main className="studio-main" id="main-content" tabIndex={-1}>
+          <div className="studio-topbar">
             <div>
-              <p className="room__eyebrow">HANDPICKED BY YOUR TASTE</p>
-              <h1 className="room__title">Stay for the <em>next song.</em></h1>
+              <p className="studio-eyebrow">YOUR OWN LITTLE FREQUENCY</p>
+              <h1>
+                {focusMode ? 'Just you & the music.' : 'In good company.'}
+                <span className="studio-title-dot">●</span>
+              </h1>
             </div>
-            <p className="room__description">A station that gets to know you.<br />Make a request. See where it takes you.</p>
+            <div className="studio-tools">
+              <SleepTimer
+                active={sleepTimer.active}
+                remaining={sleepTimer.remaining}
+                onStart={(minutes) => {
+                  sleepTimer.start(minutes)
+                  toast.info(`Music will pause in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`)
+                }}
+                onCancel={sleepTimer.cancel}
+              />
+              <button
+                type="button"
+                className="studio-action"
+                aria-pressed={focusMode}
+                onClick={() => setFocusMode(!focusMode)}
+                title={focusMode ? 'Exit focus view (Esc)' : 'Focus view'}
+              >
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  aria-hidden="true"
+                >
+                  <path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5" />
+                </svg>
+                <span>{focusMode ? 'Back to the room' : 'Focus view'}</span>
+              </button>
+            </div>
           </div>
-          <div className="layout">
-          <div className="layout__main">
-            <Player
-              containerRef={youtube.containerRef}
-              item={nowPlaying}
-              media={media}
-              mode={mode}
-              playerKind={activePlayerKind}
-              sources={{ youtube: musicConfigLoaded && musicConfig.youtube, apple: appleConnected }}
-              appleConfigured={musicConfigLoaded && musicConfig.apple_music}
-              appleStatus={apple.status}
-              affiliateToken={musicConfig.affiliate_token}
-              queueLoaded={queueLoaded}
-              queueLoading={queueLoading}
-              playerError={youtube.loadError}
-              state={activeState}
-              blocked={active.blocked}
-              autoMuted={activePlayerKind === 'youtube' && youtube.autoMuted}
-              currentTime={activeTime}
-              duration={activeDuration}
-              volume={volume}
-              muted={muted}
-              liked={queue.likedCurrent}
-              chatBusy={chat.busy}
-              dislikeTick={dislikeTick}
-              onModeChange={setMode}
-              onConnectApple={handleConnectApple}
-              onTogglePlay={activeToggle}
-              onPlay={activePlay}
-              onNext={skip}
-              onLike={like}
-              onDislike={dislikeWithShake}
-              onSeek={active.seekTo}
-              onVolume={volumeStore.set}
-              onToggleMute={volumeStore.toggleMute}
-              onRefill={() => void reload()}
-            />
-            <Chat
-              messages={chat.messages}
-              busy={chat.busy}
-              inputRef={chatInputRef}
-              plan={planStatus}
-              onSend={(text) => void chat.send(text)}
-            />
-          </div>
-          <QueuePanel
-            items={queue.upcoming}
-            loading={queueLoading}
-            coldStart={queue.meta?.cold_start ?? false}
-            onJump={jumpToItem}
-          />
+          <div className="studio-layout">
+            <div className="studio-listen">
+              <Player
+                containerRef={youtube.containerRef}
+                item={nowPlaying}
+                media={media}
+                mode={mode}
+                playerKind={activePlayerKind}
+                sources={{ youtube: musicConfigLoaded && musicConfig.youtube, apple: appleConnected }}
+                appleConfigured={musicConfigLoaded && musicConfig.apple_music}
+                appleStatus={apple.status}
+                affiliateToken={musicConfig.affiliate_token}
+                queueLoaded={queueLoaded}
+                queueLoading={queueLoading}
+                playerError={youtube.loadError}
+                state={activeState}
+                blocked={active.blocked}
+                autoMuted={activePlayerKind === 'youtube' && youtube.autoMuted}
+                currentTime={activeTime}
+                duration={activeDuration}
+                volume={volume}
+                muted={muted}
+                liked={queue.likedCurrent}
+                chatBusy={chat.busy}
+                dislikeTick={dislikeTick}
+                onModeChange={setMode}
+                onConnectApple={handleConnectApple}
+                onTogglePlay={toggleFromUser}
+                onPlay={playFromUser}
+                onNext={skip}
+                onLike={like}
+                onDislike={dislikeWithShake}
+                onSeek={active.seekTo}
+                onVolume={volumeStore.set}
+                onToggleMute={volumeStore.toggleMute}
+                onRefill={() => void reload()}
+                onRequest={requestMusic}
+              />
+              <ListeningScenes busy={chat.busy} onSelect={requestMusic} />
+              <p className="studio-colophon">
+                <span>FOLLOW YOUR EARS.</span>
+                <span>Curiosity sounds good on you.</span>
+              </p>
+            </div>
+            <aside className="studio-side" aria-label="Your queue and requests">
+              <div
+                className="studio-tabs"
+                role="tablist"
+                aria-label="Listening tools"
+                onKeyDown={(event) => {
+                  if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {
+                    event.preventDefault()
+                    const next =
+                      event.key === 'Home'
+                        ? 'queue'
+                        : event.key === 'End'
+                          ? 'requests'
+                          : sideTab === 'queue'
+                            ? 'requests'
+                            : 'queue'
+                    setSideTab(next)
+                    document.getElementById(`studio-tab-${next}`)?.focus()
+                  }
+                }}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  id="studio-tab-queue"
+                  aria-controls="studio-panel-queue"
+                  aria-selected={sideTab === 'queue'}
+                  tabIndex={sideTab === 'queue' ? 0 : -1}
+                  onClick={() => setSideTab('queue')}
+                >
+                  Up next <span>{queue.upcoming.length}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  id="studio-tab-requests"
+                  aria-controls="studio-panel-requests"
+                  aria-selected={sideTab === 'requests'}
+                  tabIndex={sideTab === 'requests' ? 0 : -1}
+                  onClick={() => setSideTab('requests')}
+                >
+                  Requests {chat.busy && <i aria-label="Finding your music" />}
+                </button>
+              </div>
+              <div
+                role="tabpanel"
+                id="studio-panel-queue"
+                aria-labelledby="studio-tab-queue"
+                hidden={sideTab !== 'queue'}
+              >
+                <QueuePanel
+                  items={queue.upcoming}
+                  loading={queueLoading}
+                  coldStart={queue.meta?.cold_start ?? false}
+                  onJump={jumpToItem}
+                />
+                <button className="studio-ask" type="button" onClick={focusChat}>
+                  <span>Have something in mind?</span>Make a request <span aria-hidden="true">↗</span>
+                </button>
+              </div>
+              <div
+                role="tabpanel"
+                id="studio-panel-requests"
+                aria-labelledby="studio-tab-requests"
+                hidden={sideTab !== 'requests'}
+              >
+                <Chat
+                  messages={chat.messages}
+                  busy={chat.busy}
+                  inputRef={chatInputRef}
+                  plan={planStatus}
+                  onSend={(text) => void chat.send(text)}
+                />
+              </div>
+            </aside>
           </div>
         </main>
-        <footer className="room__footer"><span>CARACAL — GOOD LISTENING.</span><span>Made for your ears. Shaped by your taste.</span></footer>
-        {historyOpen && <History profileId={activeProfile.id} stats={activeProfile.stats} onClose={closeHistory} />}
+        {historyOpen && (
+          <History profileId={activeProfile.id} stats={activeProfile.stats} onClose={closeHistory} />
+        )}
       </>
     )
   } else if (profile) {
@@ -512,14 +714,22 @@ export default function App() {
       />
     )
   } else if (health === 'offline') {
-    content = <Splash title="A brief intermission." text="We’re having trouble connecting. Try again in a moment." />
+    content = (
+      <Splash title="A brief intermission." text="We’re having trouble connecting. Try again in a moment." />
+    )
   } else {
     content = <Splash title={APP_NAME} text="Tuning in…" busy />
   }
 
   return (
-    <div className="app">
-      {activeProfile && <a className="skip-link" href="#main-content">Skip to listening room</a>}
+    <div
+      className={`app${activeProfile ? ' studio-shell' : ''}${activeProfile && focusMode ? ' studio-shell--focus' : ''}`}
+    >
+      {activeProfile && (
+        <a className="skip-link" href="#main-content">
+          Skip to listening room
+        </a>
+      )}
       {showOfflineBanner && <OfflineBanner checking={health === 'checking'} onRetry={retryHealth} />}
       {content}
       <Toasts />
