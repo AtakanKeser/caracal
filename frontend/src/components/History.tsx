@@ -1,11 +1,9 @@
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as api from '../api'
 import { describeError } from '../api'
 import { formatRelative } from '../lib/format'
-import { toast } from '../lib/toast'
 import type { HistoryEntry, ProfileStats } from '../types'
-import { TailSpinner } from './Decor'
-import { CloseIcon, HeartIcon, ThumbsDownIcon } from './Icons'
+import { CloseIcon, HeartIcon, HistoryIcon, RefreshIcon, ThumbsDownIcon } from './Icons'
 
 interface HistoryProps {
   profileId: string
@@ -16,112 +14,119 @@ interface HistoryProps {
 function FeedbackMark({ feedback }: { feedback: HistoryEntry['feedback'] }) {
   switch (feedback) {
     case 'like':
-      return (
-        <span className="mark mark--like" title="Liked">
-          <HeartIcon size={16} filled />
-        </span>
-      )
+      return <span className="history-feedback history-feedback--like"><HeartIcon size={13} filled /><span>Liked</span></span>
     case 'dislike':
-      return (
-        <span className="mark mark--dislike" title="Disliked">
-          <ThumbsDownIcon size={16} />
-        </span>
-      )
+      return <span className="history-feedback"><ThumbsDownIcon size={13} /><span>Less like this</span></span>
     case 'skip':
-      return <span className="mark mark--muted">skipped</span>
+      return <span className="history-feedback">Skipped</span>
     case 'complete':
-      return <span className="mark mark--muted">played</span>
+      return <span className="history-feedback">Played</span>
     default:
-      return null
+      return <span className="history-feedback">Listened</span>
   }
 }
 
-/** Mounted only while open; fetches on mount. */
+/** The native dialog keeps background controls inert and restores focus on close. */
 export function History({ profileId, stats, onClose }: HistoryProps) {
-  const [entries, setEntries] = useState<HistoryEntry[] | null>(null)
-  const [failed, setFailed] = useState(false)
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const [result, setResult] = useState<{ profileId: string; attempt: number; entries: HistoryEntry[] | null; error: string | null } | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const [filter, setFilter] = useState<'all' | 'liked'>('all')
 
   useEffect(() => {
     let cancelled = false
-    api
-      .getHistory(profileId, 50)
-      .then((list) => {
-        if (!cancelled) setEntries(list)
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return
-        setFailed(true)
-        toast.error(describeError(err))
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [profileId])
+    api.getHistory(profileId, 50)
+      .then((entries) => { if (!cancelled) setResult({ profileId, attempt, entries, error: null }) })
+      .catch((err: unknown) => { if (!cancelled) setResult({ profileId, attempt, entries: null, error: describeError(err) }) })
+    return () => { cancelled = true }
+  }, [profileId, attempt])
 
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+    const dialog = dialogRef.current
+    if (!dialog) return
+    const trigger = document.activeElement
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    dialog.showModal()
+    return () => {
+      dialog.close()
+      document.body.style.overflow = previousOverflow
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus()
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [onClose])
+  }, [])
 
-  const loading = entries === null && !failed
+  const current = result?.profileId === profileId && result.attempt === attempt ? result : null
+  const entries = current?.entries ?? null
+  const error = current?.error ?? null
+  const loading = entries === null && error === null
+  const visibleEntries = entries?.filter((entry) => filter === 'all' || entry.feedback === 'like') ?? []
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className="modal card"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="history-title"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="modal__head">
+    <dialog
+      ref={dialogRef} className="listening-dialog listening-dialog--history" aria-labelledby="history-title" aria-describedby="history-description"
+      onCancel={(event) => { event.preventDefault(); onClose() }}
+      onClick={(event) => { if (event.target === event.currentTarget) onClose() }}
+      onKeyDown={(event) => event.stopPropagation()}
+    >
+      <div className="listening-dialog__surface">
+        <div className="listening-dialog__head">
           <div>
-            <h2 id="history-title" className="section-title">
-              History
-            </h2>
-            <p className="muted small">
-              {stats.plays} plays · {stats.likes} likes · {stats.dislikes} dislikes
-            </p>
+            <span className="navigation-eyebrow">Your record of discovery</span>
+            <h2 id="history-title">Listening history.</h2>
           </div>
-          <button type="button" className="btn btn--icon btn--ghost" onClick={onClose} aria-label="Close history">
-            <CloseIcon />
-          </button>
+          <button type="button" className="navigation-icon" onClick={onClose} aria-label="Close history" autoFocus><CloseIcon size={20} /></button>
         </div>
-
-        {loading ? (
-          <p className="muted loading-line">
-            <TailSpinner size={16} />
-            Loading…
-          </p>
-        ) : failed ? (
-          <p className="muted">Could not load your history.</p>
-        ) : entries && entries.length > 0 ? (
-          <ol className="history">
-            {entries.map((entry, index) => (
-              <li
-                key={`${entry.track.id}-${entry.played_at}-${index}`}
-                className="history__row"
-                style={{ '--i': Math.min(index, 12) } as CSSProperties}
-              >
-                <span className="history__body">
-                  <span className="history__name">{entry.track.name}</span>
-                  <span className="history__artist">
-                    {entry.track.primary_artist}
-                    {entry.track.year > 0 ? ` · ${entry.track.year}` : ''}
+        <p id="history-description" className="listening-dialog__description">The tracks that have passed through your room.</p>
+        <div className="history-stats" aria-label="All-time listening statistics">
+          <div><strong>{stats.plays.toLocaleString()}</strong><span>Plays</span></div>
+          <div><strong>{stats.likes.toLocaleString()}</strong><span>Likes</span></div>
+          <div><strong>{stats.dislikes.toLocaleString()}</strong><span>Dislikes</span></div>
+        </div>
+        <div className="history-toolbar">
+          <div className="history-filters" role="group" aria-label="Filter recent history">
+            <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>All tracks</button>
+            <button type="button" aria-pressed={filter === 'liked'} onClick={() => setFilter('liked')}><HeartIcon size={12} />Liked</button>
+          </div>
+          <span className="history-toolbar__caption">Last 50 plays</span>
+        </div>
+        <div className="history-content" aria-busy={loading}>
+          {loading ? (
+            <div className="history-loading" role="status" aria-label="Loading listening history">
+              {[0, 1, 2, 3].map((item) => <div key={item} className="history-loading__row" aria-hidden="true"><span /><div><span /><span /></div><span /></div>)}
+              <span className="navigation-sr-only">Loading your listening history…</span>
+            </div>
+          ) : error ? (
+            <div className="history-empty" role="alert">
+              <HistoryIcon size={30} />
+              <h3>Your history couldn’t be loaded.</h3>
+              <p>{error}</p>
+              <button type="button" className="navigation-button navigation-button--outlined" onClick={() => setAttempt((value) => value + 1)}><RefreshIcon size={14} />Try again</button>
+            </div>
+          ) : visibleEntries.length ? (
+            <ol className="listening-history">
+              {visibleEntries.map((entry, index) => (
+                <li key={`${entry.track.id}-${entry.played_at}-${index}`} className="listening-history__row">
+                  <span className="listening-history__number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+                  <span className="listening-history__body">
+                    <span className="listening-history__name">{entry.track.name}</span>
+                    <span className="listening-history__artist">{entry.track.primary_artist}{entry.track.year > 0 ? ` · ${entry.track.year}` : ''}</span>
                   </span>
-                </span>
-                <FeedbackMark feedback={entry.feedback} />
-                <span className="history__time">{formatRelative(entry.played_at)}</span>
-              </li>
-            ))}
-          </ol>
-        ) : (
-          <p className="muted">Nothing played yet.</p>
-        )}
+                  <FeedbackMark feedback={entry.feedback} />
+                  <time className="listening-history__time" dateTime={entry.played_at} title={new Date(entry.played_at).toLocaleString()}>{formatRelative(entry.played_at)}</time>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <div className="history-empty" role="status">
+              {filter === 'liked' ? <HeartIcon size={30} /> : <HistoryIcon size={30} />}
+              <h3>{filter === 'liked' ? 'A favorite is waiting to happen.' : 'Your first record is waiting.'}</h3>
+              <p>{filter === 'liked' ? 'Like a track while you listen. Favorites from your last 50 plays will appear here.' : 'Press play and follow your ears. Your listening history will collect here.'}</p>
+              {filter === 'liked' ? <button type="button" className="navigation-button navigation-button--outlined" onClick={() => setFilter('all')}>Show all tracks</button> : <button type="button" className="navigation-button navigation-button--outlined" onClick={onClose}>Back to the room</button>}
+            </div>
+          )}
+        </div>
+        <div className="history-footnote">Every listen helps the next selection.</div>
       </div>
-    </div>
+    </dialog>
   )
 }

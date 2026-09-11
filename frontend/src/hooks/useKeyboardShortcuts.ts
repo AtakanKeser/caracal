@@ -30,7 +30,13 @@ export function useKeyboardShortcuts(handlers: ShortcutHandlers, enabled: boolea
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return
-      if (isEditable(event.target)) return
+      if (event.repeat || isEditable(event.target)) return
+      // Native controls and dialogs keep their own keyboard behavior.
+      if (event.target instanceof HTMLElement) {
+        if (event.target.closest('[role=menu], dialog')) return
+        if (event.key === ' ' && event.target.closest('button, a, [role=radio]')) return
+      }
+      if (document.querySelector('dialog[open]')) return
 
       switch (event.key) {
         case ' ':

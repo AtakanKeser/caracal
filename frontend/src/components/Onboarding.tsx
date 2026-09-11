@@ -1,15 +1,15 @@
-import { useEffect, useState, type CSSProperties, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import * as api from '../api'
 import { describeError } from '../api'
 import { DECADES, MAX_SEED_TRACKS, MOODS } from '../lib/constants'
 import { toggleValue } from '../lib/format'
 import { toast } from '../lib/toast'
 import type { Family, OnboardingRequest, Track } from '../types'
-import { CaracalMascot } from './CaracalMascot'
+import { CaracalMark } from './CaracalMark'
 import { Chip } from './Chip'
-import { PawPrint, TailSpinner } from './Decor'
-import { RefreshIcon } from './Icons'
+import { RefreshIcon, SendIcon } from './Icons'
 import { SeedSearch } from './SeedSearch'
+import '../onboarding.css'
 
 interface OnboardingProps {
   submitting: boolean
@@ -19,13 +19,6 @@ interface OnboardingProps {
 interface FamiliesResult {
   attempt: number
   list: Family[] | null
-}
-
-/** Drifting "album card" shapes behind the hero; sizes and positions are set in CSS. */
-const HERO_CARDS = [1, 2, 3, 4, 5, 6] as const
-
-function stepStyle(index: number): CSSProperties {
-  return { '--i': index } as CSSProperties
 }
 
 export function Onboarding({ submitting, onSubmit }: OnboardingProps) {
@@ -57,6 +50,8 @@ export function Onboarding({ submitting, onSubmit }: OnboardingProps) {
   const families = familiesResult.list
   const familiesLoading = familiesResult.attempt !== familiesAttempt
   const familiesFailed = !familiesLoading && families === null
+  const selectedCount = selectedFamilies.length + selectedDecades.length + selectedMoods.length + seeds.length
+  const tasteGroups = [selectedFamilies.length, selectedDecades.length, selectedMoods.length, seeds.length]
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -73,159 +68,123 @@ export function Onboarding({ submitting, onSubmit }: OnboardingProps) {
   }
 
   return (
-    <form className="onboarding" onSubmit={submit}>
-      <header className="onboarding__hero hero">
-        <div className="hero__bg" aria-hidden="true">
-          {HERO_CARDS.map((n) => (
-            <span key={n} className={`hero__card hero__card--${n}`} />
-          ))}
+    <form className="onboarding taste-onboarding" onSubmit={submit} aria-busy={submitting}>
+      <header className="taste-intro">
+        <p className="taste-eyebrow"><span /> A place for your kind of music</p>
+        <h1 className="taste-title">Good music.<br /><em>Your kind.</em></h1>
+        <p className="taste-description">
+          Old favorites. New obsessions. A personal DJ that gets to know your taste, one song at a time.
+        </p>
+
+        <div className="taste-sleeve" aria-hidden="true">
+          <div className="taste-sleeve__top"><span>CARACAL RECORDS</span><span>SIDE A / 001</span></div>
+          <div className="taste-record">
+            <div className="taste-record__label"><CaracalMark size={28} /><span>MADE FOR<br />YOUR EARS.</span><i /></div>
+          </div>
+          <div className="taste-sleeve__bottom"><span>A good place<br />to get lost.</span><span>33⅓<br />RPM</span></div>
         </div>
-        <div className="hero__paws" aria-hidden="true" />
-        <div className="hero__copy">
-          <p className="hero__eyebrow">Your AI DJ</p>
-          <h1 className="hero__title">Meet Caracal</h1>
-          <p className="hero__sub muted">
-            The desert cat with the tufted ears — and a long memory for what you like. A few quick picks and it
-            starts spinning. Skip anything; it learns as you listen.
-          </p>
-        </div>
-        <div className="hero__mascot">
-          <CaracalMascot size={260} mood="idle" title="Caracal, the DJ" />
-        </div>
+        <div className="taste-intro__foot"><span>Human taste. Endless discovery.</span><span>↗</span></div>
       </header>
 
-      <section className="step" style={stepStyle(0)}>
-        <label className="step__title" htmlFor="onboarding-name">
-          <PawPrint size={13} className="step__paw" />
-          What should the DJ call you?
-        </label>
-        <input
-          id="onboarding-name"
-          type="text"
-          className="input"
-          placeholder="Your name (optional)"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          maxLength={60}
-          autoComplete="off"
-        />
-      </section>
-
-      <section className="step" style={stepStyle(1)}>
-        <div className="step__head">
-          <h2 className="step__title">
-            <PawPrint size={13} className="step__paw" />
-            Genres you like
-          </h2>
-          {selectedFamilies.length > 0 && <span className="muted small">{selectedFamilies.length} picked</span>}
+      <div className="taste-form">
+        <div className="taste-form__intro">
+          <div><p className="taste-eyebrow">YOUR FIRST SESSION</p><h2>Set the tone.</h2></div>
+          <span className="taste-optional">Everything is optional</span>
         </div>
-        {familiesLoading && families === null && (
-          <p className="muted small loading-line">
-            <TailSpinner size={16} />
-            Loading genres…
-          </p>
-        )}
-        {familiesFailed && (
-          <div className="step__error">
-            <span className="muted small">Could not load genres.</span>
-            <button
-              type="button"
-              className="btn btn--sm"
-              onClick={() => setFamiliesAttempt((n) => n + 1)}
-            >
-              <RefreshIcon />
-              Retry
-            </button>
+        <fieldset className="taste-fields" disabled={submitting}>
+          <legend className="taste-sr-only">Your music preferences</legend>
+          <div className="taste-name">
+            <label htmlFor="onboarding-name">First, what should we call you?</label>
+            <input
+              id="onboarding-name"
+              type="text"
+              className="taste-input"
+              placeholder="Your name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={60}
+              autoComplete="given-name"
+            />
           </div>
-        )}
-        {families && (
-          <div className="chips">
-            {families.map((family, index) => (
-              <Chip
-                key={family.name}
-                index={index}
-                selected={selectedFamilies.includes(family.name)}
-                onClick={() => setSelectedFamilies((prev) => toggleValue(prev, family.name))}
-                count={family.count}
-              >
-                {family.name}
-              </Chip>
-            ))}
+
+          <section className="taste-step" aria-labelledby="taste-genres-title">
+            <div className="taste-step__head">
+              <span className={`taste-step__number${selectedFamilies.length ? ' is-picked' : ''}`} aria-hidden="true">01</span>
+              <h3 id="taste-genres-title">What’s in your rotation?</h3>
+              <span className="taste-step__note">{selectedFamilies.length ? `${selectedFamilies.length} selected` : 'Pick your genres'}</span>
+            </div>
+            {familiesLoading && families === null && (
+              <div className="taste-loading" role="status"><span className="taste-spinner" />Finding your genres…</div>
+            )}
+            {familiesFailed && (
+              <div className="taste-error" role="status">
+                <span>Genres couldn’t load. You can still get started.</span>
+                <button type="button" className="taste-retry" onClick={() => setFamiliesAttempt((n) => n + 1)}><RefreshIcon /> Try again</button>
+              </div>
+            )}
+            {families && (
+              <div className="taste-chips">
+                {families.map((family) => (
+                  <Chip key={family.name} selected={selectedFamilies.includes(family.name)} onClick={() => setSelectedFamilies((prev) => toggleValue(prev, family.name))}>
+                    {family.name}
+                  </Chip>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="taste-step" aria-labelledby="taste-decades-title">
+            <div className="taste-step__head">
+              <span className={`taste-step__number${selectedDecades.length ? ' is-picked' : ''}`} aria-hidden="true">02</span>
+              <h3 id="taste-decades-title">Pick an era. Or a few.</h3>
+              <span className="taste-step__note">{selectedDecades.length ? `${selectedDecades.length} selected` : 'Any decade'}</span>
+            </div>
+            <div className="taste-chips taste-chips--decades">
+              {DECADES.map((decade) => (
+                <Chip key={decade} selected={selectedDecades.includes(decade)} onClick={() => setSelectedDecades((prev) => toggleValue(prev, decade))}>{decade}s</Chip>
+              ))}
+            </div>
+          </section>
+
+          <section className="taste-step" aria-labelledby="taste-moods-title">
+            <div className="taste-step__head">
+              <span className={`taste-step__number${selectedMoods.length ? ' is-picked' : ''}`} aria-hidden="true">03</span>
+              <h3 id="taste-moods-title">How’s it feeling?</h3>
+              <span className="taste-step__note">{selectedMoods.length ? `${selectedMoods.length} selected` : 'Follow your mood'}</span>
+            </div>
+            <div className="taste-chips">
+              {MOODS.map((mood) => (
+                <Chip key={mood} selected={selectedMoods.includes(mood)} onClick={() => setSelectedMoods((prev) => toggleValue(prev, mood))}>{mood}</Chip>
+              ))}
+            </div>
+          </section>
+
+          <section className="taste-step taste-step--songs" aria-labelledby="taste-songs-title">
+            <div className="taste-step__head">
+              <span className={`taste-step__number${seeds.length ? ' is-picked' : ''}`} aria-hidden="true">04</span>
+              <h3 id="taste-songs-title">The songs you come back to.</h3>
+              <span className="taste-step__note">{seeds.length} / {MAX_SEED_TRACKS}</span>
+            </div>
+            <SeedSearch
+              seeds={seeds}
+              max={MAX_SEED_TRACKS}
+              onAdd={(track) => setSeeds((prev) => (prev.length < MAX_SEED_TRACKS && !prev.some((seed) => seed.id === track.id) ? [...prev, track] : prev))}
+              onRemove={(id) => setSeeds((prev) => prev.filter((track) => track.id !== id))}
+            />
+          </section>
+        </fieldset>
+
+        <div className="taste-actions">
+          <div className="taste-readiness" role="status">
+            <span className="taste-readiness__bars" aria-hidden="true">{tasteGroups.map((count, i) => <i key={i} className={count ? 'is-picked' : ''} />)}</span>
+            <span>{selectedCount ? `${selectedCount} ${selectedCount === 1 ? 'pick' : 'picks'}. A good place to start.` : 'Feeling adventurous? Go in with a blank slate.'}</span>
           </div>
-        )}
-      </section>
-
-      <section className="step" style={stepStyle(2)}>
-        <div className="step__head">
-          <h2 className="step__title">
-            <PawPrint size={13} className="step__paw" />
-            Decades
-          </h2>
-          {selectedDecades.length > 0 && <span className="muted small">{selectedDecades.length} picked</span>}
+          <button type="submit" className="taste-submit" disabled={submitting}>
+            <span>{submitting ? 'Finding your first track…' : 'Find my first track'}</span>
+            {submitting ? <span className="taste-spinner" /> : <SendIcon size={22} />}
+          </button>
+          <p className="taste-actions__note">No perfect answers. Your DJ learns as you listen.</p>
         </div>
-        <div className="chips">
-          {DECADES.map((decade, index) => (
-            <Chip
-              key={decade}
-              index={index}
-              selected={selectedDecades.includes(decade)}
-              onClick={() => setSelectedDecades((prev) => toggleValue(prev, decade))}
-            >
-              {decade}s
-            </Chip>
-          ))}
-        </div>
-      </section>
-
-      <section className="step" style={stepStyle(3)}>
-        <div className="step__head">
-          <h2 className="step__title">
-            <PawPrint size={13} className="step__paw" />
-            Moods
-          </h2>
-          {selectedMoods.length > 0 && <span className="muted small">{selectedMoods.length} picked</span>}
-        </div>
-        <div className="chips">
-          {MOODS.map((mood, index) => (
-            <Chip
-              key={mood}
-              index={index}
-              selected={selectedMoods.includes(mood)}
-              onClick={() => setSelectedMoods((prev) => toggleValue(prev, mood))}
-            >
-              {mood}
-            </Chip>
-          ))}
-        </div>
-      </section>
-
-      <section className="step" style={stepStyle(4)}>
-        <div className="step__head">
-          <h2 className="step__title">
-            <PawPrint size={13} className="step__paw" />A few songs you love
-          </h2>
-          <span className="muted small">up to {MAX_SEED_TRACKS}</span>
-        </div>
-        <SeedSearch
-          seeds={seeds}
-          max={MAX_SEED_TRACKS}
-          onAdd={(track) => setSeeds((prev) => (prev.length < MAX_SEED_TRACKS ? [...prev, track] : prev))}
-          onRemove={(id) => setSeeds((prev) => prev.filter((track) => track.id !== id))}
-        />
-      </section>
-
-      <div className="onboarding__actions" style={stepStyle(5)}>
-        <button type="submit" className="btn btn--primary btn--lg" disabled={submitting}>
-          {submitting ? (
-            <>
-              <TailSpinner size={18} />
-              Setting up…
-            </>
-          ) : (
-            'Start listening'
-          )}
-        </button>
-        <p className="muted small">You can change all of this later by talking to the DJ.</p>
       </div>
     </form>
   )

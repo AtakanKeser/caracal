@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react'
 import type { ChatMessage } from '../hooks/useChat'
 import type { Plan } from '../types'
-import { PawDots, PawPrint } from './Decor'
 import { SendIcon } from './Icons'
+import '../listening-panels.css'
 
 /** What the plan line shows: the profile's plan with the budget from the latest command. */
 export interface PlanStatus {
@@ -19,7 +19,11 @@ interface ChatProps {
   onSend: (text: string) => void
 }
 
-const PLACEHOLDER = 'Tell the DJ what you want… e.g. sad 90s hip hop, play Bohemian Rhapsody, skip'
+const DIRECTIONS = [
+  { label: 'Late-night jazz', prompt: 'Play some mellow late-night jazz' },
+  { label: 'A little more soul', prompt: 'Play some warm, soulful music' },
+  { label: 'Pick up the pace', prompt: 'Play something more upbeat and energetic' },
+]
 
 function planLine(plan: PlanStatus): string | null {
   if (plan.limit === null) return null
@@ -32,7 +36,8 @@ function planLine(plan: PlanStatus): string | null {
 export function Chat({ messages, busy, inputRef, plan, onSend }: ChatProps) {
   const [text, setText] = useState('')
   const logRef = useRef<HTMLDivElement | null>(null)
-  const wasBusy = useRef(false)
+  const hintId = useId()
+  const headingId = useId()
 
   // Keep the newest message in view.
   useEffect(() => {
@@ -40,72 +45,95 @@ export function Chat({ messages, busy, inputRef, plan, onSend }: ChatProps) {
     if (log) log.scrollTop = log.scrollHeight
   }, [messages.length, busy])
 
-  // The input is disabled while waiting, which drops focus; hand it back afterwards.
-  useEffect(() => {
-    if (wasBusy.current && !busy) inputRef.current?.focus()
-    wasBusy.current = busy
-  }, [busy, inputRef])
+  const send = (message: string) => {
+    if (!message.trim() || busy) return
+    inputRef.current?.focus()
+    onSend(message.trim())
+    setText('')
+  }
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const message = text.trim()
-    if (!message || busy) return
-    onSend(message)
-    setText('')
+    send(text)
   }
 
   const budget = plan ? planLine(plan) : null
   const exhausted = plan !== null && plan.limit !== null && (plan.remaining ?? plan.limit) <= 0
+  const hasConversation = messages.some((message) => message.role === 'user')
 
   return (
-    <section className="card chat" aria-label="Talk to the DJ">
-      <div className="chat__log" ref={logRef} role="log" aria-live="polite">
+    <section className="chat request-panel" aria-labelledby={headingId}>
+      <div className="request-panel__heading">
+        <div>
+          <h2 id={headingId}>The request line</h2>
+          <p>A song, a feeling, a different direction.</p>
+        </div>
+        <span className="request-panel__shortcut" aria-hidden="true"><kbd>/</kbd> to jump in</span>
+      </div>
+
+      <div className="request-panel__log" ref={logRef} role="log" tabIndex={hasConversation ? 0 : undefined} aria-label="Your conversation with Caracal" aria-live="polite" aria-relevant="additions text">
         {messages.map((message) => (
-          <div key={message.id} className={`msg msg--${message.role}`}>
-            {message.text}
+          <div key={message.id} className={`request-message request-message--${message.role}`}>
+            <span className="request-message__speaker">
+              {message.role === 'user' ? 'You' : message.role === 'system' ? 'Note' : 'Caracal'}
+            </span>
+            <p>{message.text}</p>
           </div>
         ))}
+        {messages.length === 0 && !busy && (
+          <p className="request-panel__empty">What would sound good right now? Start with a favorite, or follow a feeling.</p>
+        )}
         {busy && (
-          <div className="msg msg--dj msg--thinking" aria-label="The DJ is thinking">
-            <PawDots />
-            <span>thinking</span>
+          <div className="request-message request-message--thinking">
+            <span className="request-message__speaker">Caracal</span>
+            <p><span className="request-equalizer" aria-hidden="true"><i /><i /><i /></span>Finding your next direction…</p>
           </div>
         )}
       </div>
 
-      <form className="chat__form" onSubmit={submit}>
+      {!hasConversation && (
+        <div className="request-panel__directions" aria-label="Suggested music requests">
+          {DIRECTIONS.map((direction) => (
+            <button key={direction.label} type="button" onClick={() => send(direction.prompt)} disabled={busy}>
+              {direction.label}<SendIcon size={13} />
+            </button>
+          ))}
+        </div>
+      )}
+
+      <form className={`request-panel__form${busy ? ' request-panel__form--busy' : ''}`} onSubmit={submit} aria-busy={busy}>
         <input
           ref={inputRef}
           type="text"
-          className="input chat__input"
-          placeholder={PLACEHOLDER}
+          className="request-panel__input"
+          placeholder="What are you in the mood for?"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          disabled={busy}
-          aria-label="Message the DJ"
+          readOnly={busy}
+          aria-label="Request a song or a mood"
+          aria-describedby={hintId}
           autoComplete="off"
           enterKeyHint="send"
         />
         <button
           type="submit"
-          className="btn btn--primary btn--icon"
+          className="request-panel__send"
           disabled={busy || text.trim().length === 0}
-          aria-label="Send"
-          title="Send"
+          aria-label={busy ? 'Request in progress' : 'Send request'}
+          title={busy ? 'Finding your next direction…' : 'Send request'}
         >
-          <SendIcon />
+          {busy ? <span className="request-panel__spinner" aria-hidden="true" /> : <SendIcon size={19} />}
         </button>
       </form>
 
-      <div className="chat__foot">
+      <div className="request-panel__foot">
         {budget && (
-          <p className={exhausted ? 'chat__plan chat__plan--spent' : 'chat__plan'} aria-live="polite">
-            <PawPrint size={12} className="chat__paw" />
+          <p className={exhausted ? 'request-panel__plan request-panel__plan--spent' : 'request-panel__plan'} aria-live="polite">
             {budget}
           </p>
         )}
-        <p className="chat__hint">
-          <kbd>Space</kbd> play/pause · <kbd>→</kbd> next · <kbd>L</kbd> like · <kbd>D</kbd> dislike · <kbd>/</kbd> chat
+        <p className="request-panel__hint" id={hintId}>
+          Try an artist, a decade, or just “skip”.
         </p>
       </div>
     </section>

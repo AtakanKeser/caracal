@@ -1,4 +1,3 @@
-import { API_BASE_URL } from '../api'
 import { RefreshIcon } from './Icons'
 
 interface OfflineBannerProps {
@@ -11,7 +10,7 @@ export function OfflineBanner({ checking, onRetry }: OfflineBannerProps) {
     <div className="banner" role="alert">
       <span className="banner__dot" aria-hidden="true" />
       <span className="banner__text">
-        Backend offline — could not reach <code>{API_BASE_URL}</code>
+        The connection dropped. Your listening room will be here when it returns.
       </span>
       <button type="button" className="btn btn--sm" onClick={onRetry} disabled={checking}>
         <RefreshIcon />

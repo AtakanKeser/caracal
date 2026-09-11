@@ -1,27 +1,25 @@
 import type { ReactNode } from 'react'
-import { CaracalMascot } from './CaracalMascot'
-import { TailSpinner } from './Decor'
+import { CaracalMark } from './CaracalMark'
+import '../onboarding.css'
 
 interface SplashProps {
   title: string
   text?: string
   action?: ReactNode
-  /** Something is loading: show the curled-tail spinner. */
   busy?: boolean
 }
 
 export function Splash({ title, text, action, busy = false }: SplashProps) {
   return (
-    <div className="splash">
-      <CaracalMascot size={168} mood={busy ? 'listening' : 'idle'} className="splash__mascot" />
-      <h1>{title}</h1>
-      {text && (
-        <p className="loading-line">
-          {busy && <TailSpinner size={18} />}
-          {text}
-        </p>
-      )}
-      {action}
+    <div className={`taste-splash${busy ? ' is-busy' : ''}`}>
+      <p className="taste-eyebrow">CARACAL / YOUR LISTENING ROOM</p>
+      <div className="taste-splash__record" aria-hidden="true"><div><CaracalMark size={36} /></div></div>
+      <div className="taste-splash__copy" role="status" aria-live="polite">
+        <h1>{title}</h1>
+        {text && <p>{text}</p>}
+      </div>
+      {action && <div className="taste-splash__action">{action}</div>}
+      {busy && <div className="taste-splash__loading" aria-hidden="true"><i /><i /><i /></div>}
     </div>
   )
 }

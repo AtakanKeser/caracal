@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import * as api from './api'
 import { describeError } from './api'
-import { Ambience } from './components/Ambience'
 import { Chat, type PlanStatus } from './components/Chat'
 import { Header } from './components/Header'
 import { History } from './components/History'
@@ -432,7 +431,15 @@ export default function App() {
           onCredential={(credential) => void auth.signIn(credential)}
           onSignOut={auth.signOut}
         />
-        <main className="layout">
+        <main className="room" id="main-content" tabIndex={-1}>
+          <div className="room__intro">
+            <div>
+              <p className="room__eyebrow">HANDPICKED BY YOUR TASTE</p>
+              <h1 className="room__title">Stay for the <em>next song.</em></h1>
+            </div>
+            <p className="room__description">A station that gets to know you.<br />Make a request. See where it takes you.</p>
+          </div>
+          <div className="layout">
           <div className="layout__main">
             <Player
               containerRef={youtube.containerRef}
@@ -483,7 +490,9 @@ export default function App() {
             coldStart={queue.meta?.cold_start ?? false}
             onJump={jumpToItem}
           />
+          </div>
         </main>
+        <footer className="room__footer"><span>CARACAL — GOOD LISTENING.</span><span>Made for your ears. Shaped by your taste.</span></footer>
         {historyOpen && <History profileId={activeProfile.id} stats={activeProfile.stats} onClose={closeHistory} />}
       </>
     )
@@ -503,14 +512,14 @@ export default function App() {
       />
     )
   } else if (health === 'offline') {
-    content = <Splash title="Waiting for the backend" text="Start the API, then hit retry above." />
+    content = <Splash title="A brief intermission." text="We’re having trouble connecting. Try again in a moment." />
   } else {
     content = <Splash title={APP_NAME} text="Tuning in…" busy />
   }
 
   return (
     <div className="app">
-      <Ambience />
+      {activeProfile && <a className="skip-link" href="#main-content">Skip to listening room</a>}
       {showOfflineBanner && <OfflineBanner checking={health === 'checking'} onRetry={retryHealth} />}
       {content}
       <Toasts />
