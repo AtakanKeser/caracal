@@ -22,8 +22,10 @@ The Caracal mark remains the original geometric desert cat. Its two colors follo
 - The transport stays visible while browsing the queue, writing requests, or exploring scenes.
 - Focus view gives the cover and current track the room. Escape returns to the application;
   `/` opens and focuses the request composer from either view.
-- Three original CSS sleeve illustrations are working listening directions: After hours,
+- Three original sleeve illustrations are working listening directions: After hours,
   Headspace, and Off duty. They submit actual requests to the existing recommendation service.
+  A caracal lives inside each sleeve's figure, in that sleeve's own inks: asleep on the top
+  record, perched on the arch, strolling across the sun.
 - Artist and decade actions start contextual requests. Queue explanations expand in place.
 - A sleep timer with 5/15/30/60-minute presets and a custom 1–120-minute duration uses a wall-clock deadline. Playback stays suspended after
   expiration until the listener explicitly plays again. Changing listeners cancels the timer.
