@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import secrets
 from datetime import timedelta
+from typing import NamedTuple
 
 import numpy as np
 from fastapi import APIRouter, HTTPException, Query
@@ -24,6 +25,7 @@ from caracal.schemas import (
     OnboardingIn,
     PlanOut,
     PlayIn,
+    PlayUpdate,
     ProfileCreate,
     ProfileOut,
     ProfileStats,
@@ -199,6 +201,13 @@ def text_scores_for(catalog: Catalog, profile: Profile) -> np.ndarray | None:
     return out
 
 
+class QueueLog(NamedTuple):
+    """The impressions one queue was logged as: the queue's own id, and a row id per slot, in order."""
+
+    queue_id: str
+    ids: list[int]
+
+
 def record_queue(
     session: Session,
     profile_id: str,
@@ -208,11 +217,16 @@ def record_queue(
     label: str | None,
     dropped: list[str] | None,
     catalog_size: int,
-) -> str:
+) -> QueueLog:
     """Log every slot of a queue as an impression (track id, score, reason, explore) and return the
-    queue id. What became of each impression is read back from feedback and plays later."""
+    queue id together with the row id of each slot.
+
+    The row ids go out with the queue and come back on whatever the listener does with it. Reading
+    the outcome back from (profile, track, day) instead, as everything had to until now, is guesswork:
+    of the 7,670 feedback rows on hand only 939 (12.2%) match exactly one impression in that window.
+    """
     queue_id = secrets.token_hex(8)
-    session.add_all(
+    rows = [
         Recommendation(
             profile_id=profile_id,
             queue_id=queue_id,
@@ -227,9 +241,32 @@ def record_queue(
             catalog_size=catalog_size,
         )
         for i, (track_id, score, reason, explore) in enumerate(entries)
+    ]
+    session.add_all(rows)
+    session.commit()  # the insert assigns the ids, and the queue is answered with them
+    return QueueLog(queue_id, [row.id for row in rows])
+
+
+def own_impression(session: Session, profile: Profile, track_id: str, recommendation_id: int | None) -> int | None:
+    """The impression id when it is this listener's own, otherwise None.
+
+    Checked rather than trusted, for two separate reasons. The column is a real foreign key, so a
+    dangling id fails the insert outright (SQLite raises FOREIGN KEY constraint failed) and would
+    cost the listener the like they just gave; and an id belonging to somebody else would file this
+    answer against a stranger's queue. The track is checked too: an impression is the offer of one
+    song, so a like on a different song is not that offer's outcome and filing it there would teach
+    the log a link that never happened. A page still open across "forget my taste" holds ids whose
+    rows are gone, which is ordinary rather than hostile — so the signal is kept and only the
+    provenance is dropped.
+    """
+    if recommendation_id is None:
+        return None
+    where = (
+        Recommendation.id == recommendation_id,
+        Recommendation.profile_id == profile.id,
+        Recommendation.track_id == track_id,
     )
-    session.commit()
-    return queue_id
+    return session.scalar(select(Recommendation.id).where(*where))
 
 
 def make_queue(
@@ -256,9 +293,10 @@ def make_queue(
         picked_rows=catalog.indices_for(profile.active_picks or []),
     )
     label = profile.active_label or seed_label(catalog, profile) or ("Your taste" if not tp.is_cold else "Getting to know you")
+    items = [QueueItemOut(track=TrackOut(**r.track.to_dict()), reason=r.reason, explore=r.explore) for r in result.items]
     queue_id = None
     if record:  # a queue built to be put aside is in front of nobody yet, so it is not an impression
-        queue_id = record_queue(
+        log = record_queue(
             session,
             profile.id,
             [(r.track.id, r.score, r.reason, r.explore) for r in result.items],
@@ -267,8 +305,11 @@ def make_queue(
             dropped=result.dropped,
             catalog_size=catalog.size,
         )
+        queue_id = log.queue_id
+        for item, rec_id in zip(items, log.ids, strict=True):
+            item.recommendation_id = rec_id
     return QueueOut(
-        items=[QueueItemOut(track=TrackOut(**r.track.to_dict()), reason=r.reason, explore=r.explore) for r in result.items],
+        items=items,
         queue_id=queue_id,
         label=label,
         filters=result.applied_filters,
@@ -344,7 +385,7 @@ def play_held(body: HeldPlayIn, profile: Profile = ProfileDep, session: Session 
     label = "Put aside for you"
     queue_id = None
     if items:
-        queue_id = record_queue(
+        log = record_queue(
             session,
             profile.id,
             [(it.track.id, None, it.reason, it.explore) for it in items],
@@ -353,6 +394,9 @@ def play_held(body: HeldPlayIn, profile: Profile = ProfileDep, session: Session 
             dropped=None,
             catalog_size=catalog.size,
         )
+        queue_id = log.queue_id
+        for item, rec_id in zip(items, log.ids, strict=True):
+            item.recommendation_id = rec_id
     session.commit()
     return QueueOut(
         items=items, queue_id=queue_id, label=label, filters=[], relaxed=False, dropped=[], pool_size=len(items), cold_start=False
@@ -404,7 +448,14 @@ def feedback(body: FeedbackIn, profile: Profile = ProfileDep, session: Session =
     if body.track_id not in catalog.id_to_idx:
         raise HTTPException(404, "track not found")
     session.add(
-        Feedback(profile_id=profile.id, track_id=body.track_id, kind=body.kind, progress=body.fraction(), source=body.source)
+        Feedback(
+            profile_id=profile.id,
+            track_id=body.track_id,
+            kind=body.kind,
+            progress=body.fraction(),
+            source=body.source,
+            recommendation_id=own_impression(session, profile, body.track_id, body.recommendation_id),
+        )
     )
     mark_active(profile)
     session.commit()
@@ -415,10 +466,35 @@ def feedback(body: FeedbackIn, profile: Profile = ProfileDep, session: Session =
 def play(body: PlayIn, profile: Profile = ProfileDep, session: Session = SessionDep, catalog: Catalog = CatalogDep):
     if body.track_id not in catalog.id_to_idx:
         raise HTTPException(404, "track not found")
-    session.add(Play(profile_id=profile.id, track_id=body.track_id, video_id=body.video_id))
+    row = Play(profile_id=profile.id, track_id=body.track_id, video_id=body.video_id, source=body.source)
+    session.add(row)
     mark_active(profile)
     session.commit()
-    return {"ok": True}
+    # the id goes back so the end of the song can be reported against this play and no other: 878
+    # (profile, track) pairs have been played more than once, and the pair alone cannot tell them apart
+    return {"ok": True, "play_id": row.id}
+
+
+@router.patch("/{profile_id}/plays/{play_id}")
+def update_play(play_id: int, body: PlayUpdate, profile: Profile = ProfileDep, session: Session = SessionDep):
+    """Record how much of a play was actually heard.
+
+    The play is looked up inside this listener's own history, so one profile cannot write on
+    another's. The listened time only ever grows: the client reports on the way out of a song and
+    again if the tab is closed first, and those can arrive in either order — keeping the larger makes
+    a repeated report harmless instead of letting a late, smaller one erase what was heard.
+    """
+    row = session.scalar(select(Play).where(Play.id == play_id, Play.profile_id == profile.id))
+    if row is None:
+        raise HTTPException(404, "play not found")
+    row.listened_ms = max(row.listened_ms or 0, body.listened_ms)
+    if body.duration_ms is not None:
+        row.duration_ms = body.duration_ms
+    if body.source is not None:
+        row.source = body.source
+    mark_active(profile)
+    session.commit()
+    return {"ok": True, "listened_ms": row.listened_ms}
 
 
 @router.get("/{profile_id}/history", response_model=list[HistoryItem])

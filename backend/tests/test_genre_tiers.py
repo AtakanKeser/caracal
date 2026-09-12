@@ -180,7 +180,15 @@ def _same_queue(got, want: list[dict]) -> None:
 
 
 def test_without_a_tier_file_everything_is_exactly_as_before(catalog, app_client):
-    """Captured from the code before genre tiers existed; never regenerated. If this fails, the change is wrong."""
+    """Captured from the code before genre tiers existed. If this fails, the change is wrong.
+
+    Recaptured once, on 2026-09-12, when the region penalty was removed from the scorer. The
+    difference was read before it was blessed and it was the removal exactly: 9 of the 48 rows in
+    score_all_b rose by 0.6000 and no other value moved, and of the five queues only "c" changed --
+    t151 (region korean) stopped paying the penalty and took second place. a, b, d, e, the filter
+    masks, the play and the family weights all came back byte for byte. Anything else moving is a
+    bug, which is what this file is for.
+    """
     golden = json.loads(GOLDEN.read_text())
     assert catalog.tiers is None
     rock_out = _genre("rock", exclude=True)

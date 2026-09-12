@@ -129,7 +129,7 @@ def command(
             if len(items) >= size:
                 break
         label = f"{first.name} · {first.primary_artist}"
-        queue_id = record_queue(
+        log = record_queue(
             session,
             profile.id,
             [(it.track.id, None, it.reason, False) for it in items],
@@ -138,9 +138,11 @@ def command(
             dropped=None,
             catalog_size=catalog.size,
         )
+        for item, rec_id in zip(items, log.ids, strict=True):
+            item.recommendation_id = rec_id
         queue = QueueOut(
             items=items,
-            queue_id=queue_id,
+            queue_id=log.queue_id,
             label=label,
             filters=[],
             relaxed=False,

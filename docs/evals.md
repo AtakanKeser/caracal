@@ -837,3 +837,107 @@ gap is about $5.24 at batch price; tuning and testing v3 cost $0.16.
 `uv run --directory backend python scripts/metrics.py --days 14`: impressions from the
 `recommendations` table joined to feedback and plays. No baseline yet: the impression log started on
 2026-09-09 and there are no listeners; the first numbers arrive with the first real sessions.
+
+## Predicting the next song, baseline 2026-09-12
+
+Nothing in the suite measured the sentence this product is sold on — that the DJ comes to know a
+listener and keeps being right. The ask suite measures whether a request is understood, eval_judge
+whether the first five songs suit, eval_spaces whether a space groups genres. None of them asks what
+the listener did next.
+
+`uv run --directory backend python scripts/eval_next_item.py` replays the log. For every play, the
+listener is rebuilt from *only* the events stamped before that moment — a scratch in-memory database
+holding that prefix, then the real `build_profile` and the real `score_all`, with the clip space
+loaded so W_HEARD is alive exactly as in production. The song they actually started next is the
+answer sheet. Three columns: chance, global popularity, and today's scorer.
+
+1,392 predictions from 34 listeners (warmup 3 plays, at most 120 per listener spread evenly over
+their history, which pulls the biggest listener down from 75.7 % of the plays to 8.6 % of the
+predictions). recall@10 is taken in a pool of 1,000 songs drawn from the 282,864 rows with a
+measured popularity, because that is where recommendations come from; recall@100 and MRR are over all
+2,192,339 rows.
+
+| first-time songs (n=1,215, 34 listeners) | recall@10 in pool | 95% CI | recall@100 | MRR | median rank |
+|---|---|---|---|---|---|
+| chance | 0.007 | 0.002–0.012 | 0.0000 | 0.00001 | 1,062,948 |
+| global popularity | 0.093 | 0.057–0.131 | 0.0263 | 0.00391 | 34,340 |
+| **score_all** | **0.742** | 0.640–0.829 | 0.3193 | 0.03442 | 345 |
+
+Paired on the same predictions, score_all beats popularity by +0.649 recall@10 (95 % CI
++0.557…+0.719). The interval resamples whole listeners, never single predictions, because a
+listener's steps are nothing like independent of one another.
+
+**The pool decides the number, so it is stated with it.** Drawn uniformly from all 2,192,339 rows
+the same run reads 0.365 for popularity and 0.877 for score_all: 87.3 % of the catalog sits at
+popularity 0 and could never have been queued, so an easy field flatters anything that knows
+anything. `--pool-from catalog` reproduces the easy version.
+
+**And the loop is closed, which is the real limit here.** 6,257 of the 6,275 plays logged since the
+impression log opened (99.7 %) were of a song this same recommender had already put in front of that
+listener; for first-ever plays it is 2,129 of 2,147 (99.2 %). A listener can only play what was
+queued, and what was queued is what score_all ranked highest, so 0.742 is mostly the scorer agreeing
+with itself. Inside the replay, 963 of the 1,215 first-time predictions (79.3 %) were already shown;
+a further 241 happened before the impression log opened on 2026-09-09 14:31, where being shown is
+unknowable and is not counted either way.
+
+| the only open question in this log (n=11, 2 listeners) | recall@10 in pool |
+|---|---|
+| chance | 0.000 |
+| global popularity | 0.091 |
+| score_all | 0.091 |
+
+Eleven predictions from two listeners is nothing. **Until a slot shows something the scorer did not choose, this eval is a regression guard, not
+evidence that the DJ has learned anybody.** That is the cheapest next step: a held-out or random
+exposure slot, logged as such, would turn these eleven rows into a real measurement.
+
+Two more splits, both from the same run. Repeats are reported apart because 177 of the 1,392
+predictions (12.7 %) are a song that listener had already played, and a taste vector ranks those
+highly for reasons that are not discovery: score_all reads 0.486 there against popularity's 0.124.
+
+| first-time songs by region | n | listeners | chance | popularity | score_all |
+|---|---|---|---|---|---|
+| no region tag | 818 | 31 | 0.005 | 0.119 | 0.731 |
+| turkish | 336 | 27 | 0.009 | 0.042 | 0.753 |
+| latin | 35 | 3 | 0.029 | 0.000 | 0.971 |
+
+| first-time songs by decade | n | listeners | chance | popularity | score_all |
+|---|---|---|---|---|---|
+| 2010s | 298 | 26 | 0.003 | 0.094 | 0.862 |
+| 2020s | 256 | 22 | 0.008 | 0.293 | 0.734 |
+| 2000s | 187 | 22 | 0.011 | 0.016 | 0.791 |
+| 1980s | 171 | 11 | 0.006 | 0.018 | 0.567 |
+| 1990s | 161 | 18 | 0.006 | 0.019 | 0.776 |
+| 1970s | 84 | 11 | 0.012 | 0.000 | 0.738 |
+| 1960s | 29 | 5 | 0.000 | 0.000 | 0.655 |
+| year unknown | 23 | 6 | 0.000 | 0.043 | 0.261 |
+
+Turkish answers are not the weak spot — 0.753 against 0.731 for untagged songs, on 336 predictions
+from 27 of the 34 listeners. The two soft spots are the 1980s (0.567) and songs the catalog has no
+year for (0.261 on 23 predictions), where popularity is near useless too.
+
+## Does a sitting get better as it goes? 2026-09-12
+
+The cheapest honest test of "it learns you" that today's log can run: within one sitting, is the
+second half skipped less than the first? `uv run --directory backend python
+scripts/eval_session_half.py`. A sitting is what the app already calls a visit — consecutive plays
+less than VISIT_GAP (45 minutes) apart, the constant imported from `routers/profiles.py` rather than
+copied. Skips live in `feedback` and the shipped `plays` table carries no outcome, so each play takes
+the verdict on that same song within 20 minutes of its start: 6,268 of the 6,800 plays (92.2 %).
+
+38 sittings reach 6 judged plays, from 28 listeners.
+
+| how the halves are counted | first half | second half | change |
+|---|---|---|---|
+| pooled over every judged play (3,105 / 3,126) | 0.049 | 0.109 | +0.060 |
+| pooled without the largest sitting (649 / 670) | 0.173 | 0.204 | +0.032 |
+| every sitting counted once (n=38) | 0.341 | 0.339 | **−0.002** |
+
+**No effect.** 11 sittings were skipped less in their second half, 11 more, 16 not at all; the sign
+test over the 22 that moved gives p = 1.000, and the mean delta is −0.0016 (median 0.000, 95 % CI
+over listeners −0.109…+0.098). The claim is unsupported in either direction.
+
+The two pooled rows are there to be distrusted, not quoted: one sitting holds 4,912 of the 6,231
+judged plays, 78.8 % of them, so the pooled +0.060 is a single listener's evening wearing everyone
+else's name — that sitting alone went 0.016 → 0.083. This is also why both scripts resample whole
+listeners for every interval they print. The whole test rests on 510 skips against 5,637
+completions, 79 likes and 42 dislikes.

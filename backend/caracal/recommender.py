@@ -3,10 +3,13 @@
 A listener's taste is a unit vector in the catalog's audio-feature space built from
 explicit signals (likes, dislikes), implicit signals (skips weighted by how far they got,
 completions) and the onboarding answers. On top of the audio vector the profile carries
-genre-family affinity, region / language affinity (from the browser locale, onboarding
-picks and feedback), per-artist affinity and short-term artist fatigue. Every candidate
+genre-family affinity, region / language affinity (from the onboarding picks and what the
+listener actually plays), per-artist affinity and short-term artist fatigue. Every candidate
 track is scored with additive terms, then a short queue is picked greedily with artist
 diversity, near-duplicate suppression and, once the listener is known, one discovery slot.
+
+No term in this file pushes a language down. A region tag is a reason to lift music the
+listener asked for, never a reason to sink music they did not: see W_REGION_BONUS.
 """
 
 from __future__ import annotations
@@ -47,52 +50,10 @@ MOOD_TARGETS: dict[str, dict[str, float]] = {
     "angry": {"energy": 0.95, "valence": 0.2, "loudness": -4.0, "speechiness": 0.1},
 }
 
-# onboarding families that imply a language / region preference
+# Onboarding families that imply a language / region preference. Picking "turkish" out of a genre
+# list is the listener saying so in their own words, which is why it may lean the order at all; the
+# browser locale used to seed this too and no longer does (see build_profile).
 FAMILY_REGIONS: dict[str, list[str]] = {"turkish": ["turkish"], "latin": ["latin", "brazilian"]}
-# browser locale language -> region tags (see scripts/build_catalog.py REGION_PATTERNS)
-LOCALE_REGIONS: dict[str, list[str]] = {
-    "tr": ["turkish"],
-    "es": ["latin"],
-    "pt": ["brazilian", "portuguese"],
-    "de": ["german"],
-    "fr": ["french"],
-    "it": ["italian"],
-    "ja": ["japanese"],
-    "ko": ["korean"],
-    "zh": ["chinese"],
-    "hi": ["indian"],
-    "ta": ["indian"],
-    "te": ["indian"],
-    "pa": ["indian"],
-    "bn": ["indian"],
-    "ar": ["arabic"],
-    "ru": ["russian"],
-    "uk": ["russian"],
-    "pl": ["polish"],
-    "nl": ["dutch"],
-    "sv": ["swedish"],
-    "no": ["norwegian"],
-    "nb": ["norwegian"],
-    "da": ["danish"],
-    "fi": ["finnish"],
-    "el": ["greek"],
-    "he": ["hebrew"],
-    "fa": ["persian"],
-    "id": ["indonesian"],
-    "ms": ["indonesian"],
-    "th": ["thai"],
-    "vi": ["vietnamese"],
-    "tl": ["filipino"],
-    "fil": ["filipino"],
-    "ro": ["romanian"],
-    "hu": ["hungarian"],
-    "cs": ["czech"],
-    "sk": ["czech"],
-    "sr": ["balkan"],
-    "hr": ["balkan"],
-    "bs": ["balkan"],
-    "bg": ["balkan"],
-}
 
 W_SIM, W_NEG, W_FAM, W_ERA, W_POP, W_RAND = 1.0, 0.6, 0.5, 0.25, 0.3, 0.15
 # How much the space taken from the songs themselves is worth beside the datasets' nine features.
@@ -102,7 +63,20 @@ W_SIM, W_NEG, W_FAM, W_ERA, W_POP, W_RAND = 1.0, 0.6, 0.5, 0.25, 0.3, 0.15
 # with both at this weight, chance 0.091. The curve is flat above 3 — 8 buys 0.218 — and a larger
 # weight only drowns out popularity, region and artist fatigue, so it stops here.
 W_HEARD = 3.0
-W_REGION_BONUS, W_REGION_PENALTY = 0.25, 0.6  # own language: gentle lift; foreign regional music: firm push-back
+# Own language: a gentle lift, and nothing at all in the other direction. 85.2 % of the catalog
+# (1,867,718 of 2,192,339 rows) carries no region tag and that untagged mass is the anglophone
+# mainstream, so a penalty on tagged rows could only ever be a penalty on *every language but
+# English* — English was not a language in the model, it was the free default. The penalty was 0.6,
+# more than the best card match is worth (text_weight 0.8), so one tag outweighed meaning.
+# Behaviour leads the lift: a region the listener only declared is worth W_REGION_DECLARED, and it
+# grows to W_REGION_BONUS as their own likes and completions back it (region_evidence). Even the
+# earned maximum, 0.25, stays under W_FAM (0.5) and the card match, so it orders songs the listener
+# would have been offered anyway instead of deciding which language they are allowed to hear.
+W_REGION_BONUS = 0.25
+# A declaration with no listening behind it sits under W_RAND's 0.15 of jitter: it breaks ties and
+# nothing more. Declaring is cheap and listening is not: of the 5,391 profiles carrying no locale at
+# all, exactly one ever played a song, while 36 of the 40 profiles that did play carry one.
+W_REGION_DECLARED = 0.1
 W_ARTIST, W_FATIGUE, W_COLD_OBSCURE = 0.45, 0.2, 0.5
 W_TEXT = 0.8  # how much a card matching the listener's words is worth next to audio similarity
 W_SOFT = 0.5  # a preference the listener did not ask for in so many words: a lean, not a rule
@@ -149,11 +123,13 @@ class TasteProfile:
     disliked_ids: set[str] = field(default_factory=set)
     recent_ids: list[str] = field(default_factory=list)
     signal_count: int = 0
-    # region / language preference: tag -> weight in (0, 1]; allow_all_regions skips the penalty
+    # region / language preference: tag -> weight in (0, 1]. Only ever a lift; nothing is pushed
+    # down, so a listener with no regions here hears every language on equal terms.
     regions: dict[str, float] = field(default_factory=dict)
-    allow_all_regions: bool = False
-    # how much real listening evidence backs each region (likes, completions, seed songs); the
-    # locale alone gives none, so a cold queue mixes in global music until the listener confirms
+    allow_all_regions: bool = False  # "world": no per-region share cap either (_region_caps)
+    # how much real listening evidence backs each region (likes, completions, seed songs); an
+    # onboarding pick alone gives none, so a cold queue mixes in global music until the listener
+    # confirms, and the lift stays at W_REGION_DECLARED until then
     region_evidence: dict[str, float] = field(default_factory=dict)
     # artist code -> affinity in [-1, 1]
     artist_affinity: dict[int, float] = field(default_factory=dict)
@@ -184,18 +160,11 @@ class QueueResult:
 # --------------------------------------------------------------------------- profile
 
 
-def _locale_regions(locale: str | None) -> list[str]:
-    if not locale:
-        return []
-    lang = locale.replace("_", "-").split("-")[0].lower()
-    return list(LOCALE_REGIONS.get(lang, []))
-
-
 NEW_REGION_THRESHOLD = 1.0  # one like, or four passive completions, before an unexpected language is welcomed
 
 
 def merge_region_votes(seeded: dict[str, float], votes: dict[str, float]) -> dict[str, float]:
-    """Combine the regions implied by locale / onboarding with what the listening says.
+    """Combine the regions the listener picked at onboarding with what their listening says.
 
     A seeded region can be strengthened or weakened by votes. A region nobody asked for only
     enters the preference once its votes reach NEW_REGION_THRESHOLD, so two Spanish songs that
@@ -317,10 +286,14 @@ def build_profile(catalog: Catalog, session: Session, profile: Profile, recent_w
     tp.family_weights, tp.shown_family_weights = family_affinity(catalog, ob.get("families", []), tp.liked_ids, disliked_order)
     tp.decades = [int(d) for d in ob.get("decades", []) if str(d).isdigit()]
 
-    # region / language: locale + onboarding families + feedback votes
+    # Region / language: onboarding picks + feedback votes. The browser locale used to seed this and
+    # does not any more. It is a guess about a person made from their device, and it fired on nearly
+    # every real listener (36 of the 40 profiles that have actually played something carry a locale),
+    # so the whole population was being sorted by language before anyone heard a note — while the
+    # tags it steers towards are tiny (Turkish is 7,336 catalog rows, 0.335 %). What the listener
+    # plays says the same thing and says it from evidence, so the locale is left to `previews`,
+    # where it answers a question it can answer: which store front to ask for a preview.
     regions: dict[str, float] = {}
-    for r in _locale_regions(getattr(profile, "locale", None)):
-        regions[r] = 1.0
     for f in ob.get("families", []):
         for r in FAMILY_REGIONS.get(f, []):
             regions[r] = 1.0
@@ -440,17 +413,18 @@ def score_all(catalog: Catalog, tp: TasteProfile, rng: np.random.Generator, text
         dec = (catalog.year // 10) * 10
         score += W_ERA * np.isin(dec, tp.decades).astype("float32")
 
-    # region / language: reward the listener's regions, push away everything regional they never
-    # showed interest in (tracks without a region tag are the global / anglophone mainstream)
-    if not tp.allow_all_regions and catalog.has_region.any():
+    # region / language: lift the regions this listener asked for or has shown they want, and leave
+    # every other language exactly where it was. A track with no region tag is not "the default" and
+    # a track with one is not a risk, so neither is priced: the term is >= 0 everywhere.
+    if tp.regions:
         reg = np.zeros(n, dtype="float32")
-        outside = catalog.has_region.copy()
         for r, w in tp.regions.items():
             m = catalog.region_masks.get(r)
             if m is not None:
-                reg[m] = W_REGION_BONUS * (0.5 + 0.5 * w)
-                outside &= ~m
-        reg[outside] = -W_REGION_PENALTY
+                # one like (NEW_REGION_THRESHOLD), or four passive completions, turns a declared
+                # region into an earned one; region tags are disjoint, so a plain assignment is safe
+                earned = min(1.0, tp.region_evidence.get(r, 0.0) / NEW_REGION_THRESHOLD)
+                reg[m] = w * (W_REGION_DECLARED + (W_REGION_BONUS - W_REGION_DECLARED) * earned)
         score += reg
 
     if tp.artist_affinity:
@@ -466,11 +440,22 @@ def score_all(catalog: Catalog, tp: TasteProfile, rng: np.random.Generator, text
     if text_scores is not None:
         # a card the listener's words actually match; cards below the floor are silence, not dislike
         score += get_settings().text_weight * text_scores
-    score += W_POP * catalog.pop_norm
+    # Popularity is read only where somebody measured it. 87.3 % of the catalog (1,913,184 rows) sits
+    # at popularity 0, and all 1,909,475 pop_known-False rows are inside that number: their 0 means
+    # "never measured", not "nobody listens". Unmasked, the two were scored identically, and the
+    # verdict was the largest single thing in the scorer — a cold listener started an unmeasured song
+    # 1.1 points behind a popularity-100 one (0.3 + 0.3 reward, 0.5 obscurity penalty) when the best
+    # card match in the system is worth 0.8. filter_mask already guards popularity rules with
+    # pop_known; this is the same rule for the score. Unmeasured rows take exactly 0 here: no reward,
+    # no penalty. (Masking pop_norm is a no-op while every such row is 0, and keeps it one if a
+    # future source carries a popularity it has not verified.)
+    pop = np.where(catalog.pop_known, catalog.pop_norm, 0.0).astype("float32")
+    score += W_POP * pop
+    # not a popularity term: `known` is metadata completeness (year > 0 and a genre), so it stays
     score += W_KNOWN * catalog.known.astype("float32")
     if tp.is_cold:
-        score += W_POP * catalog.pop_norm  # lean on popularity when we know nothing yet
-        score -= W_COLD_OBSCURE * (catalog.popularity < 30).astype("float32")
+        score += W_POP * pop  # lean on popularity when we know nothing yet
+        score -= W_COLD_OBSCURE * (catalog.pop_known & (catalog.popularity < 30)).astype("float32")
     score += W_RAND * rng.random(n, dtype="float32")
     return score
 
@@ -654,8 +639,13 @@ REGION_QUOTA_BASE = 0.6  # share of a queue one region may take before the liste
 
 
 def _region_caps(tp: TasteProfile, size: int) -> dict[str, int]:
-    """Per-region slot limits: 60 % of the queue on locale / onboarding alone, rising to the full
-    queue as likes and completions in that region accumulate."""
+    """Per-region slot limits: 60 % of the queue on an onboarding pick alone, rising to the full
+    queue as likes and completions in that region accumulate.
+
+    This is the one place a region still bounds a queue, and it is a share, not a score: it keeps a
+    declared language from filling every slot before the listener has confirmed they want it, and it
+    opens all the way once they have. The seed is the declaration plus region_evidence — never the
+    browser locale, which no longer reaches this profile at all."""
     if tp.allow_all_regions:
         return {}
     caps: dict[str, int] = {}
@@ -735,23 +725,30 @@ def lean_on_seeds(catalog: Catalog, tp: TasteProfile, seed_rows: np.ndarray) -> 
     """The taste to score a request that named songs with: their language and their kind of music first.
 
     Asked for "Sagopa Kajmer gibi" by a listener who onboarded on pop and rock, the queue came back
-    as the named song and seven by Toto and Dua Lipa. Every Turkish song carried the push-back meant
-    for regional music the listener never showed interest in (-0.6, more than the best card match
-    is worth) and the family lift went to pop and rock, not to the rap just asked for. Naming a song
-    is interest in its region and its kind, so for this request the seeds' regions count as the
-    listener's own and their families lead, with the listener's families kept only to break ties.
+    as the named song and seven by Toto and Dua Lipa: every Turkish song carried a -0.6 push-back for
+    being regional music this listener had not asked for, more than the best card match is worth, and
+    the family lift went to pop and rock rather than the rap just named. That push-back is gone — no
+    language is priced any more — but naming a song is still interest in its region and its kind, so
+    the seeds' regions count as the listener's own here (which also exempts them from the share cap
+    in build_queue) and their families lead, with the listener's families kept only to break ties.
     """
     regions = dict(tp.regions)
+    # Naming a song is evidence, not just a declaration: without this the lift stays at
+    # W_REGION_DECLARED (0.1), under W_RAND's 0.15 of jitter, and "Sagopa Kajmer gibi" came back
+    # 30.9 % Turkish against 100 % before -- Ozuna, Bad Bunny, DaBaby -- the same failure this
+    # function was written to fix, with different names. Measured 2026-09-12.
+    evidence = dict(tp.region_evidence)
     seed_families: dict[str, float] = {}
     for i in seed_rows:
         region = str(catalog.region[i])
         if region in catalog.region_masks:
             regions[region] = 1.0
+            evidence[region] = max(evidence.get(region, 0.0), 1.0)
         for f, c in catalog.lean_families_at(int(i)).items():
             if f in catalog.family_masks:
                 seed_families[f] = max(seed_families.get(f, 0.0), c)
     if not seed_families:  # songs nobody has labelled at any tier say nothing about kind: keep the listener's
-        return replace(tp, regions=regions)
+        return replace(tp, regions=regions, region_evidence=evidence)
     # decided by tier, not by weight: a seed with a sourced or strong family (every seed with a family when no
     # tier file is loaded) leads, whatever the weights are tuned to
     if catalog.has_family[np.asarray(seed_rows, dtype="int64")].any():

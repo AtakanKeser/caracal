@@ -1,20 +1,73 @@
-"""Region / artist affinity, progress-aware skips and the discovery slot."""
+"""Region / artist affinity, progress-aware skips and the discovery slot.
+
+Two of the scorer's terms are asserted here to the decimal rather than by comparing mean scores over
+the fixture: language equality and the popularity mask. Both were wrong by less than the fixture's
+own noise (its popularities are random over 20..95, worth up to 1.5 points to a cold listener, while
+the region lift is 0.1), so a mean comparison could not tell a fixed scorer from a broken one.
+"""
 
 from collections import Counter
 
 import numpy as np
 import pytest
 from build_catalog import region_for, region_from_text
+from conftest import _rows, write_catalog
 
+from caracal import catalog as catalog_mod
 from caracal.recommender import (
+    W_COLD_OBSCURE,
+    W_POP,
+    W_RAND,
+    W_REGION_BONUS,
+    W_REGION_DECLARED,
     TasteProfile,
-    _locale_regions,
     _region_caps,
     build_queue,
     merge_region_votes,
     score_all,
     skip_weight,
 )
+
+
+def _without_noise(catalog, tp, seed: int = 0) -> np.ndarray:
+    """score_all without its one random term, so two different rows can be compared exactly.
+
+    W_RAND is drawn once, at the end of score_all, from a generator nothing else touches, so the same
+    seed reproduces it exactly and it subtracts out.
+    """
+    score = score_all(catalog, tp, np.random.default_rng(seed))
+    return score - W_RAND * np.random.default_rng(seed).random(catalog.size, dtype="float32")
+
+
+# id, popularity, pop_known, region: copies of one song differing only in what each pair isolates
+TWINS = (
+    ("c_hit", 100, True, ""),  # measured, and everybody plays it
+    ("c_flop", 0, True, ""),  # measured, and nobody does
+    ("c_unmeasured", 0, False, ""),  # a 0 that means "nobody counted", not "nobody listens"
+    ("c_global", 50, True, ""),  # no region tag: the anglophone mainstream
+    ("c_tagged", 50, True, "turkish"),  # the same song, tagged
+)
+
+
+@pytest.fixture()
+def twin_catalog(tmp_path) -> catalog_mod.Catalog:
+    """The fixture catalog plus five copies of one song, identical in every audio feature and every
+    other column, and a language on every row (the shared fixture has none)."""
+    rows = [dict(r, pop_known=True, language="turkish" if r["region"] == "turkish" else "english") for r in _rows()]
+    base = rows[0]
+    for tid, popularity, pop_known, region in TWINS:
+        rows.append(
+            dict(
+                base,
+                id=tid,
+                name=f"twin {tid}",
+                popularity=popularity,
+                pop_known=pop_known,
+                region=region,
+                language="turkish" if region == "turkish" else "english",
+            )
+        )
+    return catalog_mod.Catalog(write_catalog(tmp_path / "twins", rows))
 
 
 def test_region_for_prefers_specific_markers():
@@ -28,13 +81,6 @@ def test_region_for_prefers_specific_markers():
     assert region_for(["rap metal", "nu metal"]) == ""
 
 
-def test_locale_regions():
-    assert _locale_regions("tr-TR") == ["turkish"]
-    assert _locale_regions("pt_BR") == ["brazilian", "portuguese"]
-    assert _locale_regions("en-US") == []
-    assert _locale_regions(None) == []
-
-
 def test_skip_weight_depends_on_progress():
     assert skip_weight(None) == pytest.approx(-0.35)
     assert skip_weight(0.0) == pytest.approx(-0.5)
@@ -42,27 +88,31 @@ def test_skip_weight_depends_on_progress():
     assert skip_weight(0.9) == pytest.approx(0.2)  # nearly finished counts as a soft yes
 
 
-def _mean_score(catalog, score, mask) -> float:
-    return float(score[mask].mean())
+def test_region_preference_lifts_own_region_and_sinks_nothing(catalog):
+    """Asking for a region lifts it. Nothing pays for that lift.
 
-
-def test_region_preference_lifts_own_region_and_sinks_others(catalog):
-    rng = np.random.default_rng(0)
-    tp = TasteProfile(regions={"turkish": 1.0})
-    score = score_all(catalog, tp, rng)
+    This test used to assert two more things, and they were the bug. It asserted that the untagged
+    mainstream outscored every region the listener had not asked for, and — the line that made it
+    explicit — that for a listener we know nothing about "all regional music is pushed below the
+    anglophone mainstream". The catalog has no "global" region: 85.2 % of rows (1,867,718 of
+    2,192,339) simply carry no tag, and that untagged mass is the anglophone mainstream. So a penalty
+    on tagged rows was a standing penalty on every language except English, applied to listeners who
+    had said nothing at all, at -0.6 — worth more than the best card match in the system (0.8).
+    """
+    plain = _without_noise(catalog, TasteProfile())
     turkish = catalog.region_masks["turkish"]
-    global_ = ~catalog.has_region
-    other = catalog.has_region & ~turkish
-    assert _mean_score(catalog, score, turkish) > _mean_score(catalog, score, global_)
-    assert _mean_score(catalog, score, global_) > _mean_score(catalog, score, other)
+    asked = _without_noise(catalog, TasteProfile(regions={"turkish": 1.0}))
+    assert np.allclose(asked[turkish] - plain[turkish], W_REGION_DECLARED, atol=1e-5)
+    assert np.array_equal(asked[~turkish], plain[~turkish])  # every other language stayed put
 
-    # no region information at all: regional tracks are pushed below the global mainstream
-    cold = score_all(catalog, TasteProfile(), np.random.default_rng(0))
-    assert _mean_score(catalog, cold, global_) > _mean_score(catalog, cold, catalog.has_region)
+    # once the listener's own plays back the region, the declared lift grows to the earned one
+    confirmed = _without_noise(catalog, TasteProfile(regions={"turkish": 1.0}, region_evidence={"turkish": 1.0}))
+    assert np.allclose(confirmed[turkish] - plain[turkish], W_REGION_BONUS, atol=1e-5)
+    assert np.array_equal(confirmed[~turkish], plain[~turkish])
 
-    # "world" listeners get no penalty anywhere
-    world = score_all(catalog, TasteProfile(allow_all_regions=True), np.random.default_rng(0))
-    assert abs(_mean_score(catalog, world, global_) - _mean_score(catalog, world, catalog.has_region)) < 0.5
+    # "world" is no longer a discount on a penalty, because there is none: it scores like any
+    # listener who has expressed no region, and only lifts the per-region share caps
+    assert np.array_equal(_without_noise(catalog, TasteProfile(allow_all_regions=True)), plain)
 
 
 def test_artist_affinity_and_fatigue(catalog):
@@ -159,3 +209,56 @@ def test_unasked_regions_need_real_evidence():
     # early skips of Turkish songs weaken, and can eventually remove, a seeded region
     assert merge_region_votes(seeded, {"turkish": -0.4})["turkish"] == pytest.approx(0.6)
     assert merge_region_votes(seeded, {"turkish": -1.0}) == {}
+
+
+def test_a_region_tag_costs_a_song_nothing(twin_catalog):
+    """All languages are heard on equal terms: two copies of one song, one tagged Turkish and one
+    untagged, score identically for a listener who has said nothing.
+
+    The tag was never evidence about a song, only about whose music needed permission — Turkish is
+    7,336 catalog rows (0.335 %) against 17.3 % of what this app actually queues.
+    """
+    idx = twin_catalog.id_to_idx
+    cold = _without_noise(twin_catalog, TasteProfile())
+    assert cold[idx["c_tagged"]] == pytest.approx(cold[idx["c_global"]], abs=1e-5)
+
+    # and when the lift is asked for it moves the tagged twin up, never the untagged one down
+    asked = _without_noise(twin_catalog, TasteProfile(regions={"turkish": 1.0}))
+    assert asked[idx["c_global"]] == pytest.approx(cold[idx["c_global"]], abs=1e-5)
+    assert asked[idx["c_tagged"]] - asked[idx["c_global"]] == pytest.approx(W_REGION_DECLARED, abs=1e-5)
+
+
+def test_popularity_is_read_only_where_it_was_measured(twin_catalog):
+    """"Nobody measured it" and "nobody listens to it" are different claims about a song.
+
+    All 1,909,475 rows with pop_known False sit at popularity exactly 0, inside the 87.3 % of the
+    catalog that does, so unmasked the scorer read the two as one and a cold listener started an
+    unmeasured song 1.1 points behind a popularity-100 one (0.3 + 0.3 reward, 0.5 obscurity penalty)
+    — more than the best card match in the system is worth (0.8). The twins differ in nothing else.
+    """
+    idx = twin_catalog.id_to_idx
+    cold = _without_noise(twin_catalog, TasteProfile())
+    hit, flop, unmeasured = (cold[idx[t]] for t in ("c_hit", "c_flop", "c_unmeasured"))
+    # no reward: a cold queue leans on popularity twice, and the unmeasured song collects neither
+    assert hit - unmeasured == pytest.approx(2 * W_POP, abs=1e-5)
+    # and, the half that was wrong, no penalty: the measured flop carries the obscurity term alone
+    assert unmeasured - flop == pytest.approx(W_COLD_OBSCURE, abs=1e-5)
+
+    # once the listener is known the doubled cold lean and its penalty both go, leaving one W_POP
+    warm = _without_noise(twin_catalog, TasteProfile(positive=twin_catalog.X[idx["c_hit"]]))
+    assert warm[idx["c_hit"]] - warm[idx["c_unmeasured"]] == pytest.approx(W_POP, abs=1e-5)
+    assert warm[idx["c_unmeasured"]] == pytest.approx(warm[idx["c_flop"]], abs=1e-5)
+
+
+def test_an_explicit_language_is_still_a_condition(twin_catalog):
+    """A lift is how a preference is expressed. A language a listener names is not a preference.
+
+    "türkçe rap" asked and answered with English rap is not a softer answer, it is a wrong one, so
+    the language filter stays a hard mask over the pool and _relax never drops it (HARD_FEATURES).
+    """
+    q = build_queue(
+        twin_catalog, TasteProfile(), filters=[{"feature": "language", "op": "=", "value": "Turkish"}], size=3, seed=0
+    )
+    languages = {twin_catalog.language[twin_catalog.id_to_idx[r.track.id]] for r in q.items}
+    assert len(q.items) == 3 and languages == {"turkish"}
+    assert not q.dropped

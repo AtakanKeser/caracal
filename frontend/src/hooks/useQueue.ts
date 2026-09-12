@@ -26,6 +26,13 @@ export interface QueueOptions {
   holdBack?: readonly string[]
   /** Called once the server has accepted a like. */
   onLiked?: (item: QueueItem) => void
+  /**
+   * How much of the current song has actually been heard, and how long the thing playing is. Read
+   * when a play ends, because a play row on its own only ever said that something started.
+   */
+  readPlayback: () => { listenedMs: number; durationMs: number | null }
+  /** Begin the count again, for the play about to start. */
+  resetPlayback: () => void
 }
 
 interface QueueState {
@@ -129,6 +136,9 @@ export function useQueue(profileId: string | null, options: QueueOptions): Queue
   const unplayableAttempts = useRef(0)
   const skipsInARow = useRef(0)
   const lastLoggedPlay = useRef<string | null>(null)
+  // The play the listened time is being counted for. The row id is held as a promise because the
+  // listener can skip before the server has answered, and the time heard is owed to that play even so.
+  const playRef = useRef<{ row: Promise<number | null>; source: FeedbackSource } | null>(null)
 
   useEffect(() => {
     optionsRef.current = options
@@ -187,8 +197,34 @@ export function useQueue(profileId: string | null, options: QueueOptions): Queue
     (item: QueueItem, kind: FeedbackKind, progress?: number) => {
       if (!profileId) return
       const source = optionsRef.current.sourceFor(qsRef.current.media)
-      api.sendFeedback(profileId, item.track.id, kind, { source, progress }).catch((err: unknown) => {
+      const options = { source, progress, recommendationId: item.recommendation_id }
+      api.sendFeedback(profileId, item.track.id, kind, options).catch((err: unknown) => {
         toast.error(describeError(err))
+      })
+    },
+    [profileId],
+  )
+
+  /**
+   * Send how much of the current play was heard. `'done'` closes the count for that play; `'leaving'`
+   * is the tab closing and leaves it running, because the page may still come back — the server keeps
+   * the largest report, so the two never contradict each other.
+   *
+   * Failures stay quiet: nobody asked for this request, so a toast would be about our bookkeeping.
+   */
+  const reportListened = useCallback(
+    (mode: 'done' | 'leaving') => {
+      const pending = playRef.current
+      const { listenedMs, durationMs } = optionsRef.current.readPlayback()
+      if (mode === 'done') {
+        playRef.current = null
+        optionsRef.current.resetPlayback()
+      }
+      if (!profileId || !pending || listenedMs <= 0) return
+      const body = { listened_ms: Math.round(listenedMs), duration_ms: durationMs, source: pending.source }
+      void pending.row.then((playId) => {
+        if (playId === null) return
+        api.reportListened(profileId, playId, body, mode === 'leaving').catch(() => undefined)
       })
     },
     [profileId],
@@ -196,6 +232,7 @@ export function useQueue(profileId: string | null, options: QueueOptions): Queue
 
   const applyQueue = useCallback(
     (queue: Queue) => {
+      reportListened('done') // a request answered mid-song still leaves that song half heard
       generation.current += 1
       exhausted.current = queue.items.length === 0
       update((prev) => ({
@@ -209,13 +246,14 @@ export function useQueue(profileId: string | null, options: QueueOptions): Queue
         likedCurrent: false,
       }))
     },
-    [update],
+    [reportListened, update],
   )
 
   const advance = useCallback(
     (feedback: FeedbackKind | null, progress?: number) => {
       const state = qsRef.current
       if (state.current && feedback) recordFeedback(state.current, feedback, progress)
+      reportListened('done')
       const next: QueueItem | undefined = state.upcoming[0]
       update((prev) => ({
         ...prev,
@@ -225,7 +263,7 @@ export function useQueue(profileId: string | null, options: QueueOptions): Queue
         likedCurrent: false,
       }))
     },
-    [recordFeedback, update],
+    [recordFeedback, reportListened, update],
   )
 
   const reload = useCallback(async () => {
@@ -372,6 +410,7 @@ export function useQueue(profileId: string | null, options: QueueOptions): Queue
       const target = state.upcoming[index]
       if (!target) return
       if (state.current) recordFeedback(state.current, 'skip', progress)
+      reportListened('done')
       update((prev) => ({
         ...prev,
         current: target,
@@ -380,7 +419,7 @@ export function useQueue(profileId: string | null, options: QueueOptions): Queue
         likedCurrent: false,
       }))
     },
-    [recordFeedback, update],
+    [recordFeedback, reportListened, update],
   )
 
   const replaceQueue = useCallback(
@@ -452,11 +491,30 @@ export function useQueue(profileId: string | null, options: QueueOptions): Queue
     const videoId = media.kind === 'video' ? media.video.video_id : undefined
     const key = `${item.track.id}:${videoId ?? media.kind}`
     if (lastLoggedPlay.current === key) return
+    // Changing source mid-song starts a second play; what was heard so far belongs to the first.
+    reportListened('done')
     lastLoggedPlay.current = key
-    api.logPlay(profileId, item.track.id, videoId).catch((err: unknown) => {
-      toast.error(describeError(err))
-    })
-  }, [profileId])
+    const source = optionsRef.current.sourceFor(media)
+    const row = api.logPlay(profileId, item.track.id, videoId, source).then(
+      (response) => response.play_id ?? null,
+      (err: unknown) => {
+        toast.error(describeError(err))
+        return null
+      },
+    )
+    playRef.current = { row, source }
+  }, [profileId, reportListened])
+
+  // The last song of a visit ends because the listener leaves, so without this the one song they
+  // were really listening to is the one song with no listened time.
+  useEffect(() => {
+    const onLeave = () => reportListened('leaving')
+    window.addEventListener('pagehide', onLeave)
+    return () => {
+      window.removeEventListener('pagehide', onLeave)
+      reportListened('done')
+    }
+  }, [reportListened])
 
   // Without a profile there is nothing to show, whatever the last state was.
   const visible = profileId ? qs : EMPTY

@@ -67,6 +67,11 @@ class QueueItemOut(BaseModel):
     track: TrackOut
     reason: str
     explore: bool = False  # the queue's discovery slot, outside the listener's usual families
+    # The impression this slot was logged as. The client hands it back with whatever the listener
+    # does, which is the only way an outcome is attached to the slot that earned it rather than to
+    # the most recent impression of the same song. None when the queue was not logged (a set built
+    # to be put aside is in front of nobody yet).
+    recommendation_id: int | None = None
 
 
 class QueueOut(BaseModel):
@@ -194,6 +199,9 @@ class QueueRequest(BaseModel):
 class FeedbackIn(BaseModel):
     track_id: str
     kind: str  # like | dislike | skip | complete
+    # Which impression this answers, from the queue item the listener acted on. Optional, so a
+    # client written before the field keeps working exactly as it did.
+    recommendation_id: int | None = Field(default=None, ge=1)
     source: str | None = Field(default=None, max_length=16)  # preview | youtube | apple
     # where in the track it happened; either a 0..1 fraction or position + duration in seconds
     progress: float | None = Field(default=None, ge=0.0, le=1.0)
@@ -211,6 +219,28 @@ class FeedbackIn(BaseModel):
 class PlayIn(BaseModel):
     track_id: str
     video_id: str | None = None
+    # Which player carried the sound. Reported at the start, where it is already known, so a play
+    # whose end is never reported (the tab is closed, the browser is killed) still says what it was.
+    source: str | None = Field(default=None, max_length=16)  # preview | youtube | apple
+
+
+# Nothing is heard for longer than the sitting it happened in. Six hours is far past the longest
+# track anyone will queue and still rejects the nonsense a broken clock produces; a client that
+# confuses its units lands in a 422 instead of quietly poisoning the accounting.
+MAX_LISTENED_MS = 6 * 60 * 60 * 1000
+
+
+class PlayUpdate(BaseModel):
+    """What became of a play, sent when the song ends or the queue moves on.
+
+    `listened_ms` is wall-clock time with the pauses left out, not a position in the track: a
+    listener who pauses for an hour in the middle has still only heard what they heard.
+    """
+
+    listened_ms: int = Field(ge=0, le=MAX_LISTENED_MS)
+    # the length of what was playing — the clip for a preview, the whole track otherwise
+    duration_ms: int | None = Field(default=None, ge=0, le=MAX_LISTENED_MS)
+    source: str | None = Field(default=None, max_length=16)
 
 
 class UnplayableIn(BaseModel):

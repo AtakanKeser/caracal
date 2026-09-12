@@ -85,6 +85,12 @@ export interface QueueItem {
   reason: string
   /** The queue's discovery slot: deliberately outside the listener's usual genres. */
   explore?: boolean
+  /**
+   * The impression this slot was logged as. Sent back with whatever the listener does to it, so the
+   * outcome lands on the slot that earned it rather than on the newest impression of the same song.
+   * Absent when the queue was never logged (a set built to be put aside) or from an older backend.
+   */
+  recommendation_id?: number | null
 }
 
 export type FilterOp = '<' | '<=' | '>' | '>=' | '=' | 'between'
@@ -216,6 +222,17 @@ export interface FeedbackResponse {
 
 export interface PlayResponse {
   ok: boolean
+  /** Identifies this play, so how much of it was heard can be reported against it and no other. */
+  play_id?: number
+}
+
+/** What became of a play, sent when the song ends or the queue moves on. */
+export interface PlayUpdateRequest {
+  /** Wall-clock time the listener actually heard, pauses excluded — not a position in the track. */
+  listened_ms: number
+  /** Length of what was playing: the 30-second clip for a preview, the whole track otherwise. */
+  duration_ms?: number | null
+  source?: FeedbackSource
 }
 
 /** `feedback` is not typed in the contract; assumed to be the feedback kind or null. */
@@ -272,4 +289,6 @@ export interface FeedbackRequest {
   kind: FeedbackKind
   source?: FeedbackSource
   progress?: number
+  /** The impression being answered, from the queue item the listener acted on. */
+  recommendation_id?: number
 }

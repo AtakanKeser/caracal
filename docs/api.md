@@ -48,14 +48,15 @@ type Intent = {
 | Method | Path | Body | Returns | Notes |
 |---|---|---|---|---|
 | GET | `/health` | | `{status, catalog_size, interpreter, youtube}` | |
-| POST | `/profiles` | `{name?, locale?}` | `Profile` (201) | create a listener; `locale` = `navigator.language`, seeds the language preference |
+| POST | `/profiles` | `{name?, locale?}` | `Profile` (201) | create a listener; `locale` = `navigator.language`, picks the preview store front |
 | GET | `/profiles/{id}` | | `Profile` | 404 if unknown |
 | PUT | `/profiles/{id}/onboarding` | `{name?, locale?, families[], decades[], moods[], seed_track_ids[]}` | `Profile` | moods: happy, sad, energetic, calm, dark, focus, party, romantic, nostalgic, angry |
 | POST | `/profiles/{id}/queue` | `{size?=8, exclude_ids?[], for_later?}` | `Queue` | fresh queue from taste + active filters; tracks come **without** video; `for_later: true` builds a set to put aside and does not log it as impressions |
 | PUT | `/profiles/{id}/held` | `{track_ids[≤50], note?≤300, context?≤4KB, replaces?}` | `Profile` | put a set aside for next time; unknown ids are dropped and `[]` clears the set; **409** while a set is waiting, unless `replaces` equals its `made_at` |
 | POST | `/profiles/{id}/held/play` | `{made_at}` | `Queue` | start the set put aside: drops unknown and disliked songs, logs impressions with source `held` and stamps it played; empty `items` when nothing can play; **409** if the set changed |
 | POST | `/profiles/{id}/feedback` | `{track_id, kind, source?, progress?}` or `{…, position_s, duration_s}` | `{ok, kind}` (201) | kind: like, dislike, skip, complete; `source`: preview, youtube, apple (a preview completion is a weak signal); `progress` 0..1 says how far the listener got |
-| POST | `/profiles/{id}/plays` | `{track_id, video_id?}` | `{ok}` (201) | call when playback starts |
+| POST | `/profiles/{id}/plays` | `{track_id, video_id?, source?}` | `{ok, play_id}` (201) | call when playback starts; keep `play_id` to report the end |
+| PATCH | `/profiles/{id}/plays/{play_id}` | `{listened_ms}` | `{ok}` | how much was actually heard; only ever grows, safe to repeat |
 | GET | `/profiles/{id}/history?limit=50` | | `{track, played_at, feedback}[]` | newest first |
 | DELETE | `/profiles/{id}/filters` | | `Profile` | clear steering filters |
 | POST | `/profiles/{id}/command` | `{message}` | `{intent: Intent, queue: Queue \| null}` | see below |
@@ -93,7 +94,7 @@ type Intent = {
 2. If `profile.onboarding` is null show onboarding → `PUT …/onboarding`.
 3. `POST …/queue` → keep the items client-side. For the current item (and pre-fetch the next),
    `GET /catalog/tracks/{id}/preview` (free) or `GET /catalog/tracks/{id}/video` (YouTube mode) → play it.
-4. On play start `POST …/plays`. On natural end `POST …/feedback {kind:"complete"}`; on skip `{kind:"skip", progress}` with the fraction played.
+4. On play start `POST …/plays` and keep the `play_id`. On the way out of the song `PATCH …/plays/{play_id} {listened_ms}`. On natural end `POST …/feedback {kind:"complete"}`; on skip `{kind:"skip", progress}` with the fraction played. Pass the queue item's `recommendation_id` with any feedback so the impression and its outcome are one row.
 5. When the local queue has ≤ 2 items left, `POST …/queue` with `exclude_ids` = ids still queued.
 6. If the IFrame player reports an error (codes 2, 5, 100, 101, 150) → `POST …/video/unplayable` and load
    the alternative; on 404 skip to the next item.

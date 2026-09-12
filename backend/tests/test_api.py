@@ -7,12 +7,15 @@ def _profile(client, name="Ada", locale=None):
     return r.json()
 
 
-def test_locale_seeds_region_preference(app_client):
+def test_locale_is_stored_and_editable(app_client):
+    """The locale is kept for the preview store front; it no longer seeds a region preference.
+
+    The old assertion here ("turkish in regions and korean not in") tested the seeding that was
+    removed on 2026-09-12, and had become flaky besides: 2 of 10 runs failed, because with nothing
+    pricing a language the six slots fall to the popularity draw.
+    """
     p = _profile(app_client, "Ayşe", locale="tr-TR")
     assert p["locale"] == "tr-TR"
-    q = app_client.post(f"/profiles/{p['id']}/queue", json={"size": 6}).json()
-    regions = [it["track"]["region"] for it in q["items"]]
-    assert "turkish" in regions and "korean" not in regions
     # onboarding can set the locale later for profiles created before it existed
     p2 = _profile(app_client, "Bob")
     r = app_client.put(

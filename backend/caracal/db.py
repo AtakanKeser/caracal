@@ -53,7 +53,7 @@ class Profile(Base):
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)
     name: Mapped[str] = mapped_column(String(80), default="Listener")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    # browser locale such as "tr-TR"; seeds the language / region preference
+    # browser locale such as "tr-TR"; picks the preview store front, never a language preference
     locale: Mapped[str | None] = mapped_column(String(16), nullable=True)
     # sign in with google: the account's subject id (unique), verified e-mail and picture
     google_sub: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
@@ -111,6 +111,14 @@ class Feedback(Base):
     progress: Mapped[float | None] = mapped_column(Float, nullable=True)
     # what was playing: preview (30 s clip) | youtube | apple; a preview completion is a weak signal
     source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Which impression this answers, when the client shows its hand. Without it an outcome has to be
+    # guessed from (profile, track, day), and that guess is mostly arbitrary: of the 7,670 rows on
+    # hand, only 939 (12.2%) match exactly one impression in the day before them, 4,978 (64.9%) match
+    # two or more and 1,753 (22.9%) match none at all. Nullable because it is best-effort — clients
+    # written before this column send nothing, and SET NULL keeps the signal when the impression it
+    # pointed at is deleted (resetting a taste deletes impressions, and a like is worth more than
+    # its provenance).
+    recommendation_id: Mapped[int | None] = mapped_column(ForeignKey("recommendations.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     profile: Mapped[Profile] = relationship(back_populates="feedback")
@@ -125,6 +133,20 @@ class Play(Base):
     track_id: Mapped[str] = mapped_column(String(32), nullable=False)
     video_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # What was actually heard, reported when the song ends or the queue moves on; until now a play
+    # row only ever said that something started. Wall-clock time with the pauses left out, so it is
+    # not Feedback.progress (a fraction of one pass through a track) under another name.
+    # SIGNAL_WEIGHTS cannot honestly be recalibrated without it: 7,414 of the 7,670 feedback rows on
+    # hand (96.7%) came from the 30-second preview, where "complete" means half a minute, and that
+    # playback mode is being retired — in the YouTube embed the same word means a whole song.
+    listened_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # How long the thing playing actually was: the clip for a preview, the track for the rest.
+    # Thirty seconds heard is a completed preview and an abandoned four-minute video, and nothing
+    # else on the row tells those apart.
+    duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # preview | youtube | apple, the same vocabulary as Feedback.source. video_id implies YouTube
+    # but leaves preview and apple indistinguishable, and the weights are recalibrated per source.
+    source: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     profile: Mapped[Profile] = relationship(back_populates="plays")
 
@@ -352,6 +374,13 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     ("profiles", "held_played_at", "DATETIME"),
     ("feedback", "progress", "FLOAT"),
     ("feedback", "source", "VARCHAR(16)"),
+    # Tried against a copy of the live 560 MB database before being written here: SQLite accepts a
+    # REFERENCES clause in ADD COLUMN as long as the default is NULL, the existing rows come back
+    # with an empty link, and deleting an impression nulls its feedback instead of taking the row.
+    ("feedback", "recommendation_id", "INTEGER REFERENCES recommendations(id) ON DELETE SET NULL"),
+    ("plays", "listened_ms", "INTEGER"),
+    ("plays", "duration_ms", "INTEGER"),
+    ("plays", "source", "VARCHAR(16)"),
     ("preview_links", "provider", "VARCHAR(16)"),
     ("preview_links", "link_url", "VARCHAR(500)"),
 ]

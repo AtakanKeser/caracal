@@ -126,6 +126,24 @@ export default function App() {
 
   // Progress of the current track, readable from callbacks without re-creating them.
   const progressRef = useRef<number | undefined>(undefined)
+  /**
+   * What the listener actually heard, as wall-clock time with the pauses left out. The player's own
+   * clock cannot stand in for it: a seek moves it without anything being heard, and a pause leaves
+   * it where it was. `since` is when the current stretch of sound began, 0 while nothing is playing.
+   */
+  const listenedRef = useRef({ ms: 0, since: 0 })
+  const playbackRef = useRef({ playing: false, duration: 0 })
+
+  const readPlayback = useCallback(() => {
+    const counter = listenedRef.current
+    const { duration } = playbackRef.current
+    const heard = counter.ms + (counter.since ? Date.now() - counter.since : 0)
+    return { listenedMs: heard, durationMs: duration > 0 ? Math.round(duration * 1000) : null }
+  }, [])
+  const resetPlayback = useCallback(() => {
+    // A count that begins while sound is already coming out begins now, not at stopped-and-zero.
+    listenedRef.current = { ms: 0, since: playbackRef.current.playing ? Date.now() : 0 }
+  }, [])
 
   // The players report to the queue and the queue picks the player: the hooks meet through a ref.
   const queueRef = useRef<QueueControls | null>(null)
@@ -211,6 +229,8 @@ export default function App() {
     sourceFor: sourceForMedia,
     holdBack: held.holdBack,
     onLiked: held.keepAfterLike,
+    readPlayback,
+    resetPlayback,
   })
   useEffect(() => {
     queueRef.current = queue
@@ -274,6 +294,19 @@ export default function App() {
   useEffect(() => {
     progressRef.current = activeDuration > 0 ? activeTime / activeDuration : undefined
   }, [activeTime, activeDuration])
+
+  // Count only while sound is actually coming out. Buffering, pauses and the gap between two songs
+  // are not listening: a clip that took ten seconds to load and ran for twenty was heard for twenty.
+  useEffect(() => {
+    const counter = listenedRef.current
+    const playing = activeState === 'playing'
+    playbackRef.current = { playing, duration: activeDuration }
+    if (playing && counter.since === 0) counter.since = Date.now()
+    else if (!playing && counter.since !== 0) {
+      counter.ms += Date.now() - counter.since
+      counter.since = 0
+    }
+  }, [activeState, activeDuration])
 
   const skip = useCallback(() => next(progressRef.current), [next])
   const jumpToItem = useCallback((index: number) => jumpTo(index, progressRef.current), [jumpTo])

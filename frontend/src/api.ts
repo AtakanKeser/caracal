@@ -14,6 +14,7 @@ import type {
   MusicConfig,
   OnboardingRequest,
   PlayResponse,
+  PlayUpdateRequest,
   Preview,
   Profile,
   Queue,
@@ -104,6 +105,8 @@ interface RequestOptions {
   method?: Method
   body?: unknown
   signal?: AbortSignal
+  /** Let the request outlive the page that started it (for a report sent while the tab is closing). */
+  keepalive?: boolean
 }
 
 function messageFor(status: number, data: unknown): string {
@@ -129,7 +132,7 @@ function messageFor(status: number, data: unknown): string {
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, signal } = options
+  const { method = 'GET', body, signal, keepalive } = options
   const headers: Record<string, string> = { Accept: 'application/json' }
   const session = readSessionToken()
   if (session) headers.Authorization = `Bearer ${session}`
@@ -142,6 +145,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       signal,
+      keepalive,
     })
   } catch (err) {
     if (isAbort(err)) throw err
@@ -221,6 +225,12 @@ export interface FeedbackOptions {
   source?: FeedbackSource
   /** How far into the track the signal happened (0..1); the backend weighs skips by it. */
   progress?: number
+  /**
+   * The impression being answered, from the queue item the listener acted on. Without it the server
+   * has to guess the slot from (profile, track, day), and on the rows collected so far that guess is
+   * unambiguous only 12% of the time.
+   */
+  recommendationId?: number | null
 }
 
 export function sendFeedback(
@@ -229,17 +239,43 @@ export function sendFeedback(
   kind: FeedbackKind,
   options: FeedbackOptions = {},
 ): Promise<FeedbackResponse> {
-  const { source, progress } = options
+  const { source, progress, recommendationId } = options
   const body: FeedbackRequest = { track_id: trackId, kind }
   if (source) body.source = source
   if (progress !== undefined && Number.isFinite(progress)) body.progress = Math.max(0, Math.min(1, progress))
+  if (typeof recommendationId === 'number') body.recommendation_id = recommendationId
   return request<FeedbackResponse>(`/profiles/${enc(id)}/feedback`, { method: 'POST', body })
 }
 
-export function logPlay(id: string, trackId: string, videoId?: string): Promise<PlayResponse> {
-  const body: { track_id: string; video_id?: string } = { track_id: trackId }
+/** Call when playback starts. The reply identifies the play, so its end can be reported against it. */
+export function logPlay(
+  id: string,
+  trackId: string,
+  videoId?: string,
+  source?: FeedbackSource,
+): Promise<PlayResponse> {
+  const body: { track_id: string; video_id?: string; source?: FeedbackSource } = { track_id: trackId }
   if (videoId) body.video_id = videoId
+  if (source) body.source = source
   return request<PlayResponse>(`/profiles/${enc(id)}/plays`, { method: 'POST', body })
+}
+
+/**
+ * Report how much of a play was actually heard. `leaving` is the tab closing — the one moment the
+ * report matters most, since the last song of a visit always ends that way — so it goes with
+ * keepalive. The server keeps the largest report it has seen, so sending twice costs nothing.
+ */
+export function reportListened(
+  id: string,
+  playId: number,
+  body: PlayUpdateRequest,
+  leaving = false,
+): Promise<PlayResponse> {
+  return request<PlayResponse>(`/profiles/${enc(id)}/plays/${playId}`, {
+    method: 'PATCH',
+    body,
+    keepalive: leaving,
+  })
 }
 
 export function getHistory(id: string, limit = 50): Promise<HistoryEntry[]> {
