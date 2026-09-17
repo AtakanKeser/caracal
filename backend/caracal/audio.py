@@ -26,6 +26,16 @@ from caracal.db import TrackAudio
 log = logging.getLogger(__name__)
 
 DIM = 512
+# The sources this service is licensed to take audio from and measure. Empty, on purpose. Every
+# one of the 173,028 vectors in track_audio was measured from a store preview — 169,851 from
+# Deezer, 3,175 from iTunes, 2 unlabelled — and neither store allows it: Apple's previews are
+# "streamed only, and not downloaded, saved, cached" and for promotion only, and Deezer's terms
+# rule out any commercial use and any data derived from the service. So those rows are
+# quarantined: never loaded, never scored, waiting for scripts/purge_unlicensed.py. The cost was
+# measured before it was accepted (scripts/eval_taste.py: held-out neighbours 0.219 with this
+# space, 0.177 without, chance 0.091). A provider named here must be one whose licence covers
+# analysis; naming "itunes" or "deezer" to get the number back is the breach, not a setting.
+LICENSED_AUDIO: frozenset[str] = frozenset()
 CHUNK = 32768  # rows converted to float32 at a time
 # one standard deviation in this space is worth this much of a cosine step in the nine-feature one
 SPREAD = 0.15
@@ -48,8 +58,12 @@ class AudioSpace:
 
     @classmethod
     def load(cls, session: Session, catalog: Catalog) -> AudioSpace | None:
+        if not LICENSED_AUDIO:
+            return None  # nothing is licensed, so there is nothing to read: see LICENSED_AUDIO
         pairs = session.execute(
-            select(TrackAudio.track_id, TrackAudio.embedding).where(TrackAudio.ok, TrackAudio.embedding.is_not(None))
+            select(TrackAudio.track_id, TrackAudio.embedding).where(
+                TrackAudio.ok, TrackAudio.embedding.is_not(None), TrackAudio.provider.in_(sorted(LICENSED_AUDIO))
+            )
         ).all()
         rows, vectors = [], []
         for track_id, blob in pairs:
@@ -140,7 +154,11 @@ def refresh_audio_space(session: Session, catalog: Catalog, grow_by: float = 0.0
     """
     global _space
     have = len(_space.rows) if _space is not None else 0
-    usable = session.scalar(select(func.count()).select_from(TrackAudio).where(TrackAudio.ok, TrackAudio.embedding.is_not(None)))
+    usable = session.scalar(
+        select(func.count())
+        .select_from(TrackAudio)
+        .where(TrackAudio.ok, TrackAudio.embedding.is_not(None), TrackAudio.provider.in_(sorted(LICENSED_AUDIO)))
+    )
     if usable is None or usable < have * (1 + grow_by) or usable < 1:
         return _space
     fresh = AudioSpace.load(session, catalog)

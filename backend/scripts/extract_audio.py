@@ -1,23 +1,31 @@
-"""Listen to each song's preview and write down what it measured.
+"""Listen to a song and write down what it measured. Parked: there is nothing it may listen to.
 
-Spotify closed the endpoints that used to answer this, so the nine features the catalog carries stop
-at 2021 and cover nothing added since. Every song has a thirty-second clip at a store, though, and
-thirty seconds is enough to say how fast it is, what key it is in, how loud, and — through CLAP,
-which puts audio and English in one space — what it sounds like.
+The measuring half is ours and stays: decode a clip, read tempo, key and loudness from it, and put
+it in CLAP's space (Apache 2.0), where audio and English share one geometry. The audio is decoded,
+measured and thrown away; only the numbers are kept, each row recording the clip it came from and
+the version of everything that read it.
 
-The audio is decoded, measured and thrown away; only the numbers are kept. Each row records the clip
-it came from and the version of everything that read it, because a measurement that cannot be
-compared with the one that replaces it is not worth keeping.
+The listening half is the problem. The only clips this job ever had were store previews, and it
+fetched each one whole into memory — 173,028 of them between 10 and 12 September 2026. Apple's
+terms let a preview be "streamed only, and not downloaded, saved, cached", for promotion only
+(https://performance-partners.apple.com/search-api); Deezer's allow no commercial use and no data
+derived from the service (https://developers.deezer.com/termsofuse). Throwing the audio away
+afterwards changes neither. iTunes had answered 11,258 requests with 429 and 5,052 with 403 by the
+time the last run gave up.
 
-Usage:
+So the job refuses to run until caracal.audio.LICENSED_AUDIO names a source whose licence covers
+analysis, and even then it will not fetch a clip from any provider that set does not name. What
+it measured before is quarantined (never loaded by caracal.audio) until it is purged.
+
+Usage, once there is something to listen to:
   uv run --group ml --directory backend python scripts/extract_audio.py --limit 200
-  uv run --group ml --directory backend python scripts/extract_audio.py --limit 200 --measure
 """
 
 from __future__ import annotations
 
 import argparse
 import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import timedelta
@@ -28,6 +36,7 @@ import numpy as np
 import pandas as pd
 from sqlalchemy import select
 
+from caracal.audio import LICENSED_AUDIO
 from caracal.catalog import get_catalog
 from caracal.db import Feedback, Play, PreviewLink, Recommendation, TrackAudio, as_utc, get_session, utcnow
 
@@ -168,6 +177,15 @@ def main() -> int:
     ap.add_argument("--only", default="", help="listen to the track ids in this file, one per line")
     args = ap.parse_args()
 
+    if not LICENSED_AUDIO:
+        print(
+            "Nothing to listen to: caracal.audio.LICENSED_AUDIO is empty. Store previews may not be\n"
+            "downloaded or analysed (Apple: streamed only, promotional; Deezer: no commercial use, no\n"
+            "derived data), and they were the only clips this job had. See the module docstring.",
+            file=sys.stderr,
+        )
+        return 2
+
     df = pd.read_parquet(DATA / "catalog.parquet", columns=["id", "popularity", "pop_known", "has_features"])
     df = df[df["pop_known"]].reset_index(drop=True)
     catalog = get_catalog()
@@ -194,6 +212,9 @@ def main() -> int:
         url, provider = cached.get(tid, (None, "?"))
         if url is None:
             return None
+        if provider not in LICENSED_AUDIO:
+            # the second lock: a licensed source being named does not make a store preview fetchable
+            raise PermissionError(f"{provider} clips may not be downloaded or analysed")
         t = time.time()
         got = client.get(url)
         times["download"] += time.time() - t

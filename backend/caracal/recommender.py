@@ -62,6 +62,8 @@ W_SIM, W_NEG, W_FAM, W_ERA, W_POP, W_RAND = 1.0, 0.6, 0.5, 0.25, 0.3, 0.15
 # (scripts/eval_taste.py, 1,200 listeners, 20 families): 0.177 on the nine features alone, 0.219
 # with both at this weight, chance 0.091. The curve is flat above 3 — 8 buys 0.218 — and a larger
 # weight only drowns out popularity, region and artist fatigue, so it stops here.
+# Inert since 2026-09-17: caracal.audio.LICENSED_AUDIO is empty, so no space loads and this term adds
+# nothing. The weight is kept at its tuned value for the day licensed audio exists, not zeroed.
 W_HEARD = 3.0
 # Own language: a gentle lift, and nothing at all in the other direction. 85.2 % of the catalog
 # (1,867,718 of 2,192,339 rows) carries no region tag and that untagged mass is the anglophone

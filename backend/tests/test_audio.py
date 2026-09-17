@@ -79,3 +79,38 @@ def test_the_space_is_rebuilt_only_when_the_pass_has_added_enough(space, catalog
     assert not calls
     assert audio.refresh_audio_space(FakeSession(40), catalog) is not space
     assert len(calls) == 1
+
+
+# ----------------------------------------------------------------------------- nothing unlicensed is heard
+
+
+def test_vectors_measured_from_store_previews_are_never_loaded(catalog, tmp_path, monkeypatch):
+    """Every vector in the real table came from a Deezer or iTunes preview, which neither store lets
+    anyone download or analyse. They wait for the purge; until then they must not reach the scorer."""
+    import caracal.audio as audio
+    from caracal import db as db_mod
+    from caracal.db import TrackAudio
+
+    db_mod.reset_engine_for_tests(f"sqlite:///{tmp_path / 'audio.sqlite3'}")
+    blob = unit([1, 0]).tobytes()
+    with db_mod._SessionLocal() as session:
+        for tid, provider in (("t000", "deezer"), ("t001", "itunes"), ("t002", None), ("t100", "a-licensed-source")):
+            session.add(TrackAudio(track_id=tid, pipeline="p", provider=provider, embedding=blob, ok=True))
+        session.commit()
+
+        assert audio.LICENSED_AUDIO == frozenset()  # what ships: nothing is licensed
+        assert AudioSpace.load(session, catalog) is None
+        assert audio.refresh_audio_space(session, catalog) is None
+
+        # a licensed source, once there is one, comes back on its own; the previews still do not
+        monkeypatch.setattr(audio, "LICENSED_AUDIO", frozenset({"a-licensed-source"}))
+        loaded = AudioSpace.load(session, catalog)
+        assert [str(catalog.ids[i]) for i in loaded.rows] == ["t100"]
+
+
+def test_the_listening_job_refuses_to_run_without_a_licensed_source(monkeypatch, capsys):
+    import extract_audio
+
+    monkeypatch.setattr("sys.argv", ["extract_audio.py", "--limit", "1", "--find"])
+    assert extract_audio.main() == 2
+    assert "LICENSED_AUDIO is empty" in capsys.readouterr().err
