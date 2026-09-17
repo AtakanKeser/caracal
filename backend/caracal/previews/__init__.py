@@ -1,30 +1,34 @@
 """30-second previews, artwork and store identifiers for the free tier.
 
-Two public, key-less providers:
+One public, key-less provider: the iTunes Search API — preview clip (m4a), artwork, the Apple
+Music catalog id (the same id MusicKit uses for full playback) and a store link that can carry an
+affiliate token. Storefront-aware. Rate limited to roughly 20 requests a minute per IP.
 
-* iTunes Search API – preview clip (m4a), artwork, the Apple Music catalog id (the same id
-  MusicKit uses for full playback) and a store link that can carry an affiliate token.
-  Storefront-aware. Rate limited to roughly 20 requests a minute per IP.
-* Deezer search – preview clip (mp3), artwork and a track link. Generous limits (50 requests
-  per 5 seconds). Used when iTunes is rate limited or has no convincing match.
+What a preview may be used for is Apple's to say, and it says it narrowly
+(https://performance-partners.apple.com/search-api): promotional content exists to promote the
+store content it belongs to, a preview is "streamed only, and not downloaded, saved, cached",
+and it is "not used for independent entertainment value apart from its promotional purpose". So
+the listener's browser streams a clip straight from Apple; it never passes through this server and
+nothing here may fetch one. This docstring used to say previews "may be played anywhere, including
+in the background on phones". That was an assumption, and it was wrong. How the free tier uses
+them — a queue that moves on by itself — is still open against that last clause.
 
-Previews are Apple's / Deezer's promotional clips, so they may be played anywhere, including
-in the background on phones. Results are cached per track and storefront; a temporary
-rate-limit failure is never cached as "unavailable".
+Deezer used to stand in when iTunes was rate limited or had no match, and in practice it was the
+main source: 176,923 cached links against 3,271. Its developer terms allow only "a strictly
+non-commercial purpose", forbid any revenue or data derived from the service, and its signed clip
+URLs had to be relayed through this server to play at all
+(https://developers.deezer.com/termsofuse). The resolver and the relay are removed. The rows it
+left are quarantined: never served, replaced whole when iTunes finds the song, and purged by
+scripts/purge_unlicensed.py.
 
-**A Deezer preview URL is signed and stops serving after about a quarter of an hour.** Measured on
-the cached links, by how old each one was: 20 of 20 still served under fifteen minutes, 1 of 10
-between fifteen and thirty, and 0 of 40 beyond half an hour. iTunes' URLs keep serving for months.
-So a Deezer link may be cached — the *match* is worth keeping, and re-finding it costs a search —
-but it may not be handed out once it is stale, or the listener gets a dead clip, the player reports
-a load failure and the queue skips the song. Thirty thousand of them were being served that way.
+Results are cached per track and storefront; a temporary rate-limit failure is never cached as
+"unavailable".
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import timedelta
 
 import httpx
 from rapidfuzz import fuzz
@@ -37,11 +41,8 @@ from caracal.youtube import clean_name
 log = logging.getLogger("caracal.previews")
 
 ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
-DEEZER_SEARCH_URL = "https://api.deezer.com/search"
-# providers whose clip URLs expire, and how long a cached one may still be handed out. Ten minutes
-# sits inside the band where every link measured still served, with room for a slow client.
-PERISHABLE = {"deezer"}
-FRESH_FOR = timedelta(minutes=10)
+# Providers whose cached rows are never handed out again; see the module docstring.
+QUARANTINED = frozenset({"deezer"})
 MIN_SCORE = 1.0
 BAD_WORDS = ("karaoke", "tribute", "cover", "instrumental", "made famous", "in the style of", "8d", "sped up", "slowed")
 DEFAULT_COUNTRY = "us"
@@ -57,7 +58,7 @@ class PreviewUnavailableNow(Exception):
 
 @dataclass(slots=True)
 class PreviewCandidate:
-    provider: str  # itunes | deezer
+    provider: str  # itunes
     provider_id: int
     title: str
     artist: str
@@ -201,55 +202,9 @@ class ItunesResolver:
         return out
 
 
-class DeezerResolver:
-    name = "deezer"
-
-    def __init__(self):
-        self.http = httpx.Client(timeout=8.0, headers={"User-Agent": "Caracal/1.0"})
-
-    def search(self, track: Track, country: str, limit: int = 6) -> list[PreviewCandidate]:
-        q = f"{track.primary_artist} {clean_name(track.name)}"
-        r = self.http.get(DEEZER_SEARCH_URL, params={"q": q, "limit": limit})
-        if r.status_code == 429:
-            raise RateLimited("deezer 429")
-        r.raise_for_status()
-        body = r.json()
-        if isinstance(body, dict) and body.get("error"):
-            code = body["error"].get("code")
-            if code == 4:  # quota limit exceeded
-                raise RateLimited("deezer quota")
-            return []
-        out: list[PreviewCandidate] = []
-        for d in body.get("data", []):
-            if not d.get("preview") or not d.get("id"):
-                continue
-            album = d.get("album") or {}
-            out.append(
-                PreviewCandidate(
-                    provider="deezer",
-                    provider_id=int(d["id"]),
-                    title=str(d.get("title") or ""),
-                    artist=str((d.get("artist") or {}).get("name") or ""),
-                    duration_s=int(d["duration"]) if isinstance(d.get("duration"), (int, float)) else None,
-                    preview_url=str(d["preview"]),
-                    artwork_url=album.get("cover_xl") or album.get("cover_big"),
-                    link_url=d.get("link"),
-                )
-            )
-        return out
-
-
-def is_stale(link: PreviewLink) -> bool:
-    """Has this cached clip URL stopped serving? True only for providers that sign their URLs."""
-    if link.provider not in PERISHABLE or link.resolved_at is None:
-        return False
-    now = utcnow()
-    return now - link.resolved_at.replace(tzinfo=now.tzinfo) > FRESH_FOR
-
-
 class PreviewService:
     def __init__(self, resolvers: list | None = None):
-        self.resolvers = resolvers if resolvers is not None else [ItunesResolver(), DeezerResolver()]
+        self.resolvers = resolvers if resolvers is not None else [ItunesResolver()]
 
     @property
     def active(self) -> str:
@@ -280,8 +235,9 @@ class PreviewService:
     def resolve(self, track: Track, country: str, session: Session, force: bool = False) -> PreviewLink | None:
         country = (country or DEFAULT_COUNTRY).lower()[:2]
         link = session.get(PreviewLink, (track.id, country))
-        if link and not force:
-            if link.preview_url and not is_stale(link):
+        # a quarantined row is neither an answer nor a reason not to look: it is asked again
+        if link and not force and link.provider not in QUARANTINED:
+            if link.preview_url:
                 return link
             if link.unavailable and (utcnow() - link.resolved_at.replace(tzinfo=utcnow().tzinfo)).days < 7:
                 return None
@@ -294,7 +250,10 @@ class PreviewService:
             session.add(link)
         link.resolved_at = utcnow()
         if best is None:
-            link.preview_url = None
+            # every field, not just the clip: a row Deezer filled must not keep its cover and its
+            # store link under "unavailable"
+            link.provider = link.apple_track_id = link.preview_url = link.artwork_url = None
+            link.link_url = link.apple_url = link.title = link.duration_s = None
             link.unavailable = True
             session.commit()
             return None

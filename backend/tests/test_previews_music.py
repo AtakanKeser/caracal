@@ -129,11 +129,15 @@ def test_feedback_source_is_stored_and_preview_completions_are_weak(app_client):
     assert SIGNAL_WEIGHTS["preview_complete"] < SIGNAL_WEIGHTS["complete"]
 
 
-def test_rate_limited_itunes_falls_back_to_deezer_and_never_poisons_the_cache(catalog, tmp_path):
+def test_a_rate_limited_store_is_never_cached_as_unavailable(catalog, tmp_path):
+    """Deezer used to answer when iTunes would not. Nothing does now, and the song still must not be
+    written down as having no preview over a limit that lifts in a minute."""
     from sqlalchemy import select
 
     from caracal import db as db_mod
-    from caracal.previews import PreviewService, PreviewUnavailableNow, RateLimited
+    from caracal.previews import ItunesResolver, PreviewService, PreviewUnavailableNow, RateLimited
+
+    assert [type(r) for r in PreviewService().resolvers] == [ItunesResolver]  # one store, no stand-in
 
     class Limited:
         name = "itunes"
@@ -141,36 +145,10 @@ def test_rate_limited_itunes_falls_back_to_deezer_and_never_poisons_the_cache(ca
         def search(self, track, country, limit=6):
             raise RateLimited("429")
 
-    class Deezer:
-        name = "deezer"
-
-        def __init__(self, ok=True):
-            self.ok = ok
-
-        def search(self, track, country, limit=6):
-            if not self.ok:
-                raise RateLimited("quota")
-            return [
-                PreviewCandidate(
-                    "deezer",
-                    77,
-                    track.name,
-                    track.primary_artist,
-                    int(track.duration_ms / 1000),
-                    "https://d/p.mp3",
-                    "https://d/c.jpg",
-                    "https://deezer/77",
-                )
-            ]
-
     db_mod.reset_engine_for_tests(f"sqlite:///{tmp_path / 'pv.sqlite3'}")
-    track = catalog.get("t000")
     with db_mod._SessionLocal() as session:
-        link = PreviewService(resolvers=[Limited(), Deezer()]).resolve(track, "tr", session)
-        assert link.provider == "deezer" and link.apple_track_id is None and link.link_url == "https://deezer/77"
-        # both providers limited: a temporary failure, nothing cached
         try:
-            PreviewService(resolvers=[Limited(), Deezer(ok=False)]).resolve(catalog.get("t001"), "tr", session)
+            PreviewService(resolvers=[Limited()]).resolve(catalog.get("t001"), "tr", session)
             raise AssertionError("expected PreviewUnavailableNow")
         except PreviewUnavailableNow:
             pass
@@ -188,38 +166,70 @@ def test_preview_endpoint_reports_temporary_outage_as_503(app_client, fake_previ
     assert r.status_code == 503 and r.headers.get("retry-after") == "5"
 
 
-def test_an_expired_deezer_clip_is_looked_up_again():
-    """Deezer signs its URLs and they stop serving after about a quarter of an hour, so a cached
-    one may be remembered but not handed out."""
-    from datetime import timedelta
-
+def _deezer_row(tid: str):
     from caracal.db import PreviewLink, utcnow
-    from caracal.previews import FRESH_FOR, is_stale
 
-    fresh = PreviewLink(
-        track_id="t000",
-        country="us",
+    return PreviewLink(
+        track_id=tid,
+        country="tr",
         provider="deezer",
-        preview_url="https://cdn.deezer.com/fresh.mp3",
+        preview_url="https://cdn.deezer.com/clip.mp3",
+        artwork_url="https://cdn.deezer.com/cover.jpg",
+        link_url="https://deezer.com/track/77",
+        title="from deezer",
+        duration_s=30,
         resolved_at=utcnow(),
         unavailable=False,
     )
-    stale = PreviewLink(
-        track_id="t001",
-        country="us",
-        provider="deezer",
-        preview_url="https://cdn.deezer.com/stale.mp3",
-        resolved_at=utcnow() - FRESH_FOR - timedelta(minutes=1),
-        unavailable=False,
-    )
-    old_itunes = PreviewLink(
-        track_id="t002",
-        country="us",
-        provider="itunes",
-        preview_url="https://audio-ssl.itunes.apple.com/old.m4a",
-        resolved_at=utcnow() - timedelta(days=30),
-        unavailable=False,
-    )
-    assert not is_stale(fresh)
-    assert is_stale(stale)
-    assert not is_stale(old_itunes)  # Apple's keep serving for months
+
+
+def test_rows_deezer_left_are_never_served(catalog, tmp_path, fake_previews):
+    """176,923 cached links came from Deezer, whose terms allow no commercial use. They wait for the
+    purge; until then a fresh one is still not an answer, and nothing of it survives a second look."""
+    from caracal import db as db_mod
+    from caracal.previews import PreviewService, PreviewUnavailableNow, RateLimited
+
+    class Nothing:
+        name = "itunes"
+
+        def search(self, track, country, limit=6):
+            return []
+
+    class Limited:
+        name = "itunes"
+
+        def search(self, track, country, limit=6):
+            raise RateLimited("429")
+
+    db_mod.reset_engine_for_tests(f"sqlite:///{tmp_path / 'q.sqlite3'}")
+    with db_mod._SessionLocal() as session:
+        for tid in ("t000", "t001", "t002"):
+            session.add(_deezer_row(tid))
+        session.commit()
+
+        # iTunes knows the song: its answer replaces the row whole
+        link = PreviewService(resolvers=[fake_previews]).resolve(catalog.get("t000"), "tr", session)
+        assert link.provider == "itunes" and "deezer" not in (link.preview_url + (link.artwork_url or "") + (link.link_url or ""))
+        assert fake_previews.calls  # the cached row was not a reason to skip the lookup
+
+        # iTunes does not: the row says so and keeps no cover, link or title of Deezer's
+        assert PreviewService(resolvers=[Nothing()]).resolve(catalog.get("t001"), "tr", session) is None
+        row = session.get(db_mod.PreviewLink, ("t001", "tr"))
+        assert row.unavailable and row.provider is None
+        assert (row.preview_url, row.artwork_url, row.link_url, row.title, row.duration_s) == (None, None, None, None, None)
+
+        # iTunes cannot be asked right now: not served either, and left alone for the next try
+        try:
+            PreviewService(resolvers=[Limited()]).resolve(catalog.get("t002"), "tr", session)
+            raise AssertionError("expected PreviewUnavailableNow")
+        except PreviewUnavailableNow:
+            pass
+        assert session.get(db_mod.PreviewLink, ("t002", "tr")).provider == "deezer"
+
+
+def test_the_clip_relay_is_gone(app_client):
+    """A preview is "streamed only, and not downloaded, saved, cached": this server never carries one."""
+    tid = app_client.get("/catalog/search", params={"q": "queen"}).json()[0]["id"]
+    assert app_client.get(f"/catalog/tracks/{tid}/clip").status_code == 404
+    body = app_client.get(f"/catalog/tracks/{tid}/preview", params={"country": "tr"}).json()
+    assert body["preview_url"] == "https://audio/preview.m4a"  # the store's own URL, handed out as it is

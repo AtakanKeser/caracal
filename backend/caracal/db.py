@@ -277,7 +277,7 @@ class PreviewLink(Base):
 
     track_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     country: Mapped[str] = mapped_column(String(2), primary_key=True, default="us")
-    provider: Mapped[str | None] = mapped_column(String(16), nullable=True)  # itunes | deezer
+    provider: Mapped[str | None] = mapped_column(String(16), nullable=True)  # itunes; "deezer" rows are quarantined
     apple_track_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # Apple Music catalog id (itunes only)
     preview_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     artwork_url: Mapped[str | None] = mapped_column(String(500), nullable=True)

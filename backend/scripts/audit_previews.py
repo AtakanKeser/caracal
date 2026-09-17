@@ -1,8 +1,7 @@
 """Measure free-tier coverage: how many sampled catalog tracks get a 30-second preview.
 
 Uses the same stratified sample as audit_youtube.py and resolves through the preview service
-(iTunes first, Deezer as fallback, cached in the real database), paced under the iTunes rate
-limit.
+(the iTunes Search API, cached in the real database), paced under the iTunes rate limit.
 
 Usage: uv run python scripts/audit_previews.py [--country tr] [--n-per-group 5] [--seed 1] [--rpm 18]
 """

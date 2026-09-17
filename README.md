@@ -71,11 +71,12 @@ frontend (React + Vite)                     backend (FastAPI, Python 3.12)
   parser as fallback and a circuit breaker so a dead API key never slows the app down.
 - **Previews** ([`backend/caracal/previews/`](backend/caracal/previews/)): the iTunes Search API needs no key and
   returns, per storefront, a 30-second clip, artwork and the Apple Music catalog id that MusicKit
-  later uses for full playback; Deezer's public search is the fallback when iTunes is rate limited
-  (about 20 requests a minute) or has no convincing match. Matches are scored like the YouTube ones
-  and cached, a temporary rate limit is never cached, and `scripts/warm_previews.py` pre-resolves the
-  most popular tracks at a safe pace. `scripts/audit_previews.py` on the 45-track sample: 45 found
-  (42 iTunes, 3 Deezer), 96 % with matching durations.
+  later uses for full playback. It is the only source: it is rate limited (about 20 requests a
+  minute) and there is no stand-in, because the one there was, Deezer's public search, allows no
+  commercial use. Apple's clips are streamed by the browser straight from Apple and never pass
+  through this server. Matches are scored like the YouTube ones and cached, a temporary rate limit
+  is never cached, and `scripts/warm_previews.py` pre-resolves the most popular tracks at a safe
+  pace. `scripts/audit_previews.py` on the 45-track sample found 42 on iTunes.
 - **Apple Music** ([`backend/caracal/music.py`](backend/caracal/music.py)): with an Apple Developer account's Team ID
   and MusicKit key the backend signs ES256 developer tokens; the client then plays full songs
   with the listener's own subscription. Without the keys the feature is simply reported as off.
