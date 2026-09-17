@@ -75,7 +75,9 @@ merges that device's anonymous listening into the account.
 ## Checklist before going public
 
 - buy the domain (caracal.fm / caracalmusic.com were free on 2026-09-08) and add it in Vercel;
-- a YouTube Data API key instead of yt-dlp (`YOUTUBE_API_KEY`), and a language-model key
+- a YouTube Data API key (`YOUTUBE_API_KEY`; without one YouTube mode is off) and, before any
+  real traffic, YouTube's compliance audit for a higher quota — the default 10,000 units a day
+  is about a hundred first-time matches; and a language-model key
   (`ANTHROPIC_API_KEY`) so the DJ chat is smarter than the rule interpreter;
 - privacy policy and terms (KVKK / GDPR): the app stores a profile id, optional Google account
   e-mail, likes, skips and plays;

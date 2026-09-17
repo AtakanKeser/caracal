@@ -262,7 +262,8 @@ class VideoLink(Base):
     track_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     video_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     title: Mapped[str | None] = mapped_column(String(300), nullable=True)
-    source: Mapped[str | None] = mapped_column(String(16), nullable=True)  # data_api | ytdlp
+    # data_api. "ytdlp" and NULL are rows the removed scraper wrote: never served, see youtube.resolve
+    source: Mapped[str | None] = mapped_column(String(16), nullable=True)
     duration_s: Mapped[int | None] = mapped_column(Integer, nullable=True)
     resolved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     unavailable: Mapped[bool] = mapped_column(Boolean, default=False)  # nothing found

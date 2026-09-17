@@ -1,8 +1,12 @@
 """Audit YouTube resolution quality on a stratified sample of catalog tracks.
 
-For each track: search with the configured resolvers, pick the best candidate, then ask
+For each track: search through the YouTube Data API, pick the best candidate, then ask
 YouTube's oEmbed endpoint whether that video can be embedded (401 = embedding disabled,
 403 = private, 404 = gone). Prints a table and summary rates.
+
+Needs YOUTUBE_API_KEY, and spends real quota: a search is 100 of the 10,000 units a project gets
+a day, so the default sample (5 per group) is most of a day's allowance. Run it on a day nobody
+needs the rest, or lower --n-per-group.
 
 Usage: uv run python scripts/audit_youtube.py [--n-per-group 5] [--seed 1]
 """
@@ -56,7 +60,10 @@ def main() -> int:
 
     cat = get_catalog()
     svc = VideoService()
-    resolver = svc.resolvers[-1]
+    if not svc.available:
+        print("YOUTUBE_API_KEY is not set, and there is no other way to search YouTube: nothing to audit", file=sys.stderr)
+        return 2
+    resolver = svc.resolvers[0]
     rows = []
     t_all = time.time()
     for group, i in sample_tracks(args.n_per_group, args.seed):

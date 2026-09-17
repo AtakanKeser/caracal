@@ -43,9 +43,9 @@ Usage: uv run --directory backend python scripts/eval_next_item.py [--max-per-pr
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import json
-import contextlib
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass, field

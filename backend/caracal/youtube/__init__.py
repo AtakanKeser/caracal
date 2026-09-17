@@ -1,10 +1,15 @@
 """Map catalog tracks to playable YouTube videos.
 
-Two search back-ends, chosen by configuration:
-  data_api  YouTube Data API v3 (needs YOUTUBE_API_KEY; 100 quota units per search)
-  ytdlp     yt-dlp's `ytsearch` extractor (no key, slower, unofficial)
-In "auto" mode the Data API is used when a key exists and yt-dlp takes over when the
-key is missing or the daily quota is exhausted.
+One search back-end: the YouTube Data API v3 (needs YOUTUBE_API_KEY; a search costs 100 of the
+10,000 units a project gets a day, so about a hundred first-time matches). Without a key there is
+no YouTube mode at all, and when the day's quota is spent the songs already matched keep playing
+while the rest are unavailable *for now* — nothing else is asked instead.
+
+There used to be a second back-end, yt-dlp's `ytsearch`, which took over in both cases. It read
+YouTube's internal search endpoint, which the API Services terms, the Developer Policies (III.D
+undocumented APIs, III.E scraping, III.I any technology other than the API Services) and
+robots.txt all rule out, and reaching for it *because* the quota had run out was a breach of its
+own. It is removed rather than switched off, so no setting can bring it back.
 
 Candidates are ranked by how well the title carries the song and artist, how close the
 duration is, and a few tell-tale words (official audio good, karaoke bad). A pick must
@@ -12,6 +17,8 @@ clear a minimum score, otherwise the track is reported as unavailable rather tha
 the wrong song. The final pick is verified with YouTube's oEmbed endpoint, which answers
 401/403/404 for videos that cannot be embedded, so the player almost never hits an error.
 Results are cached in the video_links table; videos the embed still refuses are remembered.
+A cached row is handed out only while the back-end that wrote it is still configured, which is
+what keeps the scraper's old rows out of the player until they are purged.
 """
 
 from __future__ import annotations
@@ -19,6 +26,8 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import httpx
 from rapidfuzz import fuzz
@@ -171,42 +180,6 @@ class DataApiResolver:
         ]
 
 
-class YtDlpResolver:
-    name = "ytdlp"
-
-    def __init__(self):
-        import yt_dlp
-
-        self._ydl = yt_dlp.YoutubeDL(
-            {
-                "quiet": True,
-                "no_warnings": True,
-                "skip_download": True,
-                "extract_flat": True,
-                "noplaylist": True,
-                "socket_timeout": 10,
-            }
-        )
-
-    def search(self, query: str, limit: int = 5) -> list[VideoCandidate]:
-        info = self._ydl.extract_info(f"ytsearch{limit}:{query}", download=False)
-        out: list[VideoCandidate] = []
-        for e in (info or {}).get("entries", []) or []:
-            if not e or not e.get("id"):
-                continue
-            dur = e.get("duration")
-            out.append(
-                VideoCandidate(
-                    video_id=str(e["id"]),
-                    title=str(e.get("title") or ""),
-                    duration_s=int(dur) if isinstance(dur, (int, float)) else None,
-                    channel=e.get("channel") or e.get("uploader"),
-                    live=str(e.get("live_status") or "") in ("is_live", "is_upcoming", "post_live"),
-                )
-            )
-        return out
-
-
 def _iso8601_seconds(s: str) -> int:
     m = re.match(r"P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", s or "")
     if not m:
@@ -243,49 +216,77 @@ class OEmbedChecker:
 # ---------------------------------------------------------------- service
 
 
+PACIFIC = ZoneInfo("America/Los_Angeles")  # the Data API's quota day ends at midnight Pacific
+
+
+def next_quota_day(now: datetime) -> datetime:
+    """When a quota spent at `now` comes back."""
+    local = now.astimezone(PACIFIC)
+    return (local + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
 class VideoService:
     def __init__(self, settings: Settings | None = None, resolvers: list | None = None, checker: OEmbedChecker | None = None):
         s = settings or get_settings()
         if resolvers is not None:
             self.resolvers = resolvers
         else:
-            self.resolvers = []
-            if s.youtube_resolver in ("auto", "data_api") and s.youtube_api_key:
-                self.resolvers.append(DataApiResolver(s.youtube_api_key))
-            if s.youtube_resolver in ("auto", "ytdlp") or not self.resolvers:
-                self.resolvers.append(YtDlpResolver())
+            self.resolvers = [DataApiResolver(s.youtube_api_key)] if s.youtube_api_key else []
         self.checker = checker if checker is not None else (OEmbedChecker() if s.youtube_verify_embeds else None)
-        self._quota_hit: set[str] = set()
+        self._quota_until: datetime | None = None
+
+    @property
+    def available(self) -> bool:
+        """Is there a back-end to ask at all? False means YouTube mode is off, not that a song is missing."""
+        return bool(self.resolvers)
 
     @property
     def active(self) -> str:
-        return ",".join(r.name for r in self.resolvers if r.name not in self._quota_hit)
+        return ",".join(r.name for r in self.resolvers) or "off"
 
-    def _search(self, track: Track) -> tuple[list[VideoCandidate], str | None]:
+    def _quota_spent(self) -> bool:
+        if self._quota_until is None:
+            return False
+        if utcnow() >= self._quota_until:
+            self._quota_until = None
+            return False
+        return True
+
+    def _search(self, track: Track) -> tuple[list[VideoCandidate], str | None, bool]:
+        """(candidates, back-end name, asked). `asked` is False when nothing could be asked — no key,
+        the day's quota spent, the API unreachable — which says nothing about the song."""
+        if self._quota_spent():
+            return [], None, False
         for r in self.resolvers:
-            if r.name in self._quota_hit:
-                continue
             try:
-                candidates = r.search(search_query(track), limit=6)
-                if candidates:
-                    return candidates, r.name
+                return r.search(search_query(track), limit=6), r.name, True
             except QuotaExceeded:
-                log.warning("YouTube Data API quota exhausted, switching to yt-dlp for the rest of the day")
-                self._quota_hit.add(r.name)
+                self._quota_until = next_quota_day(utcnow())
+                log.warning("YouTube Data API quota spent: matched songs keep playing, new ones wait until %s", self._quota_until)
+                return [], None, False
             except Exception as exc:  # network / parsing
                 log.warning("resolver %s failed for %s: %s", r.name, track.id, exc)
-        return [], None
+        return [], None, False
 
     def resolve(self, track: Track, session: Session, force: bool = False) -> VideoLink | None:
         link = session.get(VideoLink, track.id)
-        if link and not force:
+        # A cached row counts only while the back-end that wrote it is still configured. That keeps
+        # the 601 rows the scraper wrote (and 31 older ones with no source at all) out of the player:
+        # never handed out, never a reason not to search. The API's answer replaces them one by one
+        # and scripts/purge_unlicensed.py removes the rest.
+        trusted = link is not None and link.source in {r.name for r in self.resolvers}
+        if trusted and not force:
             if link.video_id and link.video_id not in (link.bad_video_ids or []):
                 return link
             if link.unavailable and (utcnow() - link.resolved_at.replace(tzinfo=utcnow().tzinfo)).days < 7:
                 return None
         exclude = set(link.bad_video_ids or []) if link else set()
 
-        candidates, source = self._search(track)
+        candidates, source, asked = self._search(track)
+        if not asked:
+            # Nothing was asked, so nothing was learned. Writing "unavailable" here would hide the
+            # song for a week over a spent quota or a dropped connection.
+            return None
         best = None
         for cand in rank_candidates(track, candidates, exclude):
             if self.checker is not None and self.checker.embeddable(cand.video_id) is False:
@@ -301,17 +302,14 @@ class VideoService:
         link.bad_video_ids = sorted(exclude)
         link.resolved_at = utcnow()
         link.source = source
-        if best is None:
-            link.video_id = None
-            link.unavailable = True
-            session.commit()
-            return None
-        link.video_id = best.video_id
-        link.title = best.title
-        link.duration_s = best.duration_s
-        link.unavailable = False
+        # every field is written, found or not: a row the scraper filled must not keep its title
+        # and length under the API's name
+        link.video_id = best.video_id if best else None
+        link.title = best.title if best else None
+        link.duration_s = best.duration_s if best else None
+        link.unavailable = best is None
         session.commit()
-        return link
+        return link if best else None
 
     def report_unplayable(self, track: Track, video_id: str, session: Session) -> VideoLink | None:
         """The embedded player refused this video; remember it and find another one."""

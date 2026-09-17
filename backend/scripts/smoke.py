@@ -1,4 +1,6 @@
-"""End-to-end smoke test against a running backend (real catalog, real YouTube search).
+"""End-to-end smoke test against a running backend (real catalog).
+
+The video step is a real YouTube search when YOUTUBE_API_KEY is set, and a 404 otherwise.
 
 Usage: uv run python scripts/smoke.py [http://localhost:8010]
 """

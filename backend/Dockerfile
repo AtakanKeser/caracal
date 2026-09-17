@@ -26,7 +26,6 @@ RUN mkdir -p /app/data/db
 
 ENV DATABASE_URL=sqlite:////app/data/db/caracal.sqlite3 \
     DATA_DIR=/app/data \
-    YOUTUBE_RESOLVER=auto \
     PORT=8010
 EXPOSE 8010
 WORKDIR /app/backend

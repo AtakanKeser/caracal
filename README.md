@@ -28,8 +28,8 @@ frontend (React + Vite)                     backend (FastAPI, Python 3.12)
                                            └──────┬─────────────┬────────────┬────┘
                                                   │             │            │
                                      catalog.parquet     SQLite (profiles,   iTunes Search API,
-                                     + features.npy      feedback, plays,    YouTube Data API
-                                     2.2M tracks,        media caches)       or yt-dlp, MusicKit
+                                     + features.npy      feedback, plays,    YouTube Data API,
+                                     2.2M tracks,        media caches)       MusicKit
                                      numpy cosine kNN
 ```
 
@@ -80,12 +80,12 @@ frontend (React + Vite)                     backend (FastAPI, Python 3.12)
   and MusicKit key the backend signs ES256 developer tokens; the client then plays full songs
   with the listener's own subscription. Without the keys the feature is simply reported as off.
 - **Playback** ([`backend/caracal/youtube/`](backend/caracal/youtube/)): each track is matched to a YouTube video
-  by title similarity and duration, via the Data API when a key is configured and yt-dlp
-  otherwise. A pick must clear a minimum score (better no video than the wrong song), shorts,
+  by title similarity and duration, through the YouTube Data API. A key is required: there is
+  no key-less search, because YouTube's terms rule scraping out. A pick must clear a minimum score (better no video than the wrong song), shorts,
   live streams and loops are excluded, and the final pick is verified with YouTube's oEmbed
   endpoint so the embed almost never hits an error. Matches are cached in SQLite; videos the
   embed still refuses are remembered and replaced. `scripts/audit_youtube.py` measures the
-  match rate on a stratified sample (last run: 43/45 matched, 100 % of them embeddable).
+  match rate on a stratified sample; every search costs 100 quota units, so size it to the day.
   The player itself handles blocked autoplay, stalls, media keys and remembers the volume.
 - **Knowledge cards** ([`backend/scripts/build_cards.py`](backend/scripts/build_cards.py),
   [`backend/caracal/cards.py`](backend/caracal/cards.py)): filters can match values, never meaning,
@@ -123,18 +123,19 @@ npm run dev                                 # http://localhost:5173 (any port in
 ```
 
 Copy [`.env.example`](.env.example) to `.env` in the repository root to add API keys. Nothing is
-required: without keys the rule-based interpreter and yt-dlp search are used.
+required to start: without keys the rule-based interpreter answers and previews play. YouTube
+mode stays off until `YOUTUBE_API_KEY` is set.
 
 | Variable | Effect |
 |---|---|
 | `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | enables the LLM interpreter (Anthropic wins if both are set) |
-| `YOUTUBE_API_KEY` | uses the official Data API (10k units/day ≈ 100 new tracks) before yt-dlp |
+| `YOUTUBE_API_KEY` | turns YouTube mode on: video search through the official Data API (10k units/day ≈ 100 first-time matches, cached afterwards) |
 | `APPLE_TEAM_ID`, `APPLE_MUSICKIT_KEY_ID`, `APPLE_MUSICKIT_PRIVATE_KEY_PATH` | enables Apple Music full playback (MusicKit) |
 | `APPLE_AFFILIATE_TOKEN` | appended to Apple Music links |
 | `GOOGLE_CLIENT_ID`, `SESSION_SECRET` | Sign in with Google and the session tokens it issues |
 | `FREE_LLM_COMMANDS_PER_DAY` | daily language-model chat budget of the free plan |
 | `RULES_FAST_PATH` | answer short, unambiguous commands from the rule parser instead of the model (default on) |
-| `INTERPRETER`, `YOUTUBE_RESOLVER` | force a provider: `rules`, `anthropic`, `openai` / `data_api`, `ytdlp` |
+| `INTERPRETER` | force a provider: `rules`, `anthropic`, `openai` |
 | `QUEUE_SIZE`, `MAX_PER_ARTIST_IN_QUEUE`, `RECENT_PLAY_WINDOW` | recommendation knobs |
 
 ## Deploying

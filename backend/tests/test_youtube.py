@@ -76,3 +76,131 @@ def test_search_query_and_iso_duration(catalog):
     assert _iso8601_seconds("PT3M45S") == 225
     assert _iso8601_seconds("PT1H2M") == 3720
     assert _iso8601_seconds("garbage") == 0
+
+
+# ----------------------------------------------------------------------------- one back-end, no stand-in
+
+
+def _service(resolvers, tmp_path, name="yt.sqlite3"):
+    from caracal import db as db_mod
+    from caracal.config import get_settings
+
+    db_mod.reset_engine_for_tests(f"sqlite:///{tmp_path / name}")
+    return VideoService(get_settings(), resolvers=resolvers, checker=None), db_mod
+
+
+class _Api:
+    """Stands in for the Data API: one convincing candidate per song, and a count of what it was asked."""
+
+    name = "data_api"
+
+    def __init__(self, fail: Exception | None = None):
+        self.calls = 0
+        self.fail = fail
+
+    def search(self, query, limit=5):
+        self.calls += 1
+        if self.fail is not None:
+            raise self.fail
+        artist = query.split(" - ")[0]
+        return [VideoCandidate("v_api", f"{query} (Official Audio)", 200, f"{artist} - Topic")]
+
+
+def test_a_spent_quota_never_marks_a_song_unavailable(catalog, tmp_path):
+    """The scraper used to take over here. Nothing does now, and the song is not written down as
+    having no video either: that would hide it for a week over a quota that comes back tomorrow."""
+    from caracal.db import VideoLink
+    from caracal.youtube import QuotaExceeded
+
+    api = _Api(fail=QuotaExceeded("quota"))
+    svc, db_mod = _service([api], tmp_path)
+    with db_mod._SessionLocal() as session:
+        assert svc.resolve(catalog.get("t000"), session) is None
+        assert session.get(VideoLink, "t000") is None  # nothing learned, nothing written
+        assert svc.resolve(catalog.get("t001"), session) is None
+    assert api.calls == 1  # the second song did not spend a request on a quota already known to be gone
+
+    api.fail = None
+    svc._quota_until = None  # the quota day turns over
+    with db_mod._SessionLocal() as session:
+        assert svc.resolve(catalog.get("t000"), session).video_id == "v_api"
+
+
+def test_a_dropped_connection_is_not_a_missing_video(catalog, tmp_path):
+    from caracal.db import VideoLink
+
+    svc, db_mod = _service([_Api(fail=RuntimeError("connection reset"))], tmp_path)
+    with db_mod._SessionLocal() as session:
+        assert svc.resolve(catalog.get("t000"), session) is None
+        assert session.get(VideoLink, "t000") is None
+
+
+def test_the_quota_comes_back_at_midnight_pacific():
+    from datetime import UTC, datetime
+
+    from caracal.youtube import next_quota_day
+
+    # 17 Sep 2026 20:00 UTC is 13:00 PDT, so the quota returns at 18 Sep 00:00 PDT = 07:00 UTC
+    back = next_quota_day(datetime(2026, 9, 17, 20, 0, tzinfo=UTC))
+    assert back.astimezone(UTC) == datetime(2026, 9, 18, 7, 0, tzinfo=UTC)
+
+
+def test_rows_the_scraper_wrote_are_never_served(catalog, tmp_path):
+    """601 rows in the real table came from yt-dlp and 31 older ones carry no source. They wait for
+    the purge, and until then they must not reach a player or stand in for a search."""
+    from caracal.db import VideoLink, utcnow
+
+    api = _Api()
+    svc, db_mod = _service([api], tmp_path)
+    with db_mod._SessionLocal() as session:
+        for tid, source in (("t000", "ytdlp"), ("t001", None)):
+            session.add(
+                VideoLink(track_id=tid, video_id="scraped", title="scraped title", duration_s=999, source=source, resolved_at=utcnow(), bad_video_ids=[])
+            )
+        session.commit()
+        for tid in ("t000", "t001"):
+            link = svc.resolve(catalog.get(tid), session)
+            assert (link.video_id, link.source, link.duration_s) == ("v_api", "data_api", 200)
+            assert "scraped" not in (link.title or "")
+    assert api.calls == 2  # the cached rows were not a reason to skip the search
+
+    # with no back-end configured the rows are simply not there, and they are left as they were
+    off, db_mod = _service([], tmp_path, name="off.sqlite3")
+    with db_mod._SessionLocal() as session:
+        session.add(VideoLink(track_id="t002", video_id="scraped", source="ytdlp", resolved_at=utcnow(), bad_video_ids=[]))
+        session.commit()
+        assert off.resolve(catalog.get("t002"), session) is None
+        assert session.get(VideoLink, "t002").video_id == "scraped"
+
+
+def test_a_song_the_api_cannot_find_keeps_nothing_of_the_scrapers(catalog, tmp_path):
+    from caracal.db import VideoLink, utcnow
+
+    class Nothing(_Api):
+        def search(self, query, limit=5):
+            self.calls += 1
+            return []
+
+    svc, db_mod = _service([Nothing()], tmp_path)
+    with db_mod._SessionLocal() as session:
+        session.add(VideoLink(track_id="t000", video_id="scraped", title="scraped title", duration_s=999, source="ytdlp", resolved_at=utcnow(), bad_video_ids=[]))
+        session.commit()
+        assert svc.resolve(catalog.get("t000"), session) is None
+        row = session.get(VideoLink, "t000")
+        assert (row.video_id, row.title, row.duration_s, row.source, row.unavailable) == (None, None, None, "data_api", True)
+
+
+def test_without_a_key_youtube_mode_is_off_and_says_so(app_client, monkeypatch):
+    from caracal import youtube as yt
+    from caracal.config import get_settings
+
+    settings = get_settings()
+    monkeypatch.setattr(settings, "youtube_api_key", None)
+    svc = VideoService(settings, checker=None)
+    assert svc.resolvers == [] and not svc.available and svc.active == "off"
+
+    assert app_client.get("/music/config").json()["youtube"] is True  # the fixture has a back-end
+    yt.set_video_service(svc)
+    assert app_client.get("/music/config").json()["youtube"] is False
+    tid = app_client.get("/catalog/search", params={"q": "queen"}).json()[0]["id"]
+    assert app_client.get(f"/catalog/tracks/{tid}/video").status_code == 404

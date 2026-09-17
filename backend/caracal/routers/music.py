@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException
 from caracal.config import get_settings
 from caracal.music import apple_developer_token, apple_music_configured
 from caracal.schemas import AppleTokenOut, MusicConfigOut
+from caracal.youtube import get_video_service
 
 router = APIRouter(prefix="/music", tags=["music"])
 
@@ -15,7 +16,11 @@ router = APIRouter(prefix="/music", tags=["music"])
 def music_config():
     s = get_settings()
     return MusicConfigOut(
-        previews="itunes", youtube=True, apple_music=apple_music_configured(s), affiliate_token=s.apple_affiliate_token
+        previews="itunes",
+        # no key, no YouTube mode: the client should not offer a player that cannot find a video
+        youtube=get_video_service().available,
+        apple_music=apple_music_configured(s),
+        affiliate_token=s.apple_affiliate_token,
     )
 
 
