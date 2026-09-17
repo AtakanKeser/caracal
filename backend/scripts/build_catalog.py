@@ -4,7 +4,10 @@ Inputs (repository-relative, overridable with flags; the last two are optional a
 `scripts/fetch_sources.py`):
   data/raw/cleaned_tracks.csv         256k tracks with Spotify audio features, release dates,
                                       popularity (the original project's data)
-  data/raw/add_genres_state.json      partial artist-genre crawl from the old project
+  data/raw/add_genres_state.json      partial artist-genre crawl from the old project. Optional, and on
+                                      its way out: it was fetched with Spotify developer credentials
+                                      and their terms forbid storing it (scripts/purge_unlicensed.py
+                                      deletes it). The build runs without it; do not recreate it.
   data/raw/spotify_2m.parquet         2.36M tracks with audio features (no year / popularity)
   data/raw/spotify_114k_genres.csv    114k tracks with a genre label and popularity
 

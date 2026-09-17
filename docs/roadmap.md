@@ -288,6 +288,16 @@ analysis. Regression into the old 9-dim space only where it supports an existing
 Rough machine budget for the later bulk run: 285k × ~1 s / 8 cores ≈ 10 h of CPU (CLAP unmeasured),
 150–285 GB of downloads, about a day of Deezer-first preview resolution.
 
+**Void since 2026-09-17.** The bulk run happened — 173,028 songs between 10 and 12 September — and
+should not have. Store previews may not be downloaded or analysed: Apple's are "streamed only, and
+not downloaded, saved, cached", for promotion; Deezer's terms allow no commercial use and no data
+derived from the service. The job is parked (`scripts/extract_audio.py` refuses to run), what it
+measured is quarantined (`caracal.audio.LICENSED_AUDIO` is empty) and waits for
+`scripts/purge_unlicensed.py`. Audio analysis comes back only for audio licensed for analysis. The
+measured cost of doing without: held-out neighbours 0.219 → 0.177 (chance 0.091). Artist-level
+co-listening from ListenBrainz is the intended replacement (56.7 % of matched songs, family purity
+0.705 against CLAP's 0.480), once the catalog is keyed by MBID.
+
 **Phase 2 details, on-demand ingestion.** Search the supported stores → match on title, artist,
 duration and version → create an internal record when confidence suffices → save the metadata card
 and the playback match → add to the recent index → queue card enrichment and audio analysis → merge
@@ -346,7 +356,7 @@ personal memory live in different data areas.
 **Risks and mitigations.** Card errors at medium confidence → confidence-weighted scoring, a "wrong
 info" report, verification priority for asked-about facts, frequently recommended records,
 low-confidence or contradictory fields and reported records. Rate limits and bans → resumable jobs,
-backoff, Deezer first. RAM growth → tiers, eviction, int8 cold index. Ranker overfitting → minimum
+backoff (the "Deezer first" that stood here is void: Deezer is off since 2026-09-17). RAM growth → tiers, eviction, int8 cold index. Ranker overfitting → minimum
 samples, regularisation, shadow mode, rollback. CLAP's text side is English-only → the planner
 writes English descriptors; e5's cross-lingual matching is verified.
 

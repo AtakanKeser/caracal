@@ -5,16 +5,24 @@ A conversational music DJ. Tell it what you feel like ("sad 90s hip hop", "play 
 learns from what you like, skip and finish, and plays it.
 
 **Sound sources are tiered.** The free tier plays 30-second previews from Apple's public
-iTunes Search API (artwork, storefront-aware, works in the background on phones) and, on the
-web, can switch to the YouTube embed for full videos. Listeners with an Apple Music
-subscription connect it and get full-length playback through MusicKit; that is also the path
-to the mobile app and CarPlay. The free plan sends a daily budget of chat commands to the
-language model; player controls and the rule-based interpreter are unlimited.
+iTunes Search API (artwork, storefront-aware), streamed by the browser straight from Apple, and,
+where a YouTube Data API key is configured, can switch to the official YouTube embed for full
+videos. Listeners with an Apple Music subscription connect it and get full-length playback
+through MusicKit. The free plan sends a daily budget of chat commands to the language model;
+player controls and the rule-based interpreter are unlimited.
+
+Two things this paragraph used to promise and no longer does: previews playing in the background
+on phones, and MusicKit as the road to a mobile app and CarPlay. Apple licenses previews for
+promotion, not as a listening product, YouTube's terms rule out background playback of the
+embed, and an App Store app brings its own rules for both. See the launch review before building
+towards either.
 
 This is a ground-up rebuild of a 2025 prototype ("Fennec") that depended on Spotify's
 recommendation, audio-feature and playback APIs. Those were closed to new apps, so the new
-version owns its own catalog, similarity model and taste profile. The old code is kept in
-[`legacy/`](legacy/) for reference.
+version needs no Spotify account and no Spotify playback, and keeps its own similarity model and
+taste profile. The catalog is not yet its own: it is built from public datasets of Spotify
+metadata and is being re-sourced from MusicBrainz, Discogs, Wikidata and ListenBrainz
+([`docs/roadmap.md`](docs/roadmap.md)). The old code is kept in [`legacy/`](legacy/) for reference.
 
 ## How it works
 

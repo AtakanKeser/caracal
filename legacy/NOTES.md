@@ -47,3 +47,7 @@ cd backend && npm install && npm start
 
 - Demo videoları (Mayıs 2025 ekran kayıtları, toplam ~1,3 GB) hâlâ `~/Desktop/Fennec_HerŞey/` içinde; `FennecDemo.MOV` en derli toplu olanı.
 - Portfolyo sitesindeki 30 saniyelik klip: `~/Desktop/PortfolioWebsite/public/media/fennec-demo.mp4`.
+
+## 2026-09-17: Spotify tarama betikleri kaldırıldı
+
+`fennec_ai_dj/spotify_api.py`, `local_ml/add_genres.py` ve `local_ml/trying.py` depodan çıkarıldı (git geçmişinde duruyorlar). Üçü de Spotify Web API'sine geliştirici kimlik bilgileriyle bağlanıyordu; `add_genres.py` sanatçı türlerini toplu çekip `data/raw/add_genres_state.json` dosyasına yazan betikti. Spotify Geliştirici Koşulları (bölüm IV) bu içeriğin saklanmasını ve veritabanına dönüştürülmesini yasaklıyor ve kısıt sözleşme bittikten sonra da sürüyor. `spotify_api.py` gidince bu klasördeki eski prototip artık içe aktarılamıyor; zaten çalışmıyordu (Spotify uçları kapattı) ve eski geliştirici uygulaması panelden silinince hiç çalışmayacak.
