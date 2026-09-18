@@ -291,6 +291,7 @@ def _serve(cat, tmp_path, fake_resolver, fake_previews, monkeypatch):
     monkeypatch.setattr(settings, "data_dir", tmp_path)
     monkeypatch.setattr(settings, "queue_size", 4)  # the fixture catalog is tiny
     monkeypatch.setattr(settings, "youtube_verify_embeds", False)  # no network in tests
+    monkeypatch.setattr(settings, "wildcard_rate", 0.0)  # queues are unseeded here; tests that want one turn it on
     db_mod.reset_engine_for_tests(f"sqlite:///{tmp_path / 'test.sqlite3'}")
     deps.set_interpreter(Interpreter(settings, families=cat.families))
     yt.set_video_service(yt.VideoService(settings, resolvers=[fake_resolver], checker=None))

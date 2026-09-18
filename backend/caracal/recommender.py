@@ -97,6 +97,16 @@ NO_AUDIO_SHARE = 0.25
 MIN_POOL = 3  # a filter set must leave at least max(queue size, this) tracks or it gets relaxed
 FATIGUE_WINDOW = 20  # plays; an artist heard several times recently is rested for a while
 EXPLORE_AFTER = 5  # feedback signals before one discovery slot is added to each queue
+# The wildcard. Every other slot is the scorer agreeing with itself: of the first-time plays measured on
+# 2026-09-12, 79.6 % were songs this recommender had already queued, and the plays that could say
+# whether it has learned anybody numbered 11. So once the listener is known, a share of the queues that
+# follow them carry one slot the scorer did not choose, drawn uniformly from the plausible songs — its
+# WILDCARD_DEPTH best by score, minus what it did pick — and logged with the chance it had and the
+# rank the scorer gave it. Songs placed by chance are the one sample of this listener's taste that is
+# not the scorer's opinion read back (scripts/eval_wildcard.py). The depth bounds what can be handed
+# out: songs within reach of the queue, never the whole catalog. How often: settings.wildcard_rate.
+WILDCARD_DEPTH = 300
+WILDCARD_REASON = "a wildcard, drawn at random from songs close to your taste"
 NEAR_DUPLICATE = 0.985  # cosine above this = sonically the same track, do not queue both
 
 
@@ -148,6 +158,9 @@ class Recommendation:
     score: float
     reason: str
     explore: bool = False
+    explore_kind: str | None = None  # "discovery" (the scorer's detour) or "wildcard" (drawn at random)
+    score_rank: int | None = None  # how many songs in the pool the scorer put above this one
+    propensity: float | None = None  # a wildcard's chance of being the one drawn; None for anything chosen
 
 
 @dataclass
@@ -514,6 +527,7 @@ def build_queue(
     text_scores: np.ndarray | None = None,
     seed_rows: np.ndarray | None = None,
     picked_rows: np.ndarray | None = None,
+    wildcard_rate: float = 0.0,  # chance this queue carries a wildcard; off unless the caller logs the queue
 ) -> QueueResult:
     rng = np.random.default_rng(seed)
     filters = filters or []
@@ -617,20 +631,37 @@ def build_queue(
     if len(picks) < size:
         take(cand, False)  # give up on the quotas rather than hand back a short queue
 
-    # a detour is for a queue that follows the listener, not for one that answers what they just asked
-    explore_idx = _discovery_pick(catalog, tp, score, mask, picks, per_artist) if not filters and not named else None
-    if explore_idx is not None and len(picks) >= 3:
-        picks[-1] = explore_idx  # the weakest regular pick makes room for the detour
+    # a detour is for a queue that follows the listener, not for one that answers what they just asked,
+    # and a queue gets one detour at most: the wildcard when the draw says so, the scorer's otherwise
+    following = not filters and not named
+    wildcard_idx: int | None = None
+    propensity: float | None = None
+    # wildcard_rate is tested first so a queue that cannot carry one never touches rng (and a seeded queue
+    # built without it comes out exactly as it did before it existed)
+    known = tp.signal_count >= EXPLORE_AFTER
+    if following and known and len(picks) >= 3 and wildcard_rate > 0 and rng.random() < wildcard_rate:
+        drawn = _wildcard_pick(catalog, score, mask, picks, per_artist, rng)
+        if drawn is not None:
+            wildcard_idx, propensity = drawn
+            picks[-1] = wildcard_idx  # the weakest regular pick makes room, as it does for the detour
+    explore_idx = None
+    if wildcard_idx is None and following:
+        explore_idx = _discovery_pick(catalog, tp, score, mask, picks, per_artist)
+        if explore_idx is not None and len(picks) >= 3:
+            picks[-1] = explore_idx  # the weakest regular pick makes room for the detour
 
     liked_idx = catalog.indices_for(tp.liked_ids[-30:])
     items = [
         Recommendation(
             track=catalog.track_at(i),
             score=float(score[i]),
-            reason=_reason(
-                catalog, listener, i, liked_idx, applied, explore=i == explore_idx, seeds=seed_rows if named else None
-            ),
-            explore=i == explore_idx,
+            reason=WILDCARD_REASON
+            if i == wildcard_idx
+            else _reason(catalog, listener, i, liked_idx, applied, explore=i == explore_idx, seeds=seed_rows if named else None),
+            explore=i == explore_idx or i == wildcard_idx,
+            explore_kind="wildcard" if i == wildcard_idx else "discovery" if i == explore_idx else None,
+            score_rank=int(np.count_nonzero(score > score[i])),
+            propensity=propensity if i == wildcard_idx else None,
         )
         for i in picks
     ]
@@ -655,6 +686,33 @@ def _region_caps(tp: TasteProfile, size: int) -> dict[str, int]:
         share = min(1.0, REGION_QUOTA_BASE + 0.2 * tp.region_evidence.get(r, 0.0))
         caps[r] = max(1, int(round(size * share)))
     return caps
+
+
+def _wildcard_pick(
+    catalog: Catalog,
+    score: np.ndarray,
+    mask: np.ndarray,
+    picks: list[int],
+    per_artist: dict[int, int],
+    rng: np.random.Generator,
+) -> tuple[int, float] | None:
+    """One song drawn uniformly from the WILDCARD_DEPTH best-scored ones the queue did not pick, and the
+    chance it had of being the one.
+
+    The candidates are sorted before the draw: argpartition's order is an implementation detail, and the
+    same state must draw the same song or the logged chance describes a different lottery."""
+    k = min(int(mask.sum()), WILDCARD_DEPTH)
+    if k <= 0:
+        return None
+    top = np.argpartition(-score, k - 1)[:k]
+    taken = set(picks)
+    used = {code for code, n in per_artist.items() if n > 0}
+    eligible = sorted(
+        int(i) for i in top if np.isfinite(score[i]) and int(i) not in taken and int(catalog.artist_codes[i]) not in used
+    )
+    if not eligible:
+        return None
+    return eligible[int(rng.integers(len(eligible)))], 1.0 / len(eligible)
 
 
 def _discovery_pick(

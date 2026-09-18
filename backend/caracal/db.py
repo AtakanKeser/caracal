@@ -246,6 +246,13 @@ class Recommendation(Base):
     track_id: Mapped[str] = mapped_column(String(32), nullable=False)
     source: Mapped[str] = mapped_column(String(16), nullable=False)  # queue | command | play | held
     explore: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Which detour, if any: "discovery" (the scorer's best song outside the listener's families) or
+    # "wildcard" (drawn at random, with the chance it had). Only wildcard rows answer the question the
+    # rest of this table cannot: whether the scorer knows what this listener likes when it did not
+    # choose what they heard. scripts/eval_wildcard.py reads them.
+    explore_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    score_rank: Mapped[int | None] = mapped_column(Integer, nullable=True)  # songs in the pool scored above it
+    propensity: Mapped[float | None] = mapped_column(Float, nullable=True)  # a wildcard's chance of being drawn
     score: Mapped[float | None] = mapped_column(Float, nullable=True)
     reason: Mapped[str | None] = mapped_column(String(120), nullable=True)
     label: Mapped[str | None] = mapped_column(String(200), nullable=True)
@@ -380,6 +387,9 @@ _ADDED_COLUMNS: list[tuple[str, str, str]] = [
     # with an empty link, and deleting an impression nulls its feedback instead of taking the row.
     ("feedback", "recommendation_id", "INTEGER REFERENCES recommendations(id) ON DELETE SET NULL"),
     ("plays", "listened_ms", "INTEGER"),
+    ("recommendations", "explore_kind", "VARCHAR(16)"),
+    ("recommendations", "score_rank", "INTEGER"),
+    ("recommendations", "propensity", "FLOAT"),
     ("plays", "duration_ms", "INTEGER"),
     ("plays", "source", "VARCHAR(16)"),
     ("preview_links", "provider", "VARCHAR(16)"),

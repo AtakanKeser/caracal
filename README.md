@@ -146,6 +146,7 @@ mode stays off until `YOUTUBE_API_KEY` is set.
 | `RULES_FAST_PATH` | answer short, unambiguous commands from the rule parser instead of the model (default on) |
 | `INTERPRETER` | force a provider: `rules`, `anthropic`, `openai` |
 | `QUEUE_SIZE`, `MAX_PER_ARTIST_IN_QUEUE`, `RECENT_PLAY_WINDOW` | recommendation knobs |
+| `WILDCARD_RATE` | share of a known listener's queues that carry one song drawn at random instead of chosen, so learning can be measured (`scripts/eval_wildcard.py`); default 0.5, 0 turns it off |
 
 ## Deploying
 

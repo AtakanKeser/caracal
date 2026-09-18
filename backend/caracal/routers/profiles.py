@@ -208,10 +208,22 @@ class QueueLog(NamedTuple):
     ids: list[int]
 
 
+class Slot(NamedTuple):
+    """One slot of a queue as it is logged. The last three matter only for detours and may be left out."""
+
+    track_id: str
+    score: float | None
+    reason: str
+    explore: bool
+    explore_kind: str | None = None
+    score_rank: int | None = None
+    propensity: float | None = None
+
+
 def record_queue(
     session: Session,
     profile_id: str,
-    entries: list[tuple[str, float | None, str, bool]],
+    entries: list[Slot] | list[tuple],
     *,
     source: str,
     label: str | None,
@@ -231,16 +243,19 @@ def record_queue(
             profile_id=profile_id,
             queue_id=queue_id,
             position=i,
-            track_id=track_id,
+            track_id=slot.track_id,
             source=source,
-            explore=explore,
-            score=score,
-            reason=(reason or "")[:120] or None,
+            explore=slot.explore,
+            explore_kind=slot.explore_kind,
+            score_rank=slot.score_rank,
+            propensity=slot.propensity,
+            score=slot.score,
+            reason=(slot.reason or "")[:120] or None,
             label=(label or "")[:200] or None,
             dropped=dropped or None,
             catalog_size=catalog_size,
         )
-        for i, (track_id, score, reason, explore) in enumerate(entries)
+        for i, slot in enumerate(Slot(*entry) for entry in entries)
     ]
     session.add_all(rows)
     session.commit()  # the insert assigns the ids, and the queue is answered with them
@@ -291,15 +306,20 @@ def make_queue(
         text_scores=text_scores_for(catalog, profile),
         seed_rows=catalog.indices_for(profile.active_seeds or []),
         picked_rows=catalog.indices_for(profile.active_picks or []),
+        # a set put aside is in front of nobody yet: a random draw there would be a draw nobody saw
+        wildcard_rate=settings.wildcard_rate if record else 0.0,
     )
     label = profile.active_label or seed_label(catalog, profile) or ("Your taste" if not tp.is_cold else "Getting to know you")
-    items = [QueueItemOut(track=TrackOut(**r.track.to_dict()), reason=r.reason, explore=r.explore) for r in result.items]
+    items = [
+        QueueItemOut(track=TrackOut(**r.track.to_dict()), reason=r.reason, explore=r.explore, explore_kind=r.explore_kind)
+        for r in result.items
+    ]
     queue_id = None
     if record:  # a queue built to be put aside is in front of nobody yet, so it is not an impression
         log = record_queue(
             session,
             profile.id,
-            [(r.track.id, r.score, r.reason, r.explore) for r in result.items],
+            [Slot(r.track.id, r.score, r.reason, r.explore, r.explore_kind, r.score_rank, r.propensity) for r in result.items],
             source=source,
             label=label,
             dropped=result.dropped,

@@ -83,8 +83,13 @@ export interface Plan {
 export interface QueueItem {
   track: Track
   reason: string
-  /** The queue's discovery slot: deliberately outside the listener's usual genres. */
+  /** The queue's detour slot; `explore_kind` says which kind. */
   explore?: boolean
+  /**
+   * `discovery`: the scorer's best song outside the listener's usual genres. `wildcard`: drawn at
+   * random from songs close to their taste, so it may sit inside those genres. Absent from older backends.
+   */
+  explore_kind?: 'discovery' | 'wildcard' | null
   /**
    * The impression this slot was logged as. Sent back with whatever the listener does to it, so the
    * outcome lands on the slot that earned it rather than on the newest impression of the same song.

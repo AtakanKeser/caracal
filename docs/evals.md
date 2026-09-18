@@ -941,3 +941,30 @@ judged plays, 78.8 % of them, so the pooled +0.060 is a single listener's evenin
 else's name — that sitting alone went 0.016 → 0.083. This is also why both scripts resample whole
 listeners for every interval they print. The whole test rests on 510 skips against 5,637
 completions, 79 likes and 42 dislikes.
+
+## A slot the scorer did not choose, 2026-09-18
+
+The two tables above end in the same place: the log cannot say whether the DJ has learned anybody,
+because nearly everything a listener heard was the scorer's own pick. 79.6 % of the first-time plays
+were songs it had already queued, and the plays it had never offered numbered eleven.
+
+So a queue that follows a known listener (five signals or more, no request, no named songs) now
+carries, half the time (`WILDCARD_RATE`, default 0.5), one wildcard: a song drawn uniformly from the
+scorer's 300 best that it did not pick, in the slot its weakest pick would have taken. The row logs
+`explore_kind = "wildcard"`, the rank the scorer gave the song and the chance it had of being the one
+drawn; every other slot now logs its rank too. A queue takes one detour at most, so when the wildcard
+fires the scorer's own detour (`discovery`) does not. A set put aside never carries one: nobody sees
+it until it is played, and a draw nobody saw measures nothing. The listener sees a "Wildcard" badge
+and is told why the song is there.
+
+`scripts/eval_wildcard.py` reads the verdicts that land on those slots through `recommendation_id`
+and reports one number: the chance that a kept wildcard sat higher in the scorer's ranking than a
+skipped one. 0.5 is a scorer that knows nothing about this listener beyond what put a song in its top
+300; popularity, scored the same way on the same songs, is the bar to clear. Below 30 verdicts, or
+five of either kind, it reports counts and no rate.
+
+The cost is one slot in eight on half the queues, for listeners who already have a history. On
+2026-09-18 there were no wildcards yet: the database had not been migrated, and the one listener who
+uses the app daily reads out the rate at which evidence arrives. Expect weeks, not days, before the
+first readable number.
+

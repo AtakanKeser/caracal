@@ -63,7 +63,7 @@ export function QueuePanel({ items, loading, coldStart, keeping = null, onJump }
                 type="button"
                 className="next-track"
                 onClick={() => onJump(index)}
-                aria-label={`Play ${item.track.name} by ${item.track.primary_artist} now${item.explore ? ', a discovery pick' : ''}`}
+                aria-label={`Play ${item.track.name} by ${item.track.primary_artist} now${item.explore ? (item.explore_kind === 'wildcard' ? ', a wildcard' : ', a discovery pick') : ''}`}
                 title={`Play now: ${item.track.name} — ${item.track.primary_artist}`}
               >
                 <span className="next-track__position" aria-hidden="true">
@@ -74,7 +74,11 @@ export function QueuePanel({ items, loading, coldStart, keeping = null, onJump }
                   <span className="next-track__artist">{item.track.primary_artist}</span>
                   <span className="next-track__meta">
                     {item.track.duration_ms > 0 && <span>{formatTime(item.track.duration_ms / 1000)}</span>}
-                    {item.explore && <span className="next-track__discovery">New territory</span>}
+                    {item.explore && (
+                      <span className="next-track__discovery">
+                        {item.explore_kind === 'wildcard' ? 'Wildcard' : 'New territory'}
+                      </span>
+                    )}
                   </span>
                 </span>
                 <span className="next-track__play" aria-hidden="true">
@@ -95,7 +99,11 @@ export function QueuePanel({ items, loading, coldStart, keeping = null, onJump }
                 <div className="next-track__detail-body">
                   {item.reason && <p className="next-track__reason">{item.reason}</p>}
                   {item.explore && (
-                    <p className="next-track__exploration">A discovery outside your usual genres.</p>
+                    <p className="next-track__exploration">
+                      {item.explore_kind === 'wildcard'
+                        ? 'Keeping it or skipping it tells the DJ something it could not have guessed.'
+                        : 'A discovery outside your usual genres.'}
+                    </p>
                   )}
                   <p className="next-track__detail-name">{item.track.name}</p>
                   <p>

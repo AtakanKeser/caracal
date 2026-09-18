@@ -71,6 +71,10 @@ class Settings(BaseSettings):
     queue_size: int = 8
     max_per_artist_in_queue: int = 1
     recent_play_window: int = 200
+    # Share of the queues that follow a known listener which carry one wildcard: a song drawn at random
+    # from the plausible ones instead of chosen (recommender.WILDCARD_DEPTH). Costs one slot in eight
+    # when it fires; it is the only way to measure whether the scorer has learned anybody. 0 turns it off.
+    wildcard_rate: float = 0.5
 
 
 @lru_cache

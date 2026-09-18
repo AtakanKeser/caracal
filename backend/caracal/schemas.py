@@ -66,7 +66,10 @@ class AppleTokenOut(BaseModel):
 class QueueItemOut(BaseModel):
     track: TrackOut
     reason: str
-    explore: bool = False  # the queue's discovery slot, outside the listener's usual families
+    explore: bool = False  # the queue's detour slot: see explore_kind for which
+    # "discovery": the scorer's best song outside the listener's usual families. "wildcard": drawn at
+    # random from songs close to their taste, so it may well be inside those families.
+    explore_kind: str | None = None
     # The impression this slot was logged as. The client hands it back with whatever the listener
     # does, which is the only way an outcome is attached to the slot that earned it rather than to
     # the most recent impression of the same song. None when the queue was not logged (a set built
