@@ -968,3 +968,80 @@ The cost is one slot in eight on half the queues, for listeners who already have
 uses the app daily reads out the rate at which evidence arrives. Expect weeks, not days, before the
 first readable number.
 
+## What the open sources know about our songs, 2026-09-18
+
+The catalog is to be rebuilt from MusicBrainz, Discogs, Wikidata and ListenBrainz because what it
+carries now is Spotify-derived. Before building on them, `scripts/probe_open_sources.py` asked each
+what it knows about the songs we have: the same stratified sample as the ListenBrainz probe (2,165
+songs, seed 7), matched through the MusicBrainz canonical dump of 2026-09-17 (combined_lookup:
+unidecode of artist and title, with release suffixes such as "- 2009 Remastered Version" cleaned off
+first, which lifts the match from 59.6 % to 62.3 %). Coverage columns are shares of the matched songs.
+
+| stratum | n | matched | date | tracklist language | work language | Discogs genre | Wikidata genre | any genre | country | Discogs agrees | year agrees |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| ALL (stratified, not catalog-weighted) | 2165 | 62% | 98% | 95% | 39% | 41% | 79% | 81% | 87% | 92% | 79% |
+| era:1990-2010 | 149 | 72% | 96% | 89% | 37% | 37% | 85% | 86% | 92% | 90% | 76% |
+| era:2022+ | 150 | 59% | 100% | 88% | 30% | 17% | 70% | 70% | 83% | 100% | 100% |
+| family:blues | 60 | 85% | 96% | 98% | 75% | 61% | 94% | 94% | 98% | 100% | 61% |
+| family:chill / lo-fi | 60 | 40% | 100% | 96% | 17% | 38% | 54% | 54% | 54% | 67% | 62% |
+| family:classical | 60 | 40% | 100% | 100% | 50% | 67% | 100% | 100% | 100% | 75% | 63% |
+| family:country | 60 | 82% | 100% | 96% | 63% | 47% | 92% | 92% | 98% | 96% | 78% |
+| family:electronic | 60 | 58% | 100% | 97% | 37% | 43% | 74% | 74% | 80% | 87% | 94% |
+| family:folk / acoustic | 59 | 73% | 98% | 95% | 53% | 51% | 91% | 91% | 93% | 73% | 79% |
+| family:funk / disco | 60 | 72% | 100% | 88% | 53% | 60% | 86% | 88% | 91% | 100% | 86% |
+| family:hip hop | 60 | 60% | 97% | 97% | 33% | 47% | 83% | 83% | 94% | 100% | 94% |
+| family:indie / alternative | 60 | 82% | 100% | 98% | 63% | 57% | 84% | 88% | 92% | 100% | 83% |
+| family:jazz | 60 | 85% | 100% | 98% | 61% | 63% | 98% | 98% | 98% | 94% | 62% |
+| family:latin | 60 | 65% | 95% | 97% | 26% | 21% | 67% | 67% | 85% | 75% | 76% |
+| family:metal | 60 | 95% | 100% | 100% | 61% | 63% | 93% | 93% | 93% | 100% | 97% |
+| family:pop | 60 | 58% | 100% | 94% | 46% | 29% | 89% | 89% | 100% | 60% | 74% |
+| family:punk | 59 | 80% | 98% | 96% | 64% | 70% | 96% | 96% | 98% | 100% | 76% |
+| family:r&b / soul | 60 | 75% | 100% | 98% | 64% | 51% | 100% | 100% | 98% | 91% | 64% |
+| family:reggae | 60 | 55% | 97% | 97% | 18% | 55% | 85% | 88% | 94% | 100% | 77% |
+| family:rock | 60 | 88% | 100% | 96% | 68% | 68% | 98% | 98% | 98% | 97% | 83% |
+| family:soundtrack | 60 | 35% | 95% | 90% | 52% | 24% | 76% | 86% | 95% | 100% | 64% |
+| family:turkish | 60 | 78% | 98% | 89% | 6% | 17% | 87% | 89% | 98% | 100% | 86% |
+| family:world | 60 | 45% | 96% | 96% | 37% | 44% | 78% | 85% | 93% | 67% | 82% |
+| features | 199 | 57% | 99% | 96% | 20% | 33% | 57% | 61% | 63% | 73% | 50% |
+| longtail | 150 | 52% | 96% | 95% | 12% | 17% | 36% | 38% | 53% | — | — |
+| region:german | 80 | 49% | 100% | 95% | 28% | 49% | 77% | 85% | 82% | 91% | 42% |
+| region:japanese | 80 | 19% | 100% | 100% | 27% | 20% | 73% | 80% | 87% | 100% | 50% |
+| region:latin | 79 | 57% | 96% | 96% | 22% | 13% | 69% | 71% | 91% | 80% | 67% |
+| region:turkish | 80 | 65% | 100% | 92% | 4% | 13% | 79% | 79% | 98% | 100% | 95% |
+
+End to end, of the whole sample: a date 61 %, a tracklist language 59 %, a genre 50 %.
+
+**Dates are there; versions are the problem.** 98 % of matched songs have a first-release date, and
+79 % agree with the catalog within a year. The disagreements (193) split two ways, and the examples
+say which is which. Where MusicBrainz is earlier (39 %), the catalog carried a reissue date and
+MusicBrainz knows the original: Johnny Cash 2002 against 1967, Ajda Pekkan 2014 against 1977. Where it
+is later (61 %, median gap 14 years), the match landed on a later recording of the same title:
+Billie Holiday 1956 against 2004, "Whipping Post" 1969 against 2021. The rebuild has to collapse
+versions before it takes a year; the same dump ships `canonical_recording_redirect` for that.
+
+**Language comes from the release, not the work.** A work's language is on 39 % of matched songs and
+on 2 of 52 Turkish ones. The release's own language field is on 95 %: in the Turkish region 90 % of
+those say Turkish (and two Azerbaijani), Latin 84 % Spanish or Portuguese, German 70 % German with
+most of the rest English-singing German acts. Japanese reads 27 % Japanese on 15 songs, where the
+catalog's own region tag, taken from Spotify genre text, is itself doubtful. It is the language the
+titles are written in, not what is sung: near, not the same, and it should be stored as what it is.
+
+**Genre comes from Wikidata, with Discogs beside it.** Wikidata's artist genres cover 79 % of matched
+songs, Discogs' master genres 41 % — and only 13-21 % of Turkish and Latin songs and 17 % of 2022 and
+later, because the master link is where Discogs is reached from. Together, 81 %. Where both Discogs
+and the catalog have a genre they agree 92 % of the time (a deliberately wide mapping of Discogs'
+fifteen genres onto our twenty families). Wikidata's labels are free text ("heavy metal music") and
+need their own mapping onto the families; artist-level genres are also coarser than the song.
+
+**Matching is the first loss.** 62 % of the sample has a MusicBrainz counterpart: Japanese 19 %,
+soundtrack 35 %, classical and lo-fi 40 %, world 45 %, German 49 %, the long tail 52 %. For the
+rebuild this changes the question rather than answering it: a catalog built *from* MusicBrainz gives
+every song an MBID by construction, so the 62 % is the share of today's catalog that has a
+counterpart there — what a listener's history can be carried over to, and which songs today's catalog
+would lose unless the matcher learns artist credits, "feat." and fuzzy titles.
+
+A licence note for that matcher: unidecode reproduces MusicBrainz's lookup exactly and is GPL-2.0 or
+later. The probe only borrows it (`uv run --with Unidecode`); running it inside a hosted service is
+not distribution, but it has to be a decision, and the report already says the image is never to be
+published.
+
