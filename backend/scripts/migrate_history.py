@@ -11,7 +11,13 @@ database (SQLite's backup API, so a running app's write-ahead log comes along) a
   profiles                           the ids held in onboarding seeds, the held set, the active seeds,
                                      picks and text results; an id without a record is left out
 
-The caches keyed by the old ids (cards, genre labels, audio, links, facts, intents) are left as they
+  video_links, preview_links          copied to the new id where they may still be served: a YouTube
+                                     video the Data API found (not the removed scraper's rows, not
+                                     "nothing found", which the new title should search again) and
+                                     an iTunes preview (not the quarantined Deezer ones); where several
+                                     old songs became one record, the most recently resolved wins
+
+The other caches keyed by the old ids (cards, genre labels, audio, facts, intents) are left as they
 are: each is rebuilt or purged on its own. The live database is opened read-only and never written.
 
 Usage: uv run python scripts/migrate_history.py [--db data/caracal.sqlite3] [--out data/mb/caracal.sqlite3]
@@ -101,6 +107,23 @@ def migrate(db: Path, remap: dict[str, str]) -> dict:
                     f"UPDATE profiles SET {', '.join(f'{c} = ?' for c in updates)} WHERE id = ?", [*updates.values(), row[0]]
                 )
         report["profiles"] = profiles
+        report["links"] = {
+            "video_links": conn.execute(
+                "INSERT OR IGNORE INTO video_links "
+                "(track_id, video_id, title, source, duration_s, resolved_at, unavailable, bad_video_ids) "
+                "SELECT r.new, v.video_id, v.title, v.source, v.duration_s, v.resolved_at, v.unavailable, v.bad_video_ids "
+                "FROM video_links v JOIN remap r ON r.old = v.track_id "
+                "WHERE v.source = 'data_api' AND NOT v.unavailable AND v.video_id IS NOT NULL ORDER BY v.resolved_at DESC"
+            ).rowcount,
+            "preview_links": conn.execute(
+                "INSERT OR IGNORE INTO preview_links (track_id, country, provider, apple_track_id, preview_url, artwork_url, "
+                "apple_url, link_url, title, duration_s, resolved_at, unavailable) "
+                "SELECT r.new, p.country, p.provider, p.apple_track_id, p.preview_url, p.artwork_url, p.apple_url, p.link_url, "
+                "p.title, p.duration_s, p.resolved_at, p.unavailable "
+                "FROM preview_links p JOIN remap r ON r.old = p.track_id "
+                "WHERE p.provider = 'itunes' AND NOT p.unavailable ORDER BY p.resolved_at DESC"
+            ).rowcount,
+        }
     return report
 
 

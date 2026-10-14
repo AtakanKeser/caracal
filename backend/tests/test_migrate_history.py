@@ -37,6 +37,21 @@ def _live(tmp_path):
                 (i, i, track),
             )
             conn.execute(f"INSERT INTO plays (profile_id, track_id, started_at) VALUES ('p1', ?, '{T}')", (track,))
+        links = [  # track, video, source, unavailable, resolved
+            ("old-boh", "v-boh", "data_api", 0, "2026-10-01"),
+            ("old-tutti", "v-scraped", "ytdlp", 0, "2026-10-01"),  # the removed scraper's: never served
+            ("old-gone", "v-gone", "data_api", 0, "2026-10-01"),  # its song has no record
+        ]
+        for track, video, source, unavailable, resolved in links:
+            conn.execute(
+                "INSERT INTO video_links (track_id, video_id, source, unavailable, resolved_at, bad_video_ids) VALUES (?, ?, ?, ?, ?, '[]')",
+                (track, video, source, unavailable, resolved),
+            )
+        for track, provider in (("old-boh", "itunes"), ("old-tutti", "deezer")):
+            conn.execute(
+                "INSERT INTO preview_links (track_id, country, provider, unavailable, resolved_at) VALUES (?, 'us', ?, 0, ?)",
+                (track, provider, T),
+            )
         for track, kind, rec in (("old-boh", "like", 1), ("old-gone", "skip", 2)):
             conn.execute(
                 "INSERT INTO feedback (profile_id, track_id, kind, recommendation_id, created_at) VALUES ('p1', ?, ?, ?, ?)",
@@ -64,3 +79,8 @@ def test_the_copy_is_rewritten_and_the_live_database_is_not(tmp_path):
     assert json.loads(held) == {"track_ids": ["mb-tutti-live"], "note": "later"}
     assert json.loads(seeds) == []
     assert report["profiles"] == {"profiles": 1, "ids_moved": 2, "ids_left_out": 2}
+    assert report["links"] == {"video_links": 1, "preview_links": 1}
+    with sqlite3.connect(copy) as conn:
+        assert conn.execute("SELECT video_id FROM video_links WHERE track_id = 'mb-boh'").fetchone() == ("v-boh",)
+        assert conn.execute("SELECT COUNT(*) FROM video_links WHERE track_id = 'mb-tutti-live'").fetchone() == (0,)
+        assert conn.execute("SELECT provider FROM preview_links WHERE track_id = 'mb-boh'").fetchone() == ("itunes",)
