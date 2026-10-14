@@ -42,11 +42,26 @@ which holds the redirect table) was downloaded once, by hand, from MetaBrainz.
 The measurements behind these choices are in `docs/evals.md`, from "Matching our songs to
 MusicBrainz recordings" on.
 
-## Not done yet
+## The switch-over, still to do
 
-- Cards for the new catalog (`enrich_cards.py` reading `data/mb/`), in `plan_cards.py`'s order.
-  They cost money and wait for a decision.
-- The recommender's terms for the new sources: listens in place of Spotify popularity, masked
-  where unknown, and taste from the cards in place of audio features (the 2026-09-12 note).
-- The switch-over: catalog, indexes and card vectors published together under one manifest, the
-  migrated database put in place, then the Spotify-derived files purged.
+In the order they depend on each other:
+
+1. **The loader.** `caracal/catalog.py` loads `features.npy` and the meta's `similarity_features`,
+   `feature_means` and `feature_stds`, and asserts the matrix has a row per song. The new catalog has
+   no audio features. The loader takes a catalog without them (`similarity` scores zero, as
+   `has_features` already says), until the taste space below replaces them.
+2. **Cards.** `enrich_cards.py` reading `data/mb/catalog.parquet`, in `plan_cards.py`'s order, then
+   the card vectors and the text index. Cards cost money (`plan_cards.py` prices each budget), so
+   they wait for a decision. Until they exist, text requests find nothing in the new catalog.
+3. **The scorer's terms** (the 2026-09-12 note): `popularity` is already the within-language
+   percentile of ListenBrainz listeners, masked by `pop_known`; a co-listening term reads
+   `artist_neighbours.parquet` (`fetch_neighbours.py`); taste moves from audio features to a
+   64-dimensional projection of the card vectors. CLAP stays quarantined.
+4. **Playback links.** `video_links` and `preview_links` are keyed by the old ids. The rows a
+   configured resolver wrote carry over through `id_remap.parquet`; the rest resolve again on demand.
+5. **Evals** on the new catalog before anything switches: the ask suite, the taste and next-song
+   evals. The old baselines do not carry over, since their pools and labels were Spotify's (the
+   2026-09-12 note).
+6. **The switch**: catalog, search index and card vectors published together under one manifest,
+   the migrated database (`migrate_history.py`) put in place, then the Spotify-derived files purged
+   (`purge_unlicensed.py`, and the old catalog).
