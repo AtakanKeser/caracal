@@ -22,9 +22,13 @@ which holds the redirect table) was downloaded once, by hand, from MetaBrainz.
 ## What decides what
 
 - **Scope** (`build_mb_catalog.py`): canonical recordings with at least `--min-listeners`
-  listeners on ListenBrainz, and every song a listener of ours was shown, played or judged, matched
-  with certainty. `measure_scope.py` reports what each threshold keeps per language and per stratum
-  of the open-sources sample.
+  listeners on ListenBrainz (100), each release language's `--language-floor` most listened (20,000)
+  whatever their count, and every song a listener of ours was shown, played or judged, matched with
+  certainty. ListenBrainz's listeners are mostly English-speaking: without the floor, 100 listeners
+  kept 5,522 Turkish and 2,618 Korean recordings on half the data. `measure_scope.py` reports what
+  each threshold and floor keeps per language and per stratum of the open-sources sample.
+- **Popularity** is the listeners' percentile within the record's language, so that the scorer's
+  popularity term does not carry ListenBrainz's English lean; the global one is kept beside it.
 - **Records**: a canonical group split by version (`caracal/versions.py`); the record is the
   original version where the group holds one. A song in the history adds the version it maps to.
 - **Ids**: `mb-` and sixteen hex digits of the SHA-1 of the canonical recording and the version.

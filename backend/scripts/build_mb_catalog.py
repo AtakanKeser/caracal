@@ -4,8 +4,9 @@ The catalog in use comes from Spotify-derived datasets and leaves with the rebui
 the discovery architecture note of 2026-09-12). This builds its successor beside it, in data/mb/,
 from what scripts/extract_mb_recordings.py, fetch_listens.py and fetch_wikidata.py gathered:
 
-  scope     the canonical recordings ListenBrainz knows at least MIN_LISTENERS listeners for, and
-            every song a listener of ours has been shown, played or judged, whatever its count
+  scope     the canonical recordings ListenBrainz knows at least MIN_LISTENERS listeners for, each
+            language's LANGUAGE_FLOOR most listened whatever their count, and every song a listener
+            of ours has been shown, played or judged
   records   each canonical group split by version (caracal.versions); a group's record is its
             original version where it has one, else the canonical recording's own. A song from the
             history adds the version it maps to (a "- Live" title, the group's live version)
@@ -54,8 +55,11 @@ from caracal.versions import VERSIONS, title_version, version_of
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
 OUT = DATA / "mb"
-MIN_LISTENERS = 3
-LANGUAGE_FLOOR = 0  # each language's most listened recordings kept whatever the threshold (measure_scope.py)
+# The defaults keep the catalog near the old one's size: on half of the canonical recordings asked,
+# 100 listeners kept 2.26 million and a floor of 20,000 per language added about 320,000, most of
+# them Turkish, Korean, Chinese and Hindi songs the threshold had left out (measure_scope.py)
+MIN_LISTENERS = 100
+LANGUAGE_FLOOR = 20_000  # each language's most listened recordings kept whatever the threshold
 FLOOR_MIN_LISTENERS = 2  # ...among those with at least this many listeners
 # a release language as the region tag the recommender's quotas read (the old catalog's own names)
 REGIONS = {
