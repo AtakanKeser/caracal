@@ -179,6 +179,9 @@ def test_fields_come_from_their_sources(sources, tmp_path):
     assert not cat["explicit_known"].any() and not cat["has_features"].any()
     assert cat.loc["simarik", "known"] and not cat.loc["sg", "known"]  # a year and a family; Simon & Garfunkel has no family here
     assert cat.loc["bohemian", "popularity"] > cat.loc["sg", "popularity"] > 0
+    # each language's most listened song is at the top of its own scale, whatever the others' counts
+    assert cat.loc["simarik", "popularity"] == cat.loc["mujer", "popularity"] == 100
+    assert cat.loc["simarik", "popularity_global"] < cat.loc["bohemian", "popularity_global"] == 100
     assert cat.loc["bohemian", "genres"].split(b.SEP) == ["pop music", "rock music"]
     assert list(cat["listeners"]) == sorted(cat["listeners"], reverse=True)  # the most listened first
     with sqlite3.connect(out / "search.sqlite") as conn:

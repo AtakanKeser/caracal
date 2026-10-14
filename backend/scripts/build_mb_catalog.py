@@ -13,7 +13,7 @@ from what scripts/extract_mb_recordings.py, fetch_listens.py and fetch_wikidata.
             language from the full export; families from Wikidata's genres and scenes
             (scripts/wikidata_genres.py); the region tag from the language, or where it names none
             from the artist's country (K-pop's tracklists are in English); listens and listeners
-            from ListenBrainz
+            from ListenBrainz, and popularity as their percentile within the record's language
 
 A record's id is "mb-" and sixteen hex digits of the SHA-1 of its canonical recording and version,
 so the same song keeps its id from one build to the next while the canonical choice holds. The
@@ -343,10 +343,18 @@ def build(
 
     catalog = pd.concat(parts, ignore_index=True)
     del parts
-    popularity = np.zeros(len(catalog), dtype=np.int16)
+    # Popularity is a percentile of listeners within the record's own language: ListenBrainz's
+    # listeners are mostly English-speaking, and a percentile over all of them would rank every
+    # Turkish or Japanese song below the English ones it is as loved as. The global one is kept beside it.
     known = catalog["pop_known"].to_numpy()
-    popularity[known] = np.ceil(catalog.loc[known, "listeners"].rank(pct=True) * 100).astype(np.int16).to_numpy()
+    listened = catalog.loc[known, ["listeners", "language"]]
+    within = listened.groupby("language")["listeners"].rank(pct=True)
+    popularity = np.zeros(len(catalog), dtype=np.int16)
+    popularity[known] = np.ceil(within * 100).astype(np.int16).to_numpy()
+    overall = np.zeros(len(catalog), dtype=np.int16)
+    overall[known] = np.ceil(listened["listeners"].rank(pct=True) * 100).astype(np.int16).to_numpy()
     catalog.insert(catalog.columns.get_loc("pop_known"), "popularity", popularity)
+    catalog.insert(catalog.columns.get_loc("pop_known"), "popularity_global", overall)
     catalog = catalog.sort_values(["listeners", "id"], ascending=[False, True], ignore_index=True)
 
     out.mkdir(parents=True, exist_ok=True)
