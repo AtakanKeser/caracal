@@ -1138,3 +1138,71 @@ dump rather than the canonical one, are the way across. Classical and soundtrack
 titles written many ways ("Nocturne No.1 In B Flat Minor, Op.9 No.1"), and lo-fi is mostly not in
 MusicBrainz. Lengths are not used to match because the canonical dump has none; the full dump's
 recording lengths would let a take or a guest be decided without a person.
+
+## Splitting MusicBrainz's song groups by version, 2026-10-14
+
+The canonical dump keeps one recording per artist credit and title and redirects the others to it:
+7.9 million recordings point to 3.6 million canonical ones. For the songs we matched, 71.0 % of the groups
+hold more than one recording and 48.5 % more than one version, live above all: 43.3 % hold a live
+take, and Pearl Jam's "Even Flow" gathers 853 recordings. A live and a studio version stay two
+records, so `caracal/versions.py` splits each group by version and dates each version by the
+earliest release among its recordings, which is what a song's year means.
+
+What a recording is comes from the full MusicBrainz export rather than the canonical dump.
+`scripts/extract_mb_recordings.py` streams mbdump.tar.bz2 (export of 2026-10-11, CC0, 7.6 GB)
+through bzip2 without writing it to disk, checks it against the published SHA-256, and keeps one row
+per recording: 40,532,448 rows, 1.1 GB, 14 minutes. Each row holds the earliest release (any status;
+without bootlegs; official only), the release count, the release-group types the recording appears
+on and off, its work-link attributes, its length and its disambiguation. Its years equal the ones the
+open-sources probe read from the MusicBrainz API for the same 1,326 recordings, every one of them.
+
+A recording's version comes from its disambiguation first ("live, 1991-05-17: …", "demo", "radio
+edit"), then the live, partial or medley attribute of its work link, then release groups it is only
+ever on (live albums, demos, remixes, DJ mixes). A song takes the version its own title names
+(live, demo, edit, re-recorded; `caracal.matching.dropped_version`), the original otherwise.
+
+Years, for the certain matches in the stratified sample with a year on both sides (1,037):
+
+| MusicBrainz year from | agrees with the catalog (±1) | MB earlier | MB later |
+|---|---:|---:|---:|
+| the canonical recording | 80.2% | 7.5% | 12.2% |
+| the song's version | 82.1% | 9.5% | 8.4% |
+
+**"MB later" is the error that can be counted.** The catalog's year is the date of the release
+Spotify carried, often a reissue, so it can be late but is rarely early: a MusicBrainz year later
+than it is nearly always a late copy or the wrong recording. The version's earliest release cuts
+that share from 12.2 % to 8.4 %. Johnny Cash's "Don't Take Your Guns to Town" goes from 1967 to
+1958, Marvin Gaye's "If I Should Die Tonight" from 1987 to 1973, Sepultura's "Troops of Doom" from
+1990 to 1986. Papa Roach's "Burn" goes from 2017 to 2010: the canonical recording was a 2015 live
+take and the studio one was redirected to it. The version's year is earlier than the canonical
+recording's for 95 songs. Where it is, the recording that dates it is as long as ours (±7 s) for
+77.5 % of the 80 with a length, so it is mostly the same take on an earlier release. "MB earlier"
+rising from 7.5 % to 9.5 % is mostly the catalog's reissue dates being found out.
+
+**Three rules came from reading the moves.** Bootleg sleeves are not dates: "Newport Complete,
+1963-1965" put "Like a Rolling Stone" in 1963, so bootlegs date a version only when nothing else
+does. Official releases are not the only ones: many early releases carry no status at all. And the
+work link's instrumental attribute sits on whichever copies of a take an editor linked, so it split
+Wes Montgomery's one "The Shadow of Your Smile" in two and dated the half without it 1987, not 1965;
+it is no longer read.
+
+**Takes and canonical live recordings.** 89 songs' titles name a take, and their group holds that
+version for 55: 47 of 53 live, 8 of 35 edits (an edit mostly has its own title, so its own group).
+Where it is found, its recording is as long as ours for 81.5 %, against 55.1 % for the canonical
+recording. For 354 plain titles (3.8 %) the canonical recording is not the original at all, usually
+a live take. The group holds the original for 237 of them, and taking it raises the length
+agreement there from 52.3 % to 67.0 %.
+
+**What is left is mostly credit.** A group never crosses artist credits, and the rest of "MB later"
+is mostly the right take under another one. Our "Bold as Love" (251 s) matched the copies credited
+to Jimi Hendrix: 208 s long, and dated only by bootlegs. The 1967 album's recording is credited to
+The Jimi Hendrix Experience, 250.7 s long, and the matcher never sees it. Prince's "Gett Off"
+(273 s) matched a 1992 live take credited to Prince (372 s) at the exact stage, while the single,
+credited to Prince & The New Power Generation, waited at the credit stage below it. The first case
+needs artists linked across credits (a band and its leader). The second needs the matcher to weigh
+length and version across its candidates, the roadmap's "artist + title + duration + version
+together".
+
+The probe's Discogs years are no referee here. The probe reached Discogs through the canonical
+recording's release group, so its years lean towards that recording's: Papa Roach's "Burn" has 2017
+there, the year of the live album.
