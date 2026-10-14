@@ -3,15 +3,17 @@
 The cards in use were written from Spotify-derived names, years and genres, and their coverage is
 Spotify's popularity itself (the 2026-09-12 architecture note found the carded set equal to the
 pop_known set). The rebuilt catalog's cards are to be written from its own CC0 fields by
-scripts/enrich_cards.py, in an order that does not rebuild that bias: every language's most listened
-songs first, up to FLOOR of each, then everything else by listeners. A listener asking for Turkish
-or Japanese songs then finds cards for them at any budget, and English still gets most of a large one.
+scripts/enrich_cards.py, in an order that does not rebuild that bias: each language's songs by
+listeners, the languages advancing side by side at the square root of their size. English, with a
+hundred times Turkish's records, gets ten times its cards at any budget, where an order by listeners
+would give it all of a small one and equal turns would give it next to nothing (a floor of 2,000 a
+language left English 0 % of the first 100,000 across the rebuild's 230 languages).
 
 Nothing is asked of a model here. Output: data/mb/card_order.parquet (id, position, language), and a
 table of what each budget covers per language and costs, with the measured 70 input and 86 output
 tokens per song, on the models the card pilot compares.
 
-Usage: uv run python scripts/plan_cards.py [--floor N]
+Usage: uv run python scripts/plan_cards.py
 """
 
 from __future__ import annotations
@@ -25,22 +27,20 @@ from llm_answers import PRICES
 
 ROOT = Path(__file__).resolve().parents[2]
 CATALOG = ROOT / "data" / "mb" / "catalog.parquet"
-FLOOR = 2000
 TOKENS_IN, TOKENS_OUT = 70, 86  # per song, measured on gpt-5.4-nano cards (2026-09-09)
 BUDGETS = (100_000, 200_000, 500_000)
 MODELS = ("gpt-5-nano", "gpt-5.4-nano")
 
 
-def card_order(catalog: pd.DataFrame, floor: int = FLOOR) -> pd.DataFrame:
-    """Every record once: each language's first `floor` by listeners, taken in turn across languages,
-    then the rest by listeners."""
+def card_order(catalog: pd.DataFrame) -> pd.DataFrame:
+    """Every record once: by its rank within its language over the square root of the language's size,
+    so that under any budget each language has carded about that root's share of its most listened."""
     df = catalog[["id", "language", "listeners"]].copy()
     df["language"] = df["language"].replace("", "unknown")
     df = df.sort_values(["listeners", "id"], ascending=[False, True])
     df["rank_in_language"] = df.groupby("language").cumcount()
-    head = df[df["rank_in_language"] < floor].sort_values(["rank_in_language", "listeners"], ascending=[True, False])
-    tail = df[df["rank_in_language"] >= floor]
-    order = pd.concat([head, tail], ignore_index=True)
+    df["key"] = df["rank_in_language"] / np.sqrt(df.groupby("language")["id"].transform("size"))
+    order = df.sort_values(["key", "listeners", "id"], ascending=[True, False, True], ignore_index=True)
     order["position"] = np.arange(len(order))
     return order[["id", "position", "language", "listeners"]]
 
@@ -53,7 +53,8 @@ def cost(songs: int, model: str, batch: bool) -> float:
 
 def report(order: pd.DataFrame, budgets=BUDGETS) -> str:
     sizes = order["language"].value_counts()
-    top = list(sizes.index[:12])
+    smaller = [lang for lang in ("Turkish", "Korean", "Hindi", "Chinese", "tur", "kor", "hin", "zho") if lang in sizes.index]
+    top = list(dict.fromkeys([*sizes.index[:8], *smaller]))
     lines = [
         f"records {len(order):,}; languages {len(sizes):,}",
         "",
@@ -70,10 +71,9 @@ def report(order: pd.DataFrame, budgets=BUDGETS) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--floor", type=int, default=FLOOR)
-    args = ap.parse_args()
+    ap.parse_args()
     catalog = pd.read_parquet(CATALOG, columns=["id", "language", "listeners"])
-    order = card_order(catalog, args.floor)
+    order = card_order(catalog)
     order.to_parquet(CATALOG.with_name("card_order.parquet"), index=False)
     print(report(order))
     return 0

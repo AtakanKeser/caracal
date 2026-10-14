@@ -6,18 +6,21 @@ import pandas as pd
 import plan_cards as pc
 
 
-def test_every_language_s_most_listened_come_first_then_the_rest_by_listeners():
+def test_languages_advance_side_by_side_at_the_root_of_their_size():
+    english = [f"en{i:03d}" for i in range(100)]
     cat = pd.DataFrame(
         {
-            "id": [f"en{i}" for i in range(6)] + ["tr0", "tr1", "ja0", "x0"],
-            "language": ["eng"] * 6 + ["tur", "tur", "jpn", ""],
-            "listeners": [900, 800, 700, 600, 500, 400, 50, 40, 30, 20],
+            "id": english + ["tr0", "tr1", "tr2", "tr3"],
+            "language": ["eng"] * 100 + ["tur"] * 4,
+            "listeners": list(range(1000, 900, -1)) + [5, 4, 3, 2],
         }
     )
-    order = pc.card_order(cat, floor=2)
-    # two of each language first, in turn by rank; then English's rest by listeners
-    assert list(order["id"]) == ["en0", "tr0", "ja0", "x0", "en1", "tr1", "en2", "en3", "en4", "en5"]
-    assert list(order["position"]) == list(range(10)) and order["language"].iloc[3] == "unknown"
+    order = pc.card_order(cat)
+    first = order.head(12)
+    # English has 25 times Turkish's records and gets 5 times its cards: 10 and 2 of the first 12
+    assert (first["language"] == "eng").sum() == 10 and (first["language"] == "tur").sum() == 2
+    assert list(order.loc[order["language"] == "tur", "id"]) == ["tr0", "tr1", "tr2", "tr3"]  # by listeners
+    assert list(order["position"]) == list(range(104))
 
 
 def test_cost_is_the_measured_tokens_at_the_model_s_price():
