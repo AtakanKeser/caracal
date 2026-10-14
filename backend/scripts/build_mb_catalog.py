@@ -41,6 +41,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from build_catalog import SEP, build_fts
 from wikidata_genres import KEEP, LATIN, SCENE_LANGUAGES, Artist, Graph, scene
@@ -283,8 +285,15 @@ def language_floor(pop: pd.DataFrame, facts: Path, floor: int, at_least: int = F
     if floor <= 0:
         return set()
     listened = pop[pop["listeners"] >= at_least]
-    lang = pq.read_table(facts, columns=["recording_mbid", "language"], filters=[("recording_mbid", "in", list(listened.index))])
-    df = listened[["listeners"]].join(lang.to_pandas().set_index("recording_mbid")["language"]).fillna({"language": ""})
+    # the facts are read two million rows at a time: a filter listing every listened recording at
+    # once held more than four gigabytes on the 2026-10-15 rehearsal
+    wanted = pa.array(listened.index.to_numpy(dtype=object), type=pa.string())
+    parts = []
+    for batch in pq.ParquetFile(facts).iter_batches(batch_size=2_000_000, columns=["recording_mbid", "language"]):
+        parts.append(batch.filter(pc.is_in(batch.column("recording_mbid"), value_set=wanted)).to_pandas())
+    del wanted
+    lang = pd.concat(parts, ignore_index=True).set_index("recording_mbid")["language"]
+    df = listened[["listeners"]].join(lang).fillna({"language": ""})
     df = df.sort_values("listeners", ascending=False, kind="stable")
     return set(df.index[df.groupby("language").cumcount() < floor])
 
@@ -305,10 +314,18 @@ def build(
         else pd.DataFrame(columns=["track_id", "canonical", "version"])
     )
     floored = language_floor(pop, sources.facts, floor)
-    scope = set(pop.index[pop["listeners"] >= min_listeners]) | floored | set(history["canonical"])
-    stats["language_floor_added"] = len(floored - set(pop.index[pop["listeners"] >= min_listeners]))
-    stats |= {"listened": len(pop), "scope": len(scope), "history_songs": len(history)}
+    above = set(pop.index[pop["listeners"] >= min_listeners])
+    scope = above | floored | set(history["canonical"])
+    stats |= {
+        "listened": len(pop),
+        "above_threshold": len(above),
+        "language_floor_added": len(floored - above),
+        "scope": len(scope),
+        "history_songs": len(history),
+    }
     log(f"scope: {len(scope):,} canonical recordings ({len(pop):,} with listens, {len(history):,} history songs)")
+    pop = pop[pop.index.isin(scope)]  # only the scope's counts are read from here on
+    del above, floored
 
     rows = canonical_rows(sources.dump, scope).set_index("recording_mbid")
     del scope
