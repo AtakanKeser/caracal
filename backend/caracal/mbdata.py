@@ -55,6 +55,8 @@ def load_facts(mbids: Iterable[str], path: Path = FACTS) -> dict[str, Facts]:
             work_flags=int(r.work_flags),
             length_ms=int(r.length_ms),
             comment=r.comment,
+            language=getattr(r, "language", "") or "",
+            language_share=int(getattr(r, "language_share", 0) or 0),
         )
         for r in df.itertuples()
     }

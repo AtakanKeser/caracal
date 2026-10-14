@@ -22,6 +22,10 @@ Output, data/raw/musicbrainz/recording_facts.parquet, one row per recording:
   length_ms        its length, 0 when unknown
   comment          its disambiguation, "" when it has none
   video            whether it is a video
+  language         the language most of its releases' tracklists are written in (ISO 639-3), "" when
+                   no release says; "mul" (several) and "zxx" (none) do not count. It is what the
+                   titles are written in: near what is sung, not the same. On a tie, the lower id.
+  language_share   the share of its releases with a language that say that one, in percent
 
 and recording_facts.json beside it: the export it came from, its checksum and row counts. Only
 core tables are read. The derived export (tags, ratings, annotations) is CC BY-NC-SA and is never
@@ -71,7 +75,8 @@ TABLES: dict[str, dict[str, tuple[int, str]]] = {
     "link_attribute_type": {"id": (0, "int"), "name": (5, "str")},
     "medium": {"id": (0, "int"), "release": (1, "int")},
     "recording": {"id": (0, "int"), "gid": (1, "str"), "length": (4, "nint"), "comment": (5, "str"), "video": (8, "str")},
-    "release": {"id": (0, "int"), "release_group": (4, "int"), "status": (5, "nint")},
+    "release": {"id": (0, "int"), "release_group": (4, "int"), "status": (5, "nint"), "language": (7, "nint")},
+    "language": {"id": (0, "int"), "name": (4, "str"), "iso_code_3": (6, "str")},
     "release_country": {"release": (0, "int"), "year": (2, "nint"), "month": (3, "nint"), "day": (4, "nint")},
     "release_group_secondary_type": {"id": (0, "int"), "name": (1, "str")},
     "release_group_secondary_type_join": {"release_group": (0, "int"), "secondary_type": (1, "int")},
@@ -80,7 +85,8 @@ TABLES: dict[str, dict[str, tuple[int, str]]] = {
     "track": {"recording": (2, "int"), "medium": (3, "int")},
 }
 # what a track needs before it can be reduced; the export's alphabetical order brings all of it first
-TRACK_NEEDS = set(TABLES) - {"track", "l_recording_work", "link_attribute", "link_attribute_type", "recording"}
+TRACK_NEEDS = set(TABLES) - {"track", "l_recording_work", "link_attribute", "link_attribute_type", "recording", "language"}
+NO_LANGUAGE = {"mul", "zxx"}  # several languages, no linguistic content: neither says which one
 _ESCAPE = re.compile(r"\\(.)")
 _UNESCAPED = {"t": "\t", "n": "\n", "r": "\r", "\\": "\\"}
 
@@ -193,7 +199,8 @@ class Reducer:
 
     def _release(self, c):
         status = c["status"].fillna(0).to_numpy(np.int32)
-        self.parts["release"].append((c["id"].to_numpy(np.int32), c["release_group"].to_numpy(np.int32), status))
+        language = c["language"].fillna(0).to_numpy(np.int32)
+        self.parts["release"].append((c["id"].to_numpy(np.int32), c["release_group"].to_numpy(np.int32), status, language))
 
     def _release_country(self, c):
         self.parts["date"].append((c["release"].to_numpy(np.int32), as_date(c["year"], c["month"], c["day"])))
@@ -209,6 +216,11 @@ class Reducer:
 
     def _release_group_secondary_type(self, c):
         self.names["rg_type"].update(zip(c["id"].tolist(), c["name"].str.lower().tolist(), strict=True))
+
+    def _language(self, c):
+        codes = c["iso_code_3"].fillna("").str.strip().tolist()
+        self.names["language"].update(zip(c["id"].tolist(), codes, strict=True))
+        self.names["language_name"].update(zip(codes, c["name"].fillna("").tolist(), strict=True))
 
     def _release_status(self, c):
         self.names["status"].update(zip(c["id"].tolist(), c["name"].str.lower().tolist(), strict=True))
@@ -251,7 +263,7 @@ class Reducer:
         """Per medium its release; per release its earliest date, whether it is official, and its
         release group's secondary types as on/off bits."""
         med_id, med_rel = (np.concatenate(x) for x in zip(*self.parts.pop("medium", []), strict=True))
-        rel_id, rel_rg, rel_status = (np.concatenate(x) for x in zip(*self.parts.pop("release", []), strict=True))
+        rel_id, rel_rg, rel_status, rel_lang = (np.concatenate(x) for x in zip(*self.parts.pop("release", []), strict=True))
         n_rel = int(rel_id.max()) + 1
         medium_release = np.zeros(int(med_id.max()) + 1, np.int32)
         medium_release[med_id] = med_rel
@@ -283,7 +295,16 @@ class Reducer:
             flags |= np.where(on, rg_bit(kind), rg_bit(kind, on=False)).astype(np.uint16)
         rg_flags = np.zeros(n_rel, np.uint16)
         rg_flags[rel_id] = flags
-        return {"medium_release": medium_release, "date": date, "official": official, "released": released, "rg_flags": rg_flags}
+        language = np.zeros(n_rel, np.uint16)
+        language[rel_id] = rel_lang
+        return {
+            "medium_release": medium_release,
+            "date": date,
+            "official": official,
+            "released": released,
+            "rg_flags": rg_flags,
+            "language": language,
+        }
 
     def reduce_tracks(self, rec: np.ndarray, med: np.ndarray) -> None:
         if self.lookups is None:
@@ -301,6 +322,30 @@ class Reducer:
         count_into(self.releases, rec)
         count_into(self.official, rec[off])
         np.bitwise_or.at(self.rg_flags, rec, flags)
+        lang = lk["language"][rel]
+        said = lang > 0
+        self.parts["rec_lang"].append((rec[said], lang[said]))
+
+    def languages(self) -> tuple[np.ndarray, np.ndarray]:
+        """Per recording id, the language most of its releases say (an id into the language table)
+        and the share of its releases with a language that say it, in percent."""
+        language, share = np.zeros(self.size, np.uint16), np.zeros(self.size, np.uint8)
+        if not self.parts.get("rec_lang"):
+            return language, share
+        rec, lang = (np.concatenate(x) for x in zip(*self.parts.pop("rec_lang"), strict=True))
+        counted = ~np.isin(lang, [i for i, code in self.names["language"].items() if code in NO_LANGUAGE])
+        keys, counts = np.unique((rec[counted].astype(np.int64) << 16) | lang[counted], return_counts=True)
+        del rec, lang, counted
+        if not len(keys):
+            return language, share
+        recs, langs = (keys >> 16).astype(np.int64), (keys & 0xFFFF).astype(np.uint16)
+        starts = np.flatnonzero(np.r_[True, recs[1:] != recs[:-1]])  # keys sort by recording, then language
+        group = np.repeat(np.arange(len(starts)), np.diff(np.r_[starts, len(recs)]))
+        top = np.flatnonzero(counts == np.maximum.reduceat(counts, starts)[group])
+        pick = top[np.unique(group[top], return_index=True)[1]]  # each recording's first most counted
+        language[recs[pick]] = langs[pick]
+        share[recs[pick]] = np.round(100 * counts[pick] / np.add.reduceat(counts, starts)).astype(np.uint8)
+        return language, share
 
     def finish(self, out: Path) -> int:
         """Reduce what had to wait, add the work-link attributes and write the facts. Returns rows."""
@@ -319,10 +364,17 @@ class Reducer:
         if self.writer is None:
             raise SystemExit("the export held no recording table")
         self.writer.close()
+        language, share = self.languages()
+        code_of = np.full(max(self.names["language"], default=0) + 1, "", dtype=object)
+        for i, code in self.names["language"].items():
+            code_of[i] = code
+        self.language_counts: Counter[str] = Counter()
         written = 0
         with pq.ParquetWriter(out, self.schema(), compression="zstd") as w:
             for batch in pq.ParquetFile(self.tmp).iter_batches(batch_size=CHUNK):
                 ids = batch.column("id").to_numpy()
+                codes = code_of[language[ids]]
+                self.language_counts.update(codes[codes != ""].tolist())
                 w.write_table(
                     pa.table(
                         {
@@ -337,6 +389,8 @@ class Reducer:
                             "length_ms": batch.column("length_ms"),
                             "comment": batch.column("comment"),
                             "video": batch.column("video"),
+                            "language": pa.array(codes, type=pa.string()),
+                            "language_share": share[ids],
                         },
                         schema=self.schema(),
                     )
@@ -360,6 +414,8 @@ class Reducer:
                 ("length_ms", pa.int32()),
                 ("comment", pa.string()),
                 ("video", pa.bool_()),
+                ("language", pa.string()),
+                ("language_share", pa.uint8()),
             ]
         )
 
@@ -464,6 +520,10 @@ def main() -> int:
         "notes": notes,
         "rows": dict(reducer.rows),
         "recordings": written,
+        "languages": {
+            code: {"name": reducer.names["language_name"].get(code, ""), "recordings": n}
+            for code, n in reducer.language_counts.most_common(60)
+        },
         "seconds": round(time.time() - t0),
     }
     args.out.with_suffix(".json").write_text(json.dumps(manifest, indent=2) + "\n")

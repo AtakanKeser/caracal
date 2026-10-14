@@ -114,6 +114,8 @@ class Facts:
     work_flags: int = 0
     length_ms: int = 0
     comment: str = ""
+    language: str = ""  # the language most of its releases' tracklists are in (ISO 639-3)
+    language_share: int = 0  # percent of its releases with a language that say that one
 
     @property
     def version(self) -> str:

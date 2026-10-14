@@ -1341,3 +1341,44 @@ language-neutral "mul" where an item has no English one: punk rock has none.
 songs with featured artists (54.6 %), the German region (64.3 %), and the 97 genres with no family.
 Which tier these families take in `caracal/genre_policy.py` is the rebuild's to decide; they are
 artist-level, as Spotify's were.
+
+## Release languages, 2026-10-14
+
+The extraction from the full MusicBrainz export (`scripts/extract_mb_recordings.py`) now keeps,
+for every recording, the language most of its releases give for their tracklist, and the share of
+those releases that agree. Releases marked "several languages" (mul) or "no linguistic content"
+(zxx) are not counted. It is the language the titles are written in, near what is sung but not the
+same. `scripts/measure_languages.py` measures it on the 9,163 certain matches, reading the language
+of the recording that stands for each song's version.
+
+96.1 % of them get a language; the catalog's own language column, filled from the cards a model
+wrote, covers 4.9 % of the catalog. All of a song's releases agree on the language for 80.7 % of
+those songs, and at least four in five agree for 97.9 %. English 77.2 %, Turkish 10.7 %, Spanish
+4.7 %, French 1.9 %, German and Portuguese 1.1 % each. In the sample's regions, songs tagged
+Turkish come out 90.2 % Turkish, Latin 86.3 % Spanish or Portuguese, German 70.0 % German and
+Japanese 53.8 % Japanese.
+
+Where a card named the lyrics' language too (6,306 songs), the two agree 97.8 % of the time:
+English 99.5 %, Turkish 97.7 %, Spanish 93.5 %, German 93.8 %, French 91.4 %, Japanese 100 %,
+Hindi 78.3 % (the releases say Urdu or Punjabi), Portuguese 75.7 %. Korean is the exception, at 0
+of 36: K-pop's tracklists are written in English, and so their release language is English. For
+Korean, and in part Japanese, the release language cannot say what is sung.
+
+**The scene families take the language as well as the country.** Of the 7,815 certain matches with
+a family in the catalog:
+
+| family | from | calls | in the catalog's | of the catalog's |
+|---|---|---:|---:|---:|
+| turkish | the artist's country | 880 | 96.4% | 94.3% |
+| turkish | the release language (Turkish, Ottoman Turkish) | 824 | 96.7% | 88.7% |
+| turkish | either | 901 | 96.3% | 96.6% |
+| latin | the artist's country | 458 | 81.9% | 79.8% |
+| latin | the release language (Spanish, Portuguese) | 448 | 83.3% | 79.4% |
+| latin | either | 533 | 81.6% | 92.6% |
+
+Either source alone misses songs the other finds, at no cost in precision. The mapping in
+`scripts/wikidata_genres.py` now gives a song turkish or latin when its artist's country or its
+release language says so, alongside the genres. Families now reach 92.3 % of the certain matches
+(91.4 % before), turkish 98.1 % of the catalog's Turkish songs at 96.3 % precision, and latin
+96.1 % at 80.3 %. Songs by artists from Turkey that are not released in Turkish are few (7: five
+English, two German). Latin artists' songs released in English are many more (54 of 58).

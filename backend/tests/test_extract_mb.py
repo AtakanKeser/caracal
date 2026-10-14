@@ -31,8 +31,15 @@ TABLES = {
         f"5\trec-odd\tOdd\t1\t1000\twith\\\\ a backslash\t0\t{T}\tf",
         f"6\trec-alone\tLonely\t1\t2000\t\t0\t{T}\tt",
     ],
+    # the album and the compilation are in English, the live album in Turkish, the bootleg in several languages
     "release": [
-        f"{i}\trel-{i}\tName\t1\t{i}\t{status}\t\\N\t\\N\t\\N\t\t\t0\t-1\t{T}" for i, status in ((1, 1), (2, 1), (3, 1), (4, 3))
+        f"{i}\trel-{i}\tName\t1\t{i}\t{status}\t\\N\t{language}\t\\N\t\t\t0\t-1\t{T}"
+        for i, status, language in ((1, 1, 2), (2, 1, 2), (3, 1, 1), (4, 3, 3))
+    ],
+    "language": [
+        "1\ttur\ttur\ttr\tTurkish\t2\ttur",
+        "2\teng\teng\ten\tEnglish\t2\teng",
+        "3\tmul\tmul\t\\N\tMultiple Languages\t1\tmul",
     ],
     "release_country": [
         "1\t222\t1975\t10\t31",
@@ -92,6 +99,10 @@ def test_each_recording_gets_its_earliest_releases_and_where_it_appears(tmp_path
     assert live.work_flags == work_bit("live") and studio.work_flags == work_bit("cover")  # the guitar is not one
     assert df.loc["rec-odd", "comment"] == "with\\ a backslash"  # COPY's escaped backslash, read back as one
     assert df.loc["rec-alone", "video"] and df.loc["rec-alone", "releases"] == 0
+    # the most common tracklist language; "several languages" says none, and a tie goes to the lower id
+    assert (studio.language, studio.language_share) == ("eng", 100)
+    assert (live.language, live.language_share) == ("tur", 50)
+    assert (demo.language, df.loc["rec-alone", "language"]) == ("", "")
     assert (out.with_suffix(".json")).exists() and not list(tmp_path.glob("*.tmp"))
 
 

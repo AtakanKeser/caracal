@@ -108,3 +108,13 @@ def test_the_scene_comes_from_the_country_and_world_never_does():
     assert scene({"Q96"}) == {"latin"} and scene({"Q29"}) == {"latin"}  # Mexico, Spain
     assert scene({"Q183"}) == frozenset()  # Germany: world is a genre, not a passport
     assert artist_families(Artist(countries={"Q30"}), Graph()) == frozenset()
+
+
+def test_a_songs_release_language_makes_its_scene_too():
+    known = {"singer": Artist(genres={"Q1"}, countries={"Q183"})}  # a pop singer from Germany
+    g = Graph(labels={"Q1": "pop music"}, parents={"Q1": []})
+    assert song_families(["singer"], known, g) == {"pop"}
+    assert song_families(["singer"], known, g, language="tur") == {"pop", "turkish"}  # sings in Turkish
+    assert song_families(["singer"], known, g, language="por") == {"pop", "latin"}
+    assert song_families(["singer"], known, g, language="deu") == {"pop"}
+    assert song_families(["singer"], known, g, language="tur", scenes=False) == {"pop"}

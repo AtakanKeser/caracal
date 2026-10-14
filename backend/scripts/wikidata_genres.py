@@ -20,9 +20,12 @@ Discogs' genres for the same releases, that made 891 calls on 548 songs at 76.9 
 every genre made 1,133 at 68.5 % and the old catalog's Spotify genres 862 at 70.5 %.
 
 Two scene families are not genres in Wikidata (a Turkish singer's genre is "pop music") and come
-from where the artist is from instead (P495 country of origin, P27 citizenship): Turkey is turkish,
-Spain and Latin America latin. World comes from genres alone: by country it would make ABBA and
-Rammstein world music, and the old family's own world held Turkish arabesk through "arab".
+from where the artist is from (P495 country of origin, P27 citizenship) or from the language the
+song's releases are written in (scripts/extract_mb_recordings.py), whichever says so: Turkey or
+Turkish is turkish, Spain, Latin America, Spanish or Portuguese latin. Either alone misses songs
+the other finds (scripts/measure_languages.py). World comes from genres alone: by country it would
+make ABBA and Rammstein world music, and the old family's own world held Turkish arabesk through
+"arab".
 
 A song's families are the union of its credited artists', as the old catalog's were. Labels are
 read in English, or in Wikidata's language-neutral "mul" where an item has none in English (punk
@@ -50,7 +53,10 @@ from pathlib import Path
 import httpx
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 from build_catalog import FAMILY_PATTERNS
+
+from caracal.mbdata import FACTS
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
@@ -90,6 +96,7 @@ _NOT_GENRE = re.compile(
     r"^(?:song|music|genre|style|work|music genre|art genre|creative work)\b|musical (?:work|composition|form)|literary work"
 )
 TURKEY = "Q43"
+SCENE_LANGUAGES = {"tur": "turkish", "ota": "turkish", "spa": "latin", "por": "latin"}  # ISO 639-3
 LATIN = frozenset(
     "Q29 Q96 Q414 Q739 Q155 Q298 Q419 Q717 Q241 Q1183 Q786 Q77 Q733 Q750 Q736 Q774 Q783 Q792 Q811 Q800 Q804".split()
 )  # Spain, Mexico, Argentina, Colombia, Brazil, Chile, Peru, Venezuela, Cuba, Puerto Rico, Dominican Republic,
@@ -263,9 +270,13 @@ def genre_graph(sparql: Sparql, qids: Iterable[str], max_depth: int = MAX_DEPTH)
     return graph
 
 
-def song_families(credited: Iterable[str], known: Mapping[str, Artist], graph: Graph, **how) -> frozenset[str]:
-    """The union of the song's credited artists' families."""
-    return frozenset().union(*(artist_families(known[a], graph, **how) for a in credited if a in known))
+def song_families(
+    credited: Iterable[str], known: Mapping[str, Artist], graph: Graph, language: str = "", **how
+) -> frozenset[str]:
+    """The union of the song's credited artists' families, and the scene its release language makes."""
+    found = frozenset().union(*(artist_families(known[a], graph, **how) for a in credited if a in known))
+    scene_of_language = SCENE_LANGUAGES.get(language) if how.get("scenes", True) else None
+    return found | {scene_of_language} if scene_of_language else found
 
 
 # ----------------------------------------------------------------------------- the measurement
@@ -321,8 +332,13 @@ def discogs_referee(rows: pd.DataFrame, families: list[str], cols: dict[str, str
 def main() -> int:
     families = json.loads((DATA / "catalog_meta.json").read_text())["families"]
     m = pd.read_csv(DATA / "probe" / "matching" / "matches.csv").fillna("")
-    m = m[m["certain"]]
+    m = m[m["certain"]].copy()
     m["credited"] = m["artist_mbids"].str.split()
+    m["recording"] = m["representative"].where(m["representative"] != "", m["recording_mbid"])
+    lang = pq.read_table(
+        FACTS, columns=["recording_mbid", "language"], filters=[("recording_mbid", "in", sorted(set(m["recording"])))]
+    ).to_pandas()
+    m["language"] = m["recording"].map(lang.set_index("recording_mbid")["language"]).fillna("")
     cat = pd.read_parquet(DATA / "catalog.parquet", columns=["id", "family_bits"]).set_index("id")["family_bits"]
     sample = pd.read_csv(DATA / "probe" / "open-sources" / "sample.csv").set_index("id")
     probe = pd.read_csv(DATA / "probe" / "open-sources" / "results.csv").fillna("")
@@ -354,7 +370,7 @@ def main() -> int:
             "item": any(a in known for a in r.credited),
             "discogs": discogs.get(r.track_id, set()),
         }
-        row |= {col: set(song_families(r.credited, known, graph, **how)) for col, how in variants.items()}
+        row |= {col: set(song_families(r.credited, known, graph, r.language, **how)) for col, how in variants.items()}
         rows.append(row)
     s = pd.DataFrame(rows)
     s["stratum"] = s["track_id"].map(sample["stratum"])
@@ -388,7 +404,7 @@ def main() -> int:
         "|---|---:|---:|---:|---:|---:|"
     )
     lines += ["", "## Against the catalog, family by family", "", head, *agreement(s, families, "wd")]
-    lines += ["", "Scenes from genres alone, without countries:", "", head]
+    lines += ["", "Scenes from genres alone, without countries or languages:", "", head]
     lines += [x for x in agreement(s, families, "no_scene") if x.split(" | ")[0][2:] in ("turkish", "latin", "world")]
 
     st = s.dropna(subset=["stratum"])
