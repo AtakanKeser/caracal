@@ -28,17 +28,27 @@ REDIRECT = "musicbrainz-canonical-dump-20260917-080002/canonical/canonical_recor
 FACTS = MB_DIR / "recording_facts.parquet"
 
 
-def redirect_members(canonical: Iterable[str], archive: Path = ARCHIVE, member: str = REDIRECT) -> dict[str, list[str]]:
-    """The recordings the canonical dump folds into each of these, read straight from its archive."""
+def redirect_frame(canonical: Iterable[str], archive: Path = ARCHIVE, member: str = REDIRECT) -> pd.DataFrame:
+    """(canonical, recording_mbid) for the recordings the canonical dump folds into each of these,
+    read straight from its archive; a frame, which holds millions of them where lists could not."""
     wanted = set(canonical)
-    out: dict[str, list[str]] = {}
+    parts = []
     with subprocess.Popen(["tar", "-xOf", str(archive), member], stdout=subprocess.PIPE) as proc:
-        for chunk in pd.read_csv(proc.stdout, chunksize=1_000_000, dtype=str):
-            hit = chunk[chunk["canonical_recording_mbid"].isin(wanted)]
-            for rec, canon in zip(hit["recording_mbid"], hit["canonical_recording_mbid"], strict=True):
-                out.setdefault(canon, []).append(rec)
+        for chunk in pd.read_csv(
+            proc.stdout, chunksize=1_000_000, dtype=str, usecols=["recording_mbid", "canonical_recording_mbid"]
+        ):
+            parts.append(chunk[chunk["canonical_recording_mbid"].isin(wanted)])
     if proc.returncode:
         raise RuntimeError(f"could not read {member} from {archive}")
+    found = pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=["recording_mbid", "canonical_recording_mbid"])
+    return found.rename(columns={"canonical_recording_mbid": "canonical"})[["canonical", "recording_mbid"]]
+
+
+def redirect_members(canonical: Iterable[str], archive: Path = ARCHIVE, member: str = REDIRECT) -> dict[str, list[str]]:
+    """The recordings the canonical dump folds into each of these, read straight from its archive."""
+    out: dict[str, list[str]] = {}
+    for canon, rec in redirect_frame(canonical, archive, member).itertuples(index=False):
+        out.setdefault(canon, []).append(rec)
     return out
 
 

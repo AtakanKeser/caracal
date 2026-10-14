@@ -44,7 +44,7 @@ from build_catalog import SEP, build_fts
 from wikidata_genres import KEEP, SCENE_LANGUAGES, Artist, Graph, scene
 
 from caracal.matching import _JOIN, TAKES
-from caracal.mbdata import ARCHIVE, DUMP, FACTS, REDIRECT, redirect_members
+from caracal.mbdata import ARCHIVE, DUMP, FACTS, REDIRECT, redirect_frame
 from caracal.versions import VERSIONS, version_of
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -82,7 +82,9 @@ def read_popularity(path: Path) -> pd.DataFrame:
     if path.suffix == ".parquet" and path.exists():
         return pd.read_parquet(path)
     csv_path = path.with_suffix(".csv")
-    df = pd.read_csv(csv_path, usecols=["recording_mbid", "listens", "listeners"], dtype={"recording_mbid": str})
+    df = pd.read_csv(  # a fetch still running may have half a line at the end
+        csv_path, usecols=["recording_mbid", "listens", "listeners"], dtype={"recording_mbid": str}, on_bad_lines="skip"
+    ).dropna()
     return df.drop_duplicates("recording_mbid", keep="last")
 
 
@@ -170,128 +172,137 @@ def families_of_artists(artists_path: Path, genres_path: Path, keep: str = "half
         parents={q: list(p) for q, p in zip(g["qid"], g["parents"], strict=True)},
     )
     a = pq.read_table(artists_path).to_pandas()
+    of_genre = {q: graph.families(q)[0] for q in {q for gs in a["genres"] for q in gs}}  # each genre walked once
     fams, labels = {}, {}
     for mbid, genres, countries in zip(a["artist_mbid"], a["genres"], a["countries"], strict=True):
         artist = Artist(set(genres), set(countries))
-        named = Counter(f for q in artist.genres for f in graph.families(q)[0])
+        named = Counter(f for q in artist.genres for f in of_genre[q])
         top = max(named.values(), default=0)
         fams[mbid] = frozenset(f for f, n in named.items() if KEEP[keep](n, top)) | scene(artist.countries)
         labels[mbid] = [graph.labels.get(q, "") for q in sorted(artist.genres) if graph.labels.get(q)]
     return fams, labels
 
 
-def build(sources: Sources, out: Path, min_listeners: int = MIN_LISTENERS, log=print) -> dict:
-    t0 = time.time()
-    stats: dict = {}
-    pop = read_popularity(sources.popularity)
-    history = (
-        history_records(sources.matches)
-        if sources.matches.exists()
-        else pd.DataFrame(columns=["track_id", "canonical", "version"])
-    )
-    scope = set(pop.loc[pop["listeners"] >= min_listeners, "recording_mbid"]) | set(history["canonical"])
-    stats |= {"listened": len(pop), "scope": len(scope), "history_songs": len(history)}
-    log(f"scope: {len(scope):,} canonical recordings ({len(pop):,} with listens, {len(history):,} history songs)")
+FACT_COLUMNS = [
+    "recording_mbid",
+    "first_date",
+    "first_release",
+    "official",
+    "releases",
+    "rg_flags",
+    "work_flags",
+    "length_ms",
+    "comment",
+    "language",
+    "language_share",
+]
 
-    rows = canonical_rows(sources.dump, scope)
-    log(f"canonical rows: {len(rows):,}, {time.time() - t0:.0f}s")
-    members = redirect_members(set(rows["recording_mbid"]), sources.archive, sources.redirect)
-    groups = pd.concat(
-        [
-            pd.DataFrame({"canonical": rows["recording_mbid"], "recording_mbid": rows["recording_mbid"]}),
-            pd.DataFrame([(c, m) for c, ms in members.items() for m in ms], columns=["canonical", "recording_mbid"]),
-        ],
-        ignore_index=True,
-    )
-    cols = [
-        "recording_mbid",
-        "first_date",
-        "first_release",
-        "official",
-        "releases",
-        "rg_flags",
-        "work_flags",
-        "length_ms",
-        "comment",
-        "language",
-        "language_share",
-    ]
-    facts = pq.read_table(
-        sources.facts, columns=cols, filters=[("recording_mbid", "in", sorted(set(groups["recording_mbid"])))]
-    ).to_pandas()
-    log(f"groups: {len(groups):,} recordings, facts for {len(facts):,}, {time.time() - t0:.0f}s")
 
-    v = versions_table(groups, facts)
-    chosen = primary_versions(v)
-    extra = history.merge(v, on=["canonical", "version"], how="inner")[v.columns].drop_duplicates(["canonical", "version"])
-    records = pd.concat([chosen, extra], ignore_index=True).drop_duplicates(["canonical", "version"])
-    stats |= {"groups": int(v["canonical"].nunique()), "records": len(records), "history_versions": len(extra)}
-    log(f"records: {len(records):,} ({len(extra):,} added for the history), {time.time() - t0:.0f}s")
-
-    meta = rows.set_index("recording_mbid")
-    records = records.join(meta, on="canonical")
+def assemble(records: pd.DataFrame, fams_of: dict, labels_of: dict, families: list[str], pop: pd.DataFrame) -> pd.DataFrame:
+    """The catalog's columns for these records (popularity is set over the whole catalog afterwards)."""
+    records = records.copy()
     records["artist_list"] = records["artist_mbids"].str.split(",").map(lambda xs: [x.strip() for x in xs if x.strip()])
-    records["names"] = [
-        split_credit(c, len(a)) for c, a in zip(records["artist_credit_name"], records["artist_list"], strict=True)
-    ]
-
-    fams_of, labels_of = families_of_artists(sources.artists, sources.genres) if sources.artists.exists() else ({}, {})
-    fam_index = {f: i for i, f in enumerate(sources.families)}
+    names = [split_credit(c, len(a)) for c, a in zip(records["artist_credit_name"], records["artist_list"], strict=True)]
+    fam_index = {f: i for i, f in enumerate(families)}
     bits, genres_text = [], []
     for artists, language in zip(records["artist_list"], records["language"], strict=True):
         fams = set().union(*(fams_of.get(a, frozenset()) for a in artists))
         if language in SCENE_LANGUAGES:
             fams.add(SCENE_LANGUAGES[language])
         bits.append(sum(1 << fam_index[f] for f in fams if f in fam_index))
-        seen = list(dict.fromkeys(label for a in artists for label in labels_of.get(a, [])))
-        genres_text.append(seen[:6])
-
-    listeners = records["canonical"].map(pop.set_index("recording_mbid")["listeners"]).fillna(0).astype(np.int64)
-    listens = records["canonical"].map(pop.set_index("recording_mbid")["listens"]).fillna(0).astype(np.int64)
-    known = listeners > 0
-    popularity = np.zeros(len(records), dtype=np.float32)
-    popularity[known.to_numpy()] = (listeners[known].rank(pct=True) * 100).round(1).to_numpy()
-
-    catalog = pd.DataFrame(
+        genres_text.append(SEP.join(list(dict.fromkeys(label for a in artists for label in labels_of.get(a, [])))[:6]))
+    bits = np.array(bits, dtype=np.int32)
+    listeners = records["canonical"].map(pop["listeners"]).fillna(0).astype(np.int64).to_numpy()
+    return pd.DataFrame(
         {
             "id": [record_id(c, ver) for c, ver in zip(records["canonical"], records["version"], strict=True)],
-            "name": records["recording_name"],
-            "artists": records["names"].map(SEP.join),
-            "primary_artist": records["names"].map(lambda xs: xs[0] if xs else ""),
-            "artist_mbids": records["artist_list"].map(SEP.join),
-            "year": (records["first_date"] // 10000).astype(np.int32),
-            "date": records["first_date"].astype(np.int64),
-            "date_precision": records["first_date"].map(precision),
-            "duration_ms": records["length_ms"].fillna(0).astype(np.int64),
-            "version": records["version"],
-            "language": records["language"].fillna(""),
-            "language_share": records["language_share"].fillna(0).astype(np.int16),
+            "name": records["recording_name"].to_numpy(),
+            "artists": [SEP.join(xs) for xs in names],
+            "primary_artist": [xs[0] if xs else "" for xs in names],
+            "artist_mbids": records["artist_list"].map(SEP.join).to_numpy(),
+            "year": (records["first_date"] // 10000).astype(np.int32).to_numpy(),
+            "date": records["first_date"].astype(np.int64).to_numpy(),
+            "date_precision": records["first_date"].map(precision).to_numpy(),
+            "duration_ms": records["length_ms"].fillna(0).astype(np.int64).to_numpy(),
+            "version": records["version"].to_numpy(),
+            "language": records["language"].fillna("").to_numpy(),
+            "language_share": records["language_share"].fillna(0).astype(np.int16).to_numpy(),
             "genres": genres_text,
-            "family_bits": np.array(bits, dtype=np.int32),
-            "region": records["language"].map(REGIONS).fillna(""),
-            "popularity": popularity,
-            "pop_known": known.to_numpy(),
-            "listens": listens.to_numpy(),
-            "listeners": listeners.to_numpy(),
-            "known": True,
+            "family_bits": bits,
+            "region": records["language"].map(REGIONS).fillna("").to_numpy(),
+            "pop_known": listeners > 0,
+            "listens": records["canonical"].map(pop["listens"]).fillna(0).astype(np.int64).to_numpy(),
+            "listeners": listeners,
+            "known": (records["first_date"].to_numpy() > 0) & (bits > 0),  # a year and a family, as before
             "explicit": False,
             "explicit_known": False,
             "has_features": False,
-            "canonical_mbid": records["canonical"],
-            "recording_mbid": records["representative"],
-            "release_mbid": records["release_mbid"],
-            "release_name": records["release_name"],
-            "recordings": records["recordings"].astype(np.int32),
-            "releases": records["releases"].astype(np.int32),
+            "canonical_mbid": records["canonical"].to_numpy(),
+            "recording_mbid": records["representative"].to_numpy(),
+            "release_mbid": records["release_mbid"].to_numpy(),
+            "release_name": records["release_name"].to_numpy(),
+            "recordings": records["recordings"].astype(np.int32).to_numpy(),
+            "releases": records["releases"].astype(np.int32).to_numpy(),
         }
-    ).sort_values(["listeners", "id"], ascending=[False, True], ignore_index=True)
+    )
+
+
+def build(sources: Sources, out: Path, min_listeners: int = MIN_LISTENERS, log=print) -> dict:
+    t0 = time.time()
+    stats: dict = {}
+    pop = read_popularity(sources.popularity).set_index("recording_mbid")
+    history = (
+        history_records(sources.matches)
+        if sources.matches.exists()
+        else pd.DataFrame(columns=["track_id", "canonical", "version"])
+    )
+    scope = set(pop.index[pop["listeners"] >= min_listeners]) | set(history["canonical"])
+    stats |= {"listened": len(pop), "scope": len(scope), "history_songs": len(history)}
+    log(f"scope: {len(scope):,} canonical recordings ({len(pop):,} with listens, {len(history):,} history songs)")
+
+    rows = canonical_rows(sources.dump, scope).set_index("recording_mbid")
+    del scope
+    log(f"canonical rows: {len(rows):,}, {time.time() - t0:.0f}s")
+    members = redirect_frame(set(rows.index), sources.archive, sources.redirect)
+    groups = pd.concat([pd.DataFrame({"canonical": rows.index, "recording_mbid": rows.index}), members], ignore_index=True)
+    del members
+    log(f"groups: {len(groups):,} recordings, {time.time() - t0:.0f}s")
+    fams_of, labels_of = families_of_artists(sources.artists, sources.genres) if sources.artists.exists() else ({}, {})
+
+    # one part at a time, by the canonical MBID's first character: sixteen parts, as MBIDs are hex
+    first = groups["canonical"].str[0]
+    parts, counts = [], Counter()
+    for part in sorted(first.unique()):
+        g = groups[first == part]
+        facts = pq.read_table(
+            sources.facts, columns=FACT_COLUMNS, filters=[("recording_mbid", "in", sorted(set(g["recording_mbid"])))]
+        ).to_pandas()
+        v = versions_table(g, facts)
+        chosen = primary_versions(v)
+        mine = history[history["canonical"].str[0] == part]
+        extra = mine.merge(v, on=["canonical", "version"], how="inner")[v.columns].drop_duplicates(["canonical", "version"])
+        records = pd.concat([chosen, extra], ignore_index=True).drop_duplicates(["canonical", "version"])
+        records = records.join(rows, on="canonical")
+        parts.append(assemble(records, fams_of, labels_of, sources.families, pop))
+        counts.update(groups=int(v["canonical"].nunique()), records=len(records), history_versions=len(extra))
+        log(f"  part {part}: {len(records):,} records, {time.time() - t0:.0f}s")
+    del groups, rows
+    stats |= dict(counts)
+
+    catalog = pd.concat(parts, ignore_index=True)
+    del parts
+    popularity = np.zeros(len(catalog), dtype=np.int16)
+    known = catalog["pop_known"].to_numpy()
+    popularity[known] = np.ceil(catalog.loc[known, "listeners"].rank(pct=True) * 100).astype(np.int16).to_numpy()
+    catalog.insert(catalog.columns.get_loc("pop_known"), "popularity", popularity)
+    catalog = catalog.sort_values(["listeners", "id"], ascending=[False, True], ignore_index=True)
 
     out.mkdir(parents=True, exist_ok=True)
     catalog.to_parquet(out / "catalog.parquet", index=False, compression="zstd")
     remap = history.assign(id=[record_id(c, ver) for c, ver in zip(history["canonical"], history["version"], strict=True)])
     remap["in_catalog"] = remap["id"].isin(set(catalog["id"]))
     remap[["track_id", "id", "canonical", "version", "in_catalog"]].to_parquet(out / "id_remap.parquet", index=False)
-    build_fts(out / "search.sqlite", catalog, catalog["genres"].map(" ".join))
+    build_fts(out / "search.sqlite", catalog, catalog["genres"].str.replace(SEP, " "))
     stats |= {
         "rows": len(catalog),
         "with_year": float((catalog["year"] > 0).mean()),
@@ -302,13 +313,12 @@ def build(sources: Sources, out: Path, min_listeners: int = MIN_LISTENERS, log=p
         "history_in_catalog": float(remap["in_catalog"].mean()) if len(remap) else 0.0,
         "seconds": round(time.time() - t0),
     }
+    facts_meta = sources.facts.with_suffix(".json")
     meta_out = {
         "families": sources.families,
         "min_listeners": min_listeners,
         "sources": {
-            "facts": json.loads(sources.facts.with_suffix(".json").read_text()).get("source", "")
-            if sources.facts.with_suffix(".json").exists()
-            else "",
+            "facts": json.loads(facts_meta.read_text()).get("source", "") if facts_meta.exists() else "",
             "popularity": str(sources.popularity),
             "dump": sources.dump.name,
         },

@@ -171,7 +171,9 @@ def test_fields_come_from_their_sources(sources, tmp_path):
     sim = cat.loc["simarik"]
     assert sim["family_bits"] == fam["pop"] | fam["turkish"] and (sim["language"], sim["region"]) == ("tur", "turkish")
     assert not cat["explicit_known"].any() and not cat["has_features"].any()
+    assert cat.loc["simarik", "known"] and not cat.loc["sg", "known"]  # a year and a family; Simon & Garfunkel has no family here
     assert cat.loc["bohemian", "popularity"] > cat.loc["sg", "popularity"] > 0
+    assert cat.loc["bohemian", "genres"].split(b.SEP) == ["pop music", "rock music"]
     assert list(cat["listeners"]) == sorted(cat["listeners"], reverse=True)  # the most listened first
     with sqlite3.connect(out / "search.sqlite") as conn:
         hit = conn.execute("SELECT rowid FROM tracks WHERE tracks MATCH 'rhapsody'").fetchall()

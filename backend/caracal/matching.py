@@ -22,9 +22,11 @@ Version suffixes are dropped from our titles before comparing ("- 2011 Remaster"
 Wembley Stadium"), because the dump's recording titles rarely carry one. Most name another release
 of the same recording. "Live", "demo", "re-recorded" and "edit" name another recording, which the
 dump cannot tell from the studio one by its name: such a match keeps its stage and says which take
-its title named. By names alone, on 2026-10-14, such matches agreed in length with the recording
-they found 54 % of the time (87 checked), against 94 % for the other exact matches, so the take is
-looked for in the candidate's group (below).
+its title named. A live take named in another language ("- Ao Vivo", "(En Vivo)", "- Canlı") is
+not dropped, as both sides usually carry it, but it is read the same way. By names alone, on
+2026-10-14, such matches agreed in length with the recording they found 54 % of the time (87
+checked), against 94 % for the other exact matches, so the take is looked for in the candidate's
+group (below).
 
 The scan keeps a song's best few candidates, best first by stage and then by the dump's own score
 (it ranks a song's recordings so the canonical release comes first). `choose` then reads each
@@ -102,6 +104,11 @@ _NAME_AND = re.compile(r"\s*&\s*|\s+and\s+", re.IGNORECASE)
 _FEAT = re.compile(r"\s*[(\[]\s*(?:feat\.?|ft\.?|featuring|with)\s[^)\]]*[)\]]", re.IGNORECASE)
 _DASH_FEAT = re.compile(r"\s+[-–]\s+(?:feat\.?|ft\.?|featuring)\s.*$", re.IGNORECASE)
 _TAKE = re.compile(r"\b(live|demo|re-?recorded|edit)\b", re.IGNORECASE)
+# "live" in the languages our titles use most; looked for only after " - " and in brackets
+_LIVE_ELSEWHERE = re.compile(
+    r"\b(?:en vivo|ao vivo|al vivo|dal vivo|en directo|directo|canl[ıi]|en concierto|ライブ|라이브)\b", re.I
+)
+_SUFFIXES = re.compile(r"\s[-–]\s.*$|[(\[][^)\]]*[)\]]")
 _JOIN = re.compile(r"\s*(?:[,&+/;]|\b(?:feat|ft)\b\.?|\b(?:featuring|with|and|x|vs|meets|presents)\b\.?)\s*", re.IGNORECASE)
 
 
@@ -129,10 +136,14 @@ def clean_title(name: str) -> str:
 
 
 def dropped_version(title: str, cleaned: str) -> str:
-    """The other recording our title names and its cleaned form no longer does: "live" for "Tutti
-    Frutti - Live At Wembley Stadium", nothing for "Live Forever" or "Bohemian Rhapsody - Remastered"."""
+    """The other recording our title names: the take its cleaned form no longer names ("live" for
+    "Tutti Frutti - Live At Wembley Stadium"), or a live take named in another language in a suffix
+    ("- Ao Vivo", "(En Vivo)", "- Canlı"), which cleaning keeps. Nothing for "Live Forever", "Canlı
+    Canlı" or "Bohemian Rhapsody - Remastered"."""
     ours = _TAKE.findall(title)
-    return ours[-1].lower() if len(ours) > len(_TAKE.findall(cleaned)) else ""
+    if len(ours) > len(_TAKE.findall(cleaned)):
+        return ours[-1].lower()
+    return "live" if any(_LIVE_ELSEWHERE.search(part) for part in _SUFFIXES.findall(title)) else ""
 
 
 @lru_cache(maxsize=1 << 21)

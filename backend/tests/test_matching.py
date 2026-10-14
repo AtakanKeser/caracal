@@ -148,6 +148,10 @@ def test_a_live_take_is_found_but_not_confirmed(dump):
     assert dropped_version("Tutti Frutti - Live At Wembley Stadium / July 1986", "Tutti Frutti") == "live"
     assert dropped_version("Song - Radio Edit", "Song") == "edit"
     assert dropped_version("Live Forever - Remastered", "Live Forever") == ""
+    # a live take named in another language is kept by cleaning and read from the suffix
+    for title in ("La Niña Que Llora en Tus Fiestas - Directo Mexico", "Por Quê? - Ao Vivo", "Gel (Canlı)", "Ojalá (En Vivo)"):
+        assert dropped_version(title, title) == "live", title
+    assert dropped_version("Canlı Canlı", "Canlı Canlı") == ""  # in the title itself, not a suffix
     got = _match(
         dump,
         Song("tf", "Tutti Frutti - Live At Wembley Stadium / July 1986", "Queen"),
