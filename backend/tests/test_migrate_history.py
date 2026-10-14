@@ -20,14 +20,15 @@ def _live(tmp_path):
     with sqlite3.connect(path) as conn:
         onboarding = {"families": ["rock"], "seed_track_ids": ["old-boh", "old-gone"]}
         conn.execute(
-            "INSERT INTO profiles (id, name, created_at, plan, llm_used, onboarding, held, active_seeds) "
-            f"VALUES (?, ?, '{T}', 'free', 0, ?, ?, ?)",
+            "INSERT INTO profiles (id, name, created_at, plan, llm_used, onboarding, held, active_seeds, active_text) "
+            f"VALUES (?, ?, '{T}', 'free', 0, ?, ?, ?, ?)",
             (
                 "p1",
                 "Ada",
                 json.dumps(onboarding),
                 json.dumps({"track_ids": ["old-tutti"], "note": "later"}),
                 json.dumps(["old-gone"]),
+                json.dumps({"query": "x", "ids": ["old-boh", "old-gone"], "scores": [0.9, 0.8]}),
             ),
         )
         for i, track in enumerate(["old-boh", "old-gone", "old-tutti"], start=1):
@@ -78,7 +79,7 @@ def test_the_copy_is_rewritten_and_the_live_database_is_not(tmp_path):
     assert json.loads(onboarding) == {"families": ["rock"], "seed_track_ids": ["mb-boh"]}
     assert json.loads(held) == {"track_ids": ["mb-tutti-live"], "note": "later"}
     assert json.loads(seeds) == []
-    assert report["profiles"] == {"profiles": 1, "ids_moved": 2, "ids_left_out": 2}
+    assert report["profiles"] == {"profiles": 1, "ids_moved": 2, "ids_left_out": 2, "text_results_emptied": 1}
     assert report["links"] == {"video_links": 1, "preview_links": 1}
     with sqlite3.connect(copy) as conn:
         assert conn.execute("SELECT video_id FROM video_links WHERE track_id = 'mb-boh'").fetchone() == ("v-boh",)

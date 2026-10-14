@@ -8,8 +8,10 @@ database (SQLite's backup API, so a running app's write-ahead log comes along) a
                                      moves to legacy_<table> in the same copy, kept for review, not
                                      dropped (docs/roadmap.md: an uncertain match is never approved
                                      automatically)
-  profiles                           the ids held in onboarding seeds, the held set, the active seeds,
-                                     picks and text results; an id without a record is left out
+  profiles                           the ids held in onboarding seeds, the held set, the active seeds
+                                     and picks; an id without a record is left out. The active text
+                                     result is emptied: its ids and scores are parallel lists over
+                                     the old catalog, and the next request computes it again
 
   video_links, preview_links          copied to the new id where they may still be served: a YouTube
                                      video the Data API found (not the removed scraper's rows, not
@@ -39,7 +41,6 @@ EVENTS = ("feedback", "plays", "recommendations")
 PROFILE_IDS = {
     "onboarding": ("seed_track_ids",),
     "held": ("track_ids",),
-    "active_text": ("ids",),
     "active_seeds": (),  # a list of ids
     "active_picks": (),
 }
@@ -91,6 +92,9 @@ def migrate(db: Path, remap: dict[str, str]) -> dict:
             "UPDATE feedback SET recommendation_id = NULL WHERE recommendation_id IN (SELECT id FROM legacy_recommendations)"
         )
         profiles = {"profiles": 0, "ids_moved": 0, "ids_left_out": 0}
+        profiles["text_results_emptied"] = conn.execute(
+            "UPDATE profiles SET active_text = NULL WHERE active_text IS NOT NULL"
+        ).rowcount
         cols = [c for c in PROFILE_IDS if c in {r[1] for r in conn.execute("PRAGMA table_info(profiles)")}]
         for row in conn.execute(f"SELECT id, {', '.join(cols)} FROM profiles").fetchall():
             updates = {}
