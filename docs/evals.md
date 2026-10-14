@@ -1261,3 +1261,83 @@ rules do not read. Radio edits find groups without an edit. Aphex Twin's "aisats
 names a DJ-mix copy, while the studio recording is titled "aisatsana" alone. Band against leader
 (The Jimi Hendrix Experience for Jimi Hendrix) is still unseen: those recordings are never
 candidates.
+
+## Genres from Wikidata, 2026-10-14
+
+The catalog's families come from Spotify's artist genres and leave with the rebuild.
+`scripts/wikidata_genres.py` takes the same kind of thing from Wikidata (CC0): each MusicBrainz
+artist's genres (P136), mapped onto the twenty families. A genre's English label goes through the
+catalog's own FAMILY_PATTERNS, with a few additions and narrowings for Wikidata's wording, and a
+handful of misreadings are set by hand. A genre whose label names no family takes its nearest
+ancestors' in the genre graph (P279). Of the 4,661 artists credited on our certain matches, 4,127
+have a Wikidata item, 3,590 a genre and 4,020 a country. Their 769 genres include 97 that map to
+nothing (324 of 9,417 artist-genre pairs: gospel, Christian, easy listening, new age, experimental)
+and 151 placed through an ancestor (dirty south to hip hop, doo-wop to R&B, rockabilly to rock).
+
+91.4 % of the 9,163 certain matches get a family, against 85.3 % with one in the catalog. Where
+both have one (7,340), they share one 92.2 % of the time. Judged by Discogs, whose fifteen genres
+are given per release and come from neither Spotify nor Wikidata (548 songs with a master in the
+probe; the scenes left out, as Discogs files them all under Folk, World, & Country):
+
+| families from | calls | Discogs agrees | blues | classical | electronic | funk / disco | jazz | r&b / soul |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| the catalog (Spotify genres) | 862 | 70.5% | 30.2% | 22.7% | 77.5% | 39.2% | 54.8% | 74.5% |
+| Wikidata, every genre | 1,133 | 68.5% | 43.2% | 40.0% | 71.4% | 46.0% | 50.0% | 55.8% |
+| Wikidata, the rule | 891 | 76.9% | 55.2% | 66.7% | 85.4% | 65.6% | 60.4% | 66.7% |
+| Wikidata, top family only | 669 | 84.6% | 71.4% | 72.7% | 91.2% | 68.8% | 78.8% | 76.0% |
+
+**An artist's every genre is too many.** Wikidata lists the genres of a whole career, and taking
+them all makes a third more calls than the catalog did, fewer of them right. The rule keeps a
+family when at least half as many of the artist's genres name it as name its most named one. That
+makes about as many calls as the catalog (891 against 862), and more of them are right (76.9 %
+against 70.5 %). Taking the top family alone is more precise still but makes a quarter fewer calls.
+
+**Scenes come from countries.** Wikidata's genre for a Turkish singer is "pop music", so genres
+alone give the turkish family to 16.2 % of the catalog's Turkish songs. The artist's country (P495
+country of origin, P27 citizenship) gives it to 97.8 %, and 96.4 % of those calls are in the
+catalog's Turkish family too. Latin, from Spain and Latin America, finds 95.3 % of the catalog's
+latin songs, with 81.7 % of its calls in that family (from genres alone: 66.6 % and 93.7 %). World
+stays with genres, since by country ABBA and Rammstein would be world music. Against the catalog
+it agrees poorly (60.0 % of its calls, 16.3 % of the catalog's), but the catalog's world is no
+reference: 469 of its world songs are Turkish, put there by the pattern "arab" reading "arabesk".
+
+Against the catalog, family by family:
+
+| family | Wikidata says | catalog says | both | Wikidata's call in the catalog | catalog's call in Wikidata |
+|---|---:|---:|---:|---:|---:|
+| pop | 2036 | 2354 | 1308 | 64.2% | 55.6% |
+| rock | 3629 | 3356 | 2793 | 77.0% | 83.2% |
+| metal | 622 | 632 | 476 | 76.5% | 75.3% |
+| hip hop | 857 | 661 | 588 | 68.6% | 89.0% |
+| r&b / soul | 877 | 499 | 410 | 46.8% | 82.2% |
+| electronic | 721 | 447 | 280 | 38.8% | 62.6% |
+| jazz | 549 | 610 | 408 | 74.3% | 66.9% |
+| blues | 248 | 292 | 178 | 71.8% | 61.0% |
+| classical | 151 | 185 | 66 | 43.7% | 35.7% |
+| country | 375 | 343 | 292 | 77.9% | 85.1% |
+| folk / acoustic | 508 | 715 | 304 | 59.8% | 42.5% |
+| indie / alternative | 960 | 752 | 322 | 33.5% | 42.8% |
+| punk | 443 | 473 | 268 | 60.5% | 56.7% |
+| latin | 520 | 446 | 425 | 81.7% | 95.3% |
+| reggae | 111 | 138 | 50 | 45.0% | 36.2% |
+| turkish | 881 | 868 | 849 | 96.4% | 97.8% |
+| world | 220 | 809 | 132 | 60.0% | 16.3% |
+| soundtrack | 42 | 93 | 33 | 78.6% | 35.5% |
+| funk / disco | 226 | 289 | 122 | 54.0% | 42.2% |
+| chill / lo-fi | 100 | 154 | 66 | 66.0% | 42.9% |
+
+Low agreement here is not always Wikidata's fault. The catalog's reggae family holds reggaeton by
+the same substring that put it there ("reggae"); the mapping no longer does.
+
+**The old patterns misread Wikidata's words in a few places**, each now set apart. "Musical" put
+rapping in soundtrack through "musical technique", and chanson through "song" and "musical work"
+(the walk up now stops at classes that are not genres). "Dance" put forró and mambo in electronic
+through "Brazilian dance" and "Latin dance". "Folk-pop" holds "k-pop", "rhythm and blues" holds
+"blues", "hardcore hip-hop" holds "hardcore", and "arabesque" holds "arab". Labels are folded
+before matching ("forró" meets "forro"). They are read in English, or in Wikidata's
+language-neutral "mul" where an item has no English one: punk rock has none.
+
+**What Wikidata leaves out:** the long tail (37.8 % of the sample's long-tail songs get a family),
+songs with featured artists (54.6 %), the German region (64.3 %), and the 97 genres with no family.
+Which tier these families take in `caracal/genre_policy.py` is the rebuild's to decide; they are
+artist-level, as Spotify's were.
