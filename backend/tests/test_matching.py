@@ -3,19 +3,23 @@
 from __future__ import annotations
 
 import csv
+from dataclasses import replace
 
 import pytest
 
 from caracal.matching import (
     Song,
+    choose,
     clean_title,
     credit_names,
     dropped_version,
     fold,
     fold_name,
     fold_title,
+    match_candidates,
     match_recordings,
 )
+from caracal.versions import Version
 
 HEADER = [
     "id",
@@ -47,6 +51,8 @@ ROWS = [
     ("a-krov", "Кровосток", "Юрик Паршев", "rec-krov", 1300),
     ("a-queen", "Queen", "Tutti Frutti", "rec-tf", 1400),
     ("a-oasis", "Oasis", "Live Forever", "rec-lf", 1500),
+    ("a-prince", "Prince", "Gett Off", "rec-go-live", 50),  # a 1992 live take, credited to Prince alone
+    ("a-prince,a-npg", "Prince & The New Power Generation", "Gett Off", "rec-go-npg", 2000),  # the single
 ]
 
 
@@ -151,3 +157,46 @@ def test_a_live_take_is_found_but_not_confirmed(dump):
     tf = got["tf"]
     assert (tf.recording_mbid, tf.stage, tf.version, tf.certain) == ("rec-tf", "exact", "live", False)
     assert (got["lf"].version, got["lf"].certain) == ("", True)
+
+
+def _version(canonical, version, representative, *lengths):
+    return Version(canonical, version, representative, len(lengths), 0, "", 0, lengths[0] if lengths else 0, tuple(lengths))
+
+
+def test_length_and_version_choose_among_the_candidates(dump):
+    found = match_candidates(dump, [Song("go", "Gett Off", "Prince", length_ms=273000)])["go"]
+    assert [(m.recording_mbid, m.stage) for m in found] == [("rec-go-live", "exact"), ("rec-go-npg", "credit")]
+    groups = {
+        "rec-go-live": [_version("rec-go-live", "live", "rec-go-live", 372000, 404000, 278000)],
+        "rec-go-npg": [_version("rec-go-npg", "original", "rec-go-npg", 272600)],
+    }
+    got = choose(found, groups, 273000)
+    # the single's group holds the original, as long as ours; the live group holds none, whatever its lengths
+    assert (got.recording_mbid, got.record_version, got.length_ok, got.certain) == ("rec-go-npg", "original", True, True)
+    # names alone would take the exact stage, and could not say it was a live take
+    assert choose(found, {}, 273000).recording_mbid == "rec-go-live" and choose(found, {}, 273000).certain
+
+
+def test_a_song_is_given_the_version_its_title_names(dump):
+    (live_canon,) = match_candidates(dump, [Song("tf", "Tutti Frutti - Live At Wembley Stadium", "Queen")])["tf"]
+    with_live = {"rec-tf": [_version("rec-tf", "original", "rec-tf", 150000), _version("rec-tf", "live", "rec-tf-1986", 204000)]}
+    got = choose([live_canon], with_live, 204240)
+    assert (got.record_version, got.representative, got.length_ok, got.certain) == ("live", "rec-tf-1986", True, True)
+    studio_only = {"rec-tf": [_version("rec-tf", "original", "rec-tf", 150000)]}
+    got = choose([live_canon], studio_only, 204240)
+    assert (got.record_version, got.certain) == ("original", False)  # another take: a person decides
+    boh = match_candidates(dump, [Song("boh", "Bohemian Rhapsody", "Queen")])["boh"]
+    live_only = {"rec-boh": [_version("rec-boh", "live", "rec-boh", 400000)]}
+    got = choose(boh, live_only, 354000)
+    assert (got.recording_mbid, got.record_version, got.certain) == ("rec-boh", "live", False)  # nothing but a live take
+
+
+def test_with_nothing_certain_review_sees_the_candidate_that_fits(dump):
+    found = match_candidates(dump, [Song("go", "Gett Off", "Prince", length_ms=273000)])["go"]
+    live_only, fuzzy_original = found[0], replace(found[1], stage="fuzzy", similarity=94.0)
+    groups = {
+        "rec-go-live": [_version("rec-go-live", "live", "rec-go-live", 372000)],
+        "rec-go-npg": [_version("rec-go-npg", "original", "rec-go-npg", 272600)],
+    }
+    got = choose([live_only, fuzzy_original], groups, 273000)
+    assert (got.recording_mbid, got.stage, got.certain) == ("rec-go-npg", "fuzzy", False)

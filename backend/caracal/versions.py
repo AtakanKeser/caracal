@@ -132,6 +132,13 @@ class Version:
     dated_by: str  # the recording that release carries
     first_official: int  # the earliest official release of any of them
     length_ms: int  # the representative's
+    lengths_ms: tuple[int, ...] = ()  # every length its recordings have, ascending
+
+    def as_long_as(self, length_ms: int, tolerance_ms: int = 7000) -> bool | None:
+        """Is one of its recordings this long, within the tolerance? None when either side has no length."""
+        if length_ms <= 0 or not self.lengths_ms:
+            return None
+        return any(abs(x - length_ms) <= tolerance_ms for x in self.lengths_ms)
 
 
 def earliest(dates: Iterable[int]) -> int:
@@ -171,6 +178,7 @@ def split_group(canonical: str, members: Iterable[str], facts: Mapping[str, Fact
                 dated_by=first,
                 first_official=earliest(facts[m].first_official for m in mbids),
                 length_ms=facts[rep].length_ms,
+                lengths_ms=tuple(sorted({facts[m].length_ms for m in mbids} - {0})),
             )
         )
     own = facts[canonical].version if canonical in facts else ""

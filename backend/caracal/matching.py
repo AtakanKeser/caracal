@@ -21,12 +21,27 @@ An uncertain match is never approved automatically (docs/roadmap.md): `exact` an
 Version suffixes are dropped from our titles before comparing ("- 2011 Remaster", "- Live at
 Wembley Stadium"), because the dump's recording titles rarely carry one. Most name another release
 of the same recording. "Live", "demo", "re-recorded" and "edit" name another recording, which the
-dump cannot tell from the studio one by its name: such a match keeps its stage, says which version
-it could not check, and goes to review. On 2026-10-14 such matches agreed in length with the
-recording they found 54 % of the time (87 checked), against 94 % for the other exact matches.
+dump cannot tell from the studio one by its name: such a match keeps its stage and says which take
+its title named. By names alone, on 2026-10-14, such matches agreed in length with the recording
+they found 54 % of the time (87 checked), against 94 % for the other exact matches, so the take is
+looked for in the candidate's group (below).
 
-Among the recordings a stage accepts, the lowest score in the canonical dump wins: the dump ranks a
-song's recordings so the canonical release comes first.
+The scan keeps a song's best few candidates, best first by stage and then by the dump's own score
+(it ranks a song's recordings so the canonical release comes first). `choose` then reads each
+candidate's group, the recordings the dump folded into it split by version (caracal.versions), and
+weighs artist, title, length and version together (docs/roadmap.md). Within exact and credit, a
+candidate whose group holds the version our title names, with a recording of it as long as ours
+(±7 s), comes first, then one whose group holds that version at all, and only then does the stage
+decide. On 2026-10-14 "Gett Off" by Prince found a 1992 live take credited to Prince at the exact
+stage, while the single, credited to Prince & The New Power Generation, waited at the credit stage.
+When no candidate can be certain, the one that fits best goes to review, whatever stage found it:
+Pearl Jam's "Faithful" names a live-only group exactly, and the studio take, spelt "Faithfull" on
+the album, only fuzzily.
+
+With the groups read, a match is certain when its names are (exact or credit) and its group holds
+the version the title names: a plain title whose group holds only live takes goes to review, and a
+"- Live" title is certain once its group has a live version. Without the groups only the names are
+known, and a title that names a take goes to review.
 
 Folding is applied to both sides and is ours: lowercase, compatibility decomposition, accents
 dropped, the letters that do not decompose mapped by hand (Turkish dotless i, ø, ł, æ, ß and a
@@ -44,16 +59,22 @@ import csv
 import re
 import unicodedata
 from collections import defaultdict
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
 from rapidfuzz import fuzz, process
 
+from caracal.versions import Version
 from caracal.youtube import clean_name
 
 STAGES = ("exact", "credit", "guest", "fuzzy")
+_CLASS = {"exact": 0, "credit": 0, "guest": 1, "fuzzy": 2}  # stages weighed together; only class 0 can be certain
+PER_SONG = 8  # candidates the scan keeps for each song
+LENGTH_TOLERANCE_MS = 7000
+# the take a title names (dropped_version), as caracal.versions names that version
+TAKES = {"live": "live", "demo": "demo", "edit": "edit", "re-recorded": "re-recording", "rerecorded": "re-recording"}
 FUZZY_ARTIST = 92  # rapidfuzz ratio on folded keys
 FUZZY_TITLE = 90
 MIN_FUZZY_LEN = 5  # shorter keys are near too many others to mean anything
@@ -152,6 +173,7 @@ class Song:
     title: str
     artist: str  # the first credited artist
     artists: tuple[str, ...] = ()  # all of them, when known
+    length_ms: int = 0  # 0 when unknown
 
 
 @dataclass(slots=True)
@@ -165,16 +187,36 @@ class Match:
     mb_artist: str
     mb_title: str
     score: int
-    version: str = ""  # the other recording our title named, which the dump could not confirm: live, demo, edit
+    version: str = ""  # the take our title names, dropped before comparing: live, demo, edit, re-recorded
+    record_version: str = ""  # the version of its group the song is given, once the groups are read
+    representative: str = ""  # the recording that stands for that version
+    length_ok: bool | None = None  # one of that version's recordings is as long as ours; None: lengths unknown
+
+    @property
+    def wanted(self) -> str:
+        """The version our title names: the take it named, or the original."""
+        return TAKES.get(self.version, "original")
 
     @property
     def certain(self) -> bool:
         """May this match be carried over without a person looking at it?"""
-        return self.stage in ("exact", "credit") and not self.version
+        if self.stage not in ("exact", "credit"):
+            return False
+        if self.record_version:
+            return self.record_version == self.wanted
+        return not self.version
 
 
 def match_recordings(dump: Path, songs: Iterable[Song], progress: Callable[[int, int], None] | None = None) -> dict[str, Match]:
-    """The best recording for each song that has one, in a single pass over the canonical dump."""
+    """The best recording for each song that has one, by names alone, in a single pass over the dump."""
+    return {tid: found[0] for tid, found in match_candidates(dump, songs, progress, per_song=1).items()}
+
+
+def match_candidates(
+    dump: Path, songs: Iterable[Song], progress: Callable[[int, int], None] | None = None, per_song: int = PER_SONG
+) -> dict[str, list[Match]]:
+    """Up to `per_song` recordings for each song that has any, best first by stage, similarity and the
+    dump's score, in a single pass over the canonical dump."""
     songs = list(songs)
     keys: list[tuple[str, str, str]] = []
     versions: list[str] = []
@@ -195,7 +237,7 @@ def match_recordings(dump: Path, songs: Iterable[Song], progress: Callable[[int,
             if len(t) >= MIN_FUZZY_LEN:
                 titles_of[who].add(t)
     near_titles = {who: sorted(ts) for who, ts in titles_of.items()}
-    best: dict[int, tuple[tuple, Match]] = {}
+    best: dict[int, dict[str, tuple[tuple, Match]]] = defaultdict(dict)
 
     def offer(i: int, stage: str, sim: float, row: list[str], col: dict[str, int]) -> None:
         try:
@@ -203,13 +245,21 @@ def match_recordings(dump: Path, songs: Iterable[Song], progress: Callable[[int,
         except ValueError:
             return
         rank = (STAGES.index(stage), -sim, score)
-        if i in best and best[i][0] <= rank:
-            return
-        best[i] = (
+        recording = row[col["recording_mbid"]]
+        held = best[i]
+        if recording in held:
+            if held[recording][0] <= rank:
+                return
+        elif len(held) >= per_song:
+            worst = max(held, key=lambda r: held[r][0])
+            if held[worst][0] <= rank:
+                return
+            del held[worst]
+        held[recording] = (
             rank,
             Match(
                 track_id=songs[i].track_id,
-                recording_mbid=row[col["recording_mbid"]],
+                recording_mbid=recording,
                 artist_mbids=tuple(x for x in re.split(r"[,\s]+", row[col["artist_mbids"]]) if x),
                 release_mbid=row[col["release_mbid"]],
                 stage=stage,
@@ -260,4 +310,38 @@ def match_recordings(dump: Path, songs: Iterable[Song], progress: Callable[[int,
                     if wanted != t:
                         for i in by_pair[(wanted, who)]:
                             offer(i, "fuzzy", sim, row, col)
-    return {songs[i].track_id: m for i, (_, m) in best.items()}
+    return {songs[i].track_id: [m for _, m in sorted(held.values(), key=lambda x: x[0])] for i, held in best.items() if held}
+
+
+def choose(candidates: list[Match], groups: Mapping[str, list[Version]], length_ms: int = 0) -> Match:
+    """The candidate a song takes once the candidates' groups are read, with the version it is given.
+
+    A candidate's fit is 0 when its group holds the version our title names with a recording as
+    long as ours, 1 when it holds that version at all, 2 otherwise. Candidates that can be certain
+    (exact or credit, fit 0 or 1) come first, by fit, then stage, similarity and the dump's score.
+    When there are none, the rest are ordered by fit before their stage, so review sees the
+    candidate that fits best. A song is given the version its title names when the group holds it,
+    else the canonical recording's own."""
+
+    def fit(m: Match) -> tuple[int, Version | None]:
+        held = next((v for v in groups.get(m.recording_mbid, ()) if v.version == m.wanted), None)
+        if held is None:
+            return 2, None
+        return (0 if held.as_long_as(length_ms, LENGTH_TOLERANCE_MS) else 1), held
+
+    def rank(judged: tuple[Match, int, Version | None]) -> tuple:
+        m, f, _ = judged
+        tail = (STAGES.index(m.stage), -m.similarity, m.score)
+        return (0, f, *tail) if _CLASS[m.stage] == 0 and f < 2 else (1, f, _CLASS[m.stage], *tail)
+
+    m, _, held = min(((m, *fit(m)) for m in candidates), key=rank)
+    group = groups.get(m.recording_mbid) or []
+    given = held or (group[0] if group else None)
+    if given is None:
+        return m
+    return replace(
+        m,
+        record_version=given.version,
+        representative=given.representative,
+        length_ok=given.as_long_as(length_ms, LENGTH_TOLERANCE_MS),
+    )

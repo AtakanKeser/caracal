@@ -1206,3 +1206,58 @@ together".
 The probe's Discogs years are no referee here. The probe reached Discogs through the canonical
 recording's release group, so its years lean towards that recording's: Papa Roach's "Burn" has 2017
 there, the year of the live album.
+
+## Weighing length and version in the matcher, 2026-10-14
+
+The matcher took the first candidate its names found, so an exact credit beat a better one at the
+credit stage: Prince's "Gett Off" found a 1992 live take credited to Prince alone, not the single
+credited to Prince & The New Power Generation. Now the scan keeps up to eight candidates per song
+(15,822 for the 9,428 matched songs) and `caracal.matching.choose` reads their groups: the
+recordings the canonical dump folded into each, split by version, with their lengths from the full
+export (`caracal.mbdata`). Exact and credit candidates whose group holds the version the title
+names come first, those with a recording as long as ours (±7 s) before the rest. Only then does
+the stage decide. Such a candidate is certain. When none qualifies, every candidate is ordered by
+how well it fits, before its stage, and the best one goes to review. A match is now certain only
+when its group holds the version its title names: a plain title whose group holds nothing but live
+takes goes to review, and a "- Live" title whose group has a live version no longer does.
+
+**Another candidate for 92 songs (1.0 %)**, 74 of them certain (38 credit, 36 exact) and 18 sent to
+review with a better candidate than before. Length cannot referee this, since the choice prefers
+it, so the year does. Of the 78 with a year on all three sides, the names-only pick agreed with the
+catalog's year 33.3 % of the time and was later than it 52.6 %. The new choice agrees 69.2 % and is
+later 23.1 %. Prince's "Kiss", "Raspberry Beret", "Take Me with U" and "Sometimes It Snows in April"
+move to Prince and The Revolution, "Gett Off" to Prince & The New Power Generation, George Michael's
+"I Knew You Were Waiting (For Me)" from a live take to the duet with Aretha Franklin, and 2Pac's
+"Hit 'Em Up" to 2Pac featuring The Outlawz. Pearl Jam's "Faithful" now goes to review with the
+studio take, spelt "Faithfull" on the album and found only fuzzily, instead of a live one. Another
+245 songs keep their candidate but are given another recording of its group, such as Papa Roach's
+"Burn", whose studio take sat behind a live canonical recording.
+
+**Certain shares move both ways.** On the sample, certain goes from 70.2 % by names to 69.5 %.
+Rock rises from 86.7 % to 90.0 % as live titles find their live versions. Hip hop falls from
+81.7 % to 80.0 % and soundtrack from 53.3 % to 50.0 %, as plain titles whose groups hold only other
+versions go to review. Of the songs listeners played or judged, 91.2 % carry over unattended (91.4 %
+by names alone), 0.5 % wait as another take, 1.0 % as guest or fuzzy, and 7.2 % have no match.
+With the choice in place, the version-split years agree with the catalog's for 82.5 % of the
+sample's certain matches, and the countable error, MusicBrainz later than the catalog, is 7.7 %:
+12.2 % by names and canonical recordings alone.
+
+| lane | matches | with a length | a recording as long as ours | by chance |
+|---|---:|---:|---:|---:|
+| exact | 9029 | 8949 | 98.6% | 13.4% |
+| credit | 134 | 133 | 97.0% | 6.9% |
+| another take | 97 | 94 | 77.7% | 11.1% |
+| guest | 39 | 37 | 78.4% | 6.5% |
+| fuzzy | 129 | 118 | 77.1% | 4.7% |
+
+This table is not the earlier one. That one compared a single recording's length with ours. This
+one asks whether any recording of the version given is as long as ours. A version with many
+recordings has many lengths, so chance rises with it: 13.4 % for exact, where groups are largest.
+
+**What review sees** is mostly right and held for a reason a person can settle in a glance.
+Daft Punk's Alive 2007 tracks are live recordings whose titles never say so, and their groups hold
+only live takes. La Oreja de Van Gogh's "Directo Mexico" says live in Spanish, which the title
+rules do not read. Radio edits find groups without an edit. Aphex Twin's "aisatsana [102]" exactly
+names a DJ-mix copy, while the studio recording is titled "aisatsana" alone. Band against leader
+(The Jimi Hendrix Experience for Jimi Hendrix) is still unseen: those recordings are never
+candidates.

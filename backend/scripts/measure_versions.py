@@ -22,57 +22,22 @@ Usage: uv run python scripts/measure_versions.py
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pyarrow.parquet as pq
 
-from caracal.versions import Facts, Version, split_group, year
+from caracal.mbdata import load_facts, redirect_members
+from caracal.versions import Version, split_group, year
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
-MB = DATA / "raw" / "musicbrainz"
-FACTS = MB / "recording_facts.parquet"
-ARCHIVE = MB / "musicbrainz-canonical-dump-20260917-080002.tar.zst"
-REDIRECT = "musicbrainz-canonical-dump-20260917-080002/canonical/canonical_recording_redirect.csv"
 MATCHES = DATA / "probe" / "matching" / "matches.csv"
 PROBE = DATA / "probe" / "open-sources"
 OUT = DATA / "probe" / "versions"
 LENGTH_S = 7
 # the take a title names (caracal.matching.dropped_version) as a version
 TAKE = {"live": "live", "demo": "demo", "edit": "edit", "re-recorded": "re-recording", "rerecorded": "re-recording"}
-
-
-def redirect_members(canonical: set[str]) -> dict[str, list[str]]:
-    """The recordings the canonical dump redirects to each of these."""
-    out: dict[str, list[str]] = {}
-    with subprocess.Popen(["tar", "-xOf", str(ARCHIVE), REDIRECT], stdout=subprocess.PIPE) as proc:
-        for chunk in pd.read_csv(proc.stdout, chunksize=1_000_000, dtype=str):
-            hit = chunk[chunk["canonical_recording_mbid"].isin(canonical)]
-            for member, canon in zip(hit["recording_mbid"], hit["canonical_recording_mbid"], strict=True):
-                out.setdefault(canon, []).append(member)
-    return out
-
-
-def load_facts(mbids: set[str]) -> dict[str, Facts]:
-    table = pq.read_table(FACTS, filters=[("recording_mbid", "in", sorted(mbids))])
-    df = table.to_pandas()
-    return {
-        r.recording_mbid: Facts(
-            first_date=int(r.first_date),
-            first_release=int(r.first_release),
-            first_official=int(r.first_official),
-            releases=int(r.releases),
-            official=int(r.official),
-            rg_flags=int(r.rg_flags),
-            work_flags=int(r.work_flags),
-            length_ms=int(r.length_ms),
-            comment=r.comment,
-        )
-        for r in df.itertuples()
-    }
 
 
 def pct(x: float) -> str:
