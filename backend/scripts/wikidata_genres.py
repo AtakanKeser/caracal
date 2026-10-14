@@ -160,7 +160,11 @@ class Sparql:
                 if line.strip():
                     e = json.loads(line)
                     self.cache[e["key"]] = e["body"]
-        self.http = httpx.Client(timeout=90.0, headers={"User-Agent": UA, "Accept": "application/sparql-results+json"})
+        self.http = httpx.Client(  # IPv4 only: new connections that tried IPv6 first hung for a minute
+            timeout=httpx.Timeout(90.0, connect=10.0),
+            transport=httpx.HTTPTransport(local_address="0.0.0.0", retries=2),
+            headers={"User-Agent": UA, "Accept": "application/sparql-results+json"},
+        )
         self.last = 0.0
 
     def select(self, query: str) -> list[dict]:
