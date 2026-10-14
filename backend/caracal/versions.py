@@ -72,7 +72,8 @@ def only_on(rg_flags: int, kind: str) -> bool:
 # the first that matches decides; the order puts a version's own name before what it may contain
 # ("live acoustic" is live, "demo edit" a demo)
 _COMMENT = (
-    ("live", re.compile(r"\blive\b")),
+    # "live" in the languages titles use most; MusicBrainz's own comments say "live"
+    ("live", re.compile(r"\b(?:live|en vivo|ao vivo|al vivo|dal vivo|en directo|directo|canl[ıi]|ライブ|라이브)\b")),
     ("demo", re.compile(r"\bdemo\b")),
     ("karaoke", re.compile(r"\bkaraoke\b")),
     ("instrumental", re.compile(r"\binstrumental\b")),
@@ -82,6 +83,31 @@ _COMMENT = (
     ("remix", re.compile(r"\bre-?mix|\brmx\b|\b(?:extended|club|dub|dance|12-inch|12\") (?:mix|version)\b")),
     ("partial", re.compile(r"\b(?:excerpt|medley|snippet|partial)\b")),
 )
+
+
+_SUFFIXES = re.compile(r"\s[-–]\s.*$|[(\[][^)\]]*[)\]]")
+# in a title the English word is a take only where it reads as one ("(Live)", "- Live at Wembley",
+# "(live version)"); "(I Live the Life I Love)" is a subtitle
+_LIVE_MARKER = re.compile(
+    r"^\W*live\b|\blive\s+(?:at|in|from|on|version|session|recording|performance)\b|\blive\W*$", re.IGNORECASE
+)
+_ENGLISH_LIVE_ONLY = re.compile(r"\blive\b", re.IGNORECASE)
+_TRAILING_REMIX = re.compile(r"\bre-?mix\s*$", re.IGNORECASE)
+
+
+def title_version(title: str) -> str:
+    """The version a title's suffix names ("Mujer amante (en vivo)", "Baharı Dilkeş - Canlı Ses",
+    "Song (acoustic version)"), read as a comment would be; "original" when it names none. Only the
+    suffix is read, and a title ending in "remix": "Live Forever" and "Canlı Canlı" name no version."""
+    for part in _SUFFIXES.findall(title):
+        found = version_of(part)
+        english = found == "live" and _ENGLISH_LIVE_ONLY.search(part) and version_of(_ENGLISH_LIVE_ONLY.sub("", part)) != "live"
+        if english and not _LIVE_MARKER.search(part.strip(" -–()[]")):
+            continue
+        if found != "original":
+            return found
+    stem = _SUFFIXES.sub("", title)
+    return "remix" if _TRAILING_REMIX.search(stem) else "original"
 
 
 def version_of(comment: str = "", work_flags: int = 0, rg_flags: int = 0) -> str:
@@ -148,17 +174,21 @@ def earliest(dates: Iterable[int]) -> int:
     return min(known) if known else 0
 
 
-def split_group(canonical: str, members: Iterable[str], facts: Mapping[str, Facts]) -> list[Version]:
+def split_group(canonical: str, members: Iterable[str], facts: Mapping[str, Facts], title: str = "") -> list[Version]:
     """A canonical group split by version, the canonical recording's own version first.
 
     `members` are the recordings redirected to `canonical`; recordings missing from `facts` are left
     out. Within a version the canonical recording stands for it when it belongs there, otherwise the
-    one on the most official releases, then the earliest."""
+    one on the most official releases, then the earliest. Every recording of a group carries its
+    title, so a `title` that names a version ("(en vivo)") makes that version of every recording
+    nothing else gave one."""
+    named = title_version(title)
     by_version: dict[str, list[str]] = {}
     for mbid in (canonical, *members):
         f = facts.get(mbid)
         if f is not None:
-            by_version.setdefault(f.version, []).append(mbid)
+            version = named if f.version == "original" else f.version
+            by_version.setdefault(version, []).append(mbid)
     out = []
     for version, mbids in by_version.items():
         rep = (

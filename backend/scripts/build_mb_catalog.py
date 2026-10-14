@@ -11,7 +11,9 @@ from what scripts/extract_mb_recordings.py, fetch_listens.py and fetch_wikidata.
             history adds the version it maps to (a "- Live" title, the group's live version)
   fields    title and credit from the canonical dump; year and its precision, length, version and
             language from the full export; families from Wikidata's genres and scenes
-            (scripts/wikidata_genres.py); listens and listeners from ListenBrainz
+            (scripts/wikidata_genres.py); the region tag from the language, or where it names none
+            from the artist's country (K-pop's tracklists are in English); listens and listeners
+            from ListenBrainz
 
 A record's id is "mb-" and sixteen hex digits of the SHA-1 of its canonical recording and version,
 so the same song keeps its id from one build to the next while the canonical choice holds. The
@@ -41,11 +43,11 @@ import numpy as np
 import pandas as pd
 import pyarrow.parquet as pq
 from build_catalog import SEP, build_fts
-from wikidata_genres import KEEP, SCENE_LANGUAGES, Artist, Graph, scene
+from wikidata_genres import KEEP, LATIN, SCENE_LANGUAGES, Artist, Graph, scene
 
 from caracal.matching import _JOIN, TAKES
 from caracal.mbdata import ARCHIVE, DUMP, FACTS, REDIRECT, redirect_frame
-from caracal.versions import VERSIONS, version_of
+from caracal.versions import VERSIONS, title_version, version_of
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
@@ -57,6 +59,18 @@ REGIONS = {
     "zho": "chinese", "cmn": "chinese", "yue": "chinese", "jpn": "japanese", "hin": "indian", "pan": "indian",
     "tam": "indian", "tel": "indian", "rus": "russian", "kor": "korean", "ita": "italian", "swe": "swedish",
     "fin": "finnish", "ind": "indonesian", "fil": "filipino", "tgl": "filipino", "heb": "hebrew", "tha": "thai",
+}  # fmt: skip
+# where the language names none (K-pop's tracklists are written in English), the artist's country
+# gives the region, as Spotify's "k-pop" and "swedish pop" did for the old catalog (Wikidata QIDs)
+COUNTRY_REGIONS = {
+    "Q884": "korean", "Q17": "japanese", "Q148": "chinese", "Q865": "chinese", "Q8646": "chinese",
+    "Q668": "indian", "Q155": "brazilian", "Q142": "french", "Q183": "german", "Q40": "german",
+    "Q38": "italian", "Q159": "russian", "Q43": "turkish", "Q34": "swedish", "Q33": "finnish",
+    "Q252": "indonesian", "Q928": "filipino", "Q801": "hebrew", "Q869": "thai",
+    "Q766": "caribbean", "Q754": "caribbean", "Q244": "caribbean",
+    "Q1033": "african", "Q117": "african", "Q258": "african", "Q1041": "african", "Q912": "african",
+    "Q114": "african", "Q974": "african", "Q1008": "african", "Q1009": "african",
+    **{q: "latin" for q in LATIN if q != "Q155"},
 }  # fmt: skip
 
 
@@ -113,11 +127,16 @@ def classify(facts: pd.DataFrame) -> list[str]:
     ]
 
 
-def versions_table(groups: pd.DataFrame, facts: pd.DataFrame) -> pd.DataFrame:
+def versions_table(groups: pd.DataFrame, facts: pd.DataFrame, titles: pd.Series | None = None) -> pd.DataFrame:
     """One row per (canonical, version): the representative recording, its length and language, the
-    version's earliest release (bootlegs only where nothing else is dated) and its release count."""
+    version's earliest release (bootlegs only where nothing else is dated) and its release count.
+    A group's title (canonical MBID -> title) that names a version gives it to every recording of
+    the group nothing else gave one (caracal.versions.split_group)."""
     f = groups.merge(facts, on="recording_mbid", how="inner")
     f["version"] = classify(f)
+    if titles is not None:
+        named = f["canonical"].map(titles.map(title_version)).fillna("original")
+        f["version"] = f["version"].where((f["version"] != "original") | (named == "original"), named)
     f["is_canonical"] = f["recording_mbid"] == f["canonical"]
     f["released_on"] = f["first_release"].where(f["first_release"] > 0, np.nan)
     f["any_date"] = f["first_date"].where(f["first_date"] > 0, np.nan)
@@ -164,8 +183,8 @@ def split_credit(credit: str, n: int) -> list[str]:
     return parts if len(parts) == n else [credit]
 
 
-def families_of_artists(artists_path: Path, genres_path: Path, keep: str = "half") -> tuple[dict, dict]:
-    """(per artist MBID its families, per artist MBID its genre labels), from fetch_wikidata.py's files."""
+def families_of_artists(artists_path: Path, genres_path: Path, keep: str = "half") -> tuple[dict, dict, dict]:
+    """(per artist MBID its families, its genre labels, its region by country), from fetch_wikidata.py's files."""
     g = pq.read_table(genres_path).to_pandas()
     graph = Graph(
         labels=dict(zip(g["qid"], g["label"], strict=True)),
@@ -173,14 +192,17 @@ def families_of_artists(artists_path: Path, genres_path: Path, keep: str = "half
     )
     a = pq.read_table(artists_path).to_pandas()
     of_genre = {q: graph.families(q)[0] for q in {q for gs in a["genres"] for q in gs}}  # each genre walked once
-    fams, labels = {}, {}
+    fams, labels, regions = {}, {}, {}
     for mbid, genres, countries in zip(a["artist_mbid"], a["genres"], a["countries"], strict=True):
+        found = sorted({COUNTRY_REGIONS[c] for c in countries if c in COUNTRY_REGIONS})
+        if len(found) == 1:  # two countries that disagree say nothing
+            regions[mbid] = found[0]
         artist = Artist(set(genres), set(countries))
         named = Counter(f for q in artist.genres for f in of_genre[q])
         top = max(named.values(), default=0)
         fams[mbid] = frozenset(f for f, n in named.items() if KEEP[keep](n, top)) | scene(artist.countries)
         labels[mbid] = [graph.labels.get(q, "") for q in sorted(artist.genres) if graph.labels.get(q)]
-    return fams, labels
+    return fams, labels, regions
 
 
 FACT_COLUMNS = [
@@ -198,7 +220,9 @@ FACT_COLUMNS = [
 ]
 
 
-def assemble(records: pd.DataFrame, fams_of: dict, labels_of: dict, families: list[str], pop: pd.DataFrame) -> pd.DataFrame:
+def assemble(
+    records: pd.DataFrame, fams_of: dict, labels_of: dict, region_of: dict, families: list[str], pop: pd.DataFrame
+) -> pd.DataFrame:
     """The catalog's columns for these records (popularity is set over the whole catalog afterwards)."""
     records = records.copy()
     records["artist_list"] = records["artist_mbids"].str.split(",").map(lambda xs: [x.strip() for x in xs if x.strip()])
@@ -229,7 +253,10 @@ def assemble(records: pd.DataFrame, fams_of: dict, labels_of: dict, families: li
             "language_share": records["language_share"].fillna(0).astype(np.int16).to_numpy(),
             "genres": genres_text,
             "family_bits": bits,
-            "region": records["language"].map(REGIONS).fillna("").to_numpy(),
+            "region": [
+                REGIONS.get(language) or next((region_of[a] for a in artists if a in region_of), "")
+                for language, artists in zip(records["language"].fillna(""), records["artist_list"], strict=True)
+            ],
             "pop_known": listeners > 0,
             "listens": records["canonical"].map(pop["listens"]).fillna(0).astype(np.int64).to_numpy(),
             "listeners": listeners,
@@ -267,7 +294,9 @@ def build(sources: Sources, out: Path, min_listeners: int = MIN_LISTENERS, log=p
     groups = pd.concat([pd.DataFrame({"canonical": rows.index, "recording_mbid": rows.index}), members], ignore_index=True)
     del members
     log(f"groups: {len(groups):,} recordings, {time.time() - t0:.0f}s")
-    fams_of, labels_of = families_of_artists(sources.artists, sources.genres) if sources.artists.exists() else ({}, {})
+    fams_of, labels_of, region_of = (
+        families_of_artists(sources.artists, sources.genres) if sources.artists.exists() else ({}, {}, {})
+    )
 
     # one part at a time, by the canonical MBID's first character: sixteen parts, as MBIDs are hex
     first = groups["canonical"].str[0]
@@ -277,13 +306,13 @@ def build(sources: Sources, out: Path, min_listeners: int = MIN_LISTENERS, log=p
         facts = pq.read_table(
             sources.facts, columns=FACT_COLUMNS, filters=[("recording_mbid", "in", sorted(set(g["recording_mbid"])))]
         ).to_pandas()
-        v = versions_table(g, facts)
+        v = versions_table(g, facts, rows["recording_name"])
         chosen = primary_versions(v)
         mine = history[history["canonical"].str[0] == part]
         extra = mine.merge(v, on=["canonical", "version"], how="inner")[v.columns].drop_duplicates(["canonical", "version"])
         records = pd.concat([chosen, extra], ignore_index=True).drop_duplicates(["canonical", "version"])
         records = records.join(rows, on="canonical")
-        parts.append(assemble(records, fams_of, labels_of, sources.families, pop))
+        parts.append(assemble(records, fams_of, labels_of, region_of, sources.families, pop))
         counts.update(groups=int(v["canonical"].nunique()), records=len(records), history_versions=len(extra))
         log(f"  part {part}: {len(records):,} records, {time.time() - t0:.0f}s")
     del groups, rows

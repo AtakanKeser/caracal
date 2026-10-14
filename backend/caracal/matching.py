@@ -68,7 +68,7 @@ from pathlib import Path
 
 from rapidfuzz import fuzz, process
 
-from caracal.versions import Version
+from caracal.versions import VERSIONS, Version, title_version
 from caracal.youtube import clean_name
 
 STAGES = ("exact", "credit", "guest", "fuzzy")
@@ -77,6 +77,7 @@ PER_SONG = 8  # candidates the scan keeps for each song
 LENGTH_TOLERANCE_MS = 7000
 # the take a title names (dropped_version), as caracal.versions names that version
 TAKES = {"live": "live", "demo": "demo", "edit": "edit", "re-recorded": "re-recording", "rerecorded": "re-recording"}
+TAKES |= {v: v for v in VERSIONS if v != "original"}  # a version named in a suffix keeps its own name
 FUZZY_ARTIST = 92  # rapidfuzz ratio on folded keys
 FUZZY_TITLE = 90
 MIN_FUZZY_LEN = 5  # shorter keys are near too many others to mean anything
@@ -104,11 +105,6 @@ _NAME_AND = re.compile(r"\s*&\s*|\s+and\s+", re.IGNORECASE)
 _FEAT = re.compile(r"\s*[(\[]\s*(?:feat\.?|ft\.?|featuring|with)\s[^)\]]*[)\]]", re.IGNORECASE)
 _DASH_FEAT = re.compile(r"\s+[-–]\s+(?:feat\.?|ft\.?|featuring)\s.*$", re.IGNORECASE)
 _TAKE = re.compile(r"\b(live|demo|re-?recorded|edit)\b", re.IGNORECASE)
-# "live" in the languages our titles use most; looked for only after " - " and in brackets
-_LIVE_ELSEWHERE = re.compile(
-    r"\b(?:en vivo|ao vivo|al vivo|dal vivo|en directo|directo|canl[ıi]|en concierto|ライブ|라이브)\b", re.I
-)
-_SUFFIXES = re.compile(r"\s[-–]\s.*$|[(\[][^)\]]*[)\]]")
 _JOIN = re.compile(r"\s*(?:[,&+/;]|\b(?:feat|ft)\b\.?|\b(?:featuring|with|and|x|vs|meets|presents)\b\.?)\s*", re.IGNORECASE)
 
 
@@ -137,13 +133,14 @@ def clean_title(name: str) -> str:
 
 def dropped_version(title: str, cleaned: str) -> str:
     """The other recording our title names: the take its cleaned form no longer names ("live" for
-    "Tutti Frutti - Live At Wembley Stadium"), or a live take named in another language in a suffix
-    ("- Ao Vivo", "(En Vivo)", "- Canlı"), which cleaning keeps. Nothing for "Live Forever", "Canlı
-    Canlı" or "Bohemian Rhapsody - Remastered"."""
+    "Tutti Frutti - Live At Wembley Stadium"), or the version a suffix that cleaning keeps names
+    ("- Ao Vivo", "(En Vivo)", "- Canlı", "(Acoustic Version)"; caracal.versions.title_version).
+    Nothing for "Live Forever", "Canlı Canlı" or "Bohemian Rhapsody - Remastered"."""
     ours = _TAKE.findall(title)
     if len(ours) > len(_TAKE.findall(cleaned)):
         return ours[-1].lower()
-    return "live" if any(_LIVE_ELSEWHERE.search(part) for part in _SUFFIXES.findall(title)) else ""
+    named = title_version(cleaned)  # what cleaning dropped ("- Single Version", "- Mono") names no other take
+    return "" if named == "original" else named
 
 
 @lru_cache(maxsize=1 << 21)
@@ -334,8 +331,14 @@ def choose(candidates: list[Match], groups: Mapping[str, list[Version]], length_
     candidate that fits best. A song is given the version its title names when the group holds it,
     else the canonical recording's own."""
 
+    def versions_of(m: Match) -> list[Version]:
+        """The candidate's group, its versions named by the dump's own title where it names one."""
+        named = title_version(m.mb_title)
+        group = groups.get(m.recording_mbid) or []
+        return [replace(v, version=named) if v.version == "original" else v for v in group] if named != "original" else group
+
     def fit(m: Match) -> tuple[int, Version | None]:
-        held = next((v for v in groups.get(m.recording_mbid, ()) if v.version == m.wanted), None)
+        held = next((v for v in versions_of(m) if v.version == m.wanted), None)
         if held is None:
             return 2, None
         return (0 if held.as_long_as(length_ms, LENGTH_TOLERANCE_MS) else 1), held
@@ -346,7 +349,7 @@ def choose(candidates: list[Match], groups: Mapping[str, list[Version]], length_
         return (0, f, *tail) if _CLASS[m.stage] == 0 and f < 2 else (1, f, _CLASS[m.stage], *tail)
 
     m, _, held = min(((m, *fit(m)) for m in candidates), key=rank)
-    group = groups.get(m.recording_mbid) or []
+    group = versions_of(m)
     given = held or (group[0] if group else None)
     if given is None:
         return m

@@ -28,6 +28,7 @@ def _canonical(path):
         ("tutti", "Queen", "a-queen", "Tutti Frutti"),  # few listeners, but in a listener's history
         ("obscure", "Nobody", "a-nobody", "Unheard"),  # few listeners, in no history
         ("simarik", "Tarkan", "a-tarkan", "Şımarık"),
+        ("mujer", "Rata Blanca", "a-rb", "Mujer amante (en vivo)"),  # live by its title alone
     ]
     pd.DataFrame(
         {
@@ -66,6 +67,7 @@ FACTS = [
     ("tutti-live", 19920000, 19920000, 2, 2, rg_bit("live"), 0, 204000, "live, 1986-07-12: Wembley", "eng"),
     ("obscure", 20200000, 20200000, 1, 1, 0, 0, 100000, "", "eng"),
     ("simarik", 19970000, 19970000, 20, 25, 0, 0, 230000, "", "tur"),
+    ("mujer", 19970000, 19970000, 5, 5, 0, 0, 330000, "", "spa"),
 ]
 
 
@@ -90,17 +92,17 @@ def sources(tmp_path):
     facts.to_parquet(tmp_path / "facts.parquet", index=False)
     pd.DataFrame(
         {
-            "recording_mbid": ["burn-live", "bohemian", "under", "sg", "tutti", "obscure", "simarik"],
-            "listens": [5000, 900000, 400000, 50000, 10, 5, 30000],
-            "listeners": [800, 100000, 50000, 9000, 1, 1, 4000],
+            "recording_mbid": ["burn-live", "bohemian", "under", "sg", "tutti", "obscure", "simarik", "mujer"],
+            "listens": [5000, 900000, 400000, 50000, 10, 5, 30000, 900],
+            "listeners": [800, 100000, 50000, 9000, 1, 1, 4000, 70],
         }
     ).to_parquet(tmp_path / "popularity.parquet", index=False)
     pq.write_table(
         pa.table(
             {
-                "artist_mbid": ["a-queen", "a-tarkan", "a-pr"],
-                "genres": [["Q1", "Q2"], ["Q1"], ["Q2"]],
-                "countries": [["Q145"], ["Q43"], ["Q30"]],
+                "artist_mbid": ["a-queen", "a-tarkan", "a-pr", "a-sg"],
+                "genres": [["Q1", "Q2"], ["Q1"], ["Q2"], []],
+                "countries": [["Q145"], ["Q43"], ["Q30"], ["Q884"]],  # Simon & Garfunkel made Korean, for the test
             }
         ),
         tmp_path / "artists.parquet",
@@ -167,7 +169,11 @@ def test_fields_come_from_their_sources(sources, tmp_path):
     under = cat.loc["under"]
     assert under["artists"].split(b.SEP) == ["Queen", "David Bowie"] and under["primary_artist"] == "Queen"
     assert cat.loc["sg", "artists"] == "Simon & Garfunkel"  # one artist credited: one name
+    # an English tracklist names no region; the artist's country does (K-pop's case)
+    assert (cat.loc["sg", "language"], cat.loc["sg", "region"]) == ("eng", "korean")
+    assert cat.loc["bohemian", "region"] == ""  # the United Kingdom names none
     assert under["family_bits"] == fam["pop"] | fam["rock"]  # Queen's genres; Bowie is not in Wikidata here
+    assert cat.loc["mujer", "version"] == "live"  # the title says so where no comment does
     sim = cat.loc["simarik"]
     assert sim["family_bits"] == fam["pop"] | fam["turkish"] and (sim["language"], sim["region"]) == ("tur", "turkish")
     assert not cat["explicit_known"].any() and not cat["has_features"].any()

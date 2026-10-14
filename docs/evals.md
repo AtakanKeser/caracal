@@ -1382,3 +1382,23 @@ release language says so, alongside the genres. Families now reach 92.3 % of the
 (91.4 % before), turkish 98.1 % of the catalog's Turkish songs at 96.3 % precision, and latin
 96.1 % at 80.3 %. Songs by artists from Turkey that are not released in Turkish are few (7: five
 English, two German). Latin artists' songs released in English are many more (54 of 58).
+
+## Versions named in titles, 2026-10-15
+
+Two gaps in reading versions showed in the songs held for review. A title can name its take in
+another language ("La Niña Que Llora en Tus Fiestas - Directo Mexico", "Primavera (Ao Vivo)",
+"Bir Beyaz Orkide (Canlı)"), and cleaning keeps such a suffix, since only English ones are dropped.
+And MusicBrainz's own title can name the version ("Mujer amante (en vivo)", "Dios bendiga
+(remix)") when no comment or link on the recordings does. Every recording a canonical group folds
+together carries the group's title, so a title that names a version gives it to every recording of
+the group nothing else gave one (`caracal.versions.title_version`, used by the matcher's choice and
+by the catalog build).
+
+In a title the English word "live" counts only where it reads as a take: "(Live)", "- Live at
+Wembley Stadium", "(live version)". Muddy Waters' "I Love The Life I Live (I Live The Life I Love)"
+has a subtitle there, not a take. A title ending in the word "remix" names one ("Back To Sleep
+REMIX"). For our own titles, what cleaning dropped ("- Single Version", "- Mono") names no other
+take, as before.
+
+Certain matches went from 9,163 to 9,180: 17 gained (10 remixes, 7 live takes) and none lost. Of the
+songs listeners played or judged, 91.4 % carry over unattended, now each to the version it is.

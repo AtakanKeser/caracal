@@ -66,3 +66,27 @@ def test_a_group_splits_by_version_and_each_keeps_its_own_first_release():
 def test_the_canonical_recordings_own_version_comes_first():
     assert [v.version for v in split_group("tv", ["album"], FACTS)] == ["live", "original"]
     assert split_group("missing", [], FACTS) == []
+
+
+def test_a_title_s_suffix_names_its_version_and_the_group_s_with_it():
+    from caracal.versions import title_version
+
+    cases = {
+        "Mujer amante (en vivo)": "live",
+        "Baharı Dilkeş - Canlı Ses": "live",
+        "Lágrimas e chuva (ao vivo)": "live",
+        "Song (acoustic version)": "acoustic",
+        "Meet Her at the Love Parade (radio edit)": "edit",
+        "Live Forever": "original",
+        "Canlı Canlı": "original",
+        "Song (feat. Someone)": "original",
+        "I Love The Life I Live (I Live The Life I Love)": "original",  # a subtitle, not a take
+        "Tutti Frutti - Live At Wembley Stadium / July 1986": "live",
+        "Song (live, 1991-05-17: Seattle)": "live",
+        "Back To Sleep REMIX": "remix",
+        "Remix to Ignition": "original",
+    }
+    assert {t: title_version(t) for t in cases} == cases
+    # every recording folded under a live title is live, whatever its own comment left unsaid
+    got = split_group("album", ["canon"], FACTS, title="Song (en vivo)")
+    assert [v.version for v in got] == ["live"] and got[0].recordings == 2

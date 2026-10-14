@@ -152,6 +152,16 @@ def test_a_live_take_is_found_but_not_confirmed(dump):
     for title in ("La Niña Que Llora en Tus Fiestas - Directo Mexico", "Por Quê? - Ao Vivo", "Gel (Canlı)", "Ojalá (En Vivo)"):
         assert dropped_version(title, title) == "live", title
     assert dropped_version("Canlı Canlı", "Canlı Canlı") == ""  # in the title itself, not a suffix
+    assert dropped_version("Song (Acoustic)", "Song (Acoustic)") == "acoustic"
+    # cleaning dropped "- Single Version", and what it drops names no other take
+    assert dropped_version("Superstition - Single Version", "Superstition") == ""
+
+
+def test_a_candidate_whose_own_title_names_the_take_has_that_version(dump):
+    (canon,) = match_candidates(dump, [Song("tf", "Tutti Frutti - Live At Wembley Stadium", "Queen")])["tf"]
+    titled = replace(canon, mb_title="Tutti Frutti (en vivo)")  # nothing in the facts says live; the title does
+    got = choose([titled], {"rec-tf": [_version("rec-tf", "original", "rec-tf", 204000)]}, 204240)
+    assert (got.record_version, got.certain) == ("live", True)
     got = _match(
         dump,
         Song("tf", "Tutti Frutti - Live At Wembley Stadium / July 1986", "Queen"),
