@@ -11,7 +11,8 @@ misses it: it can be a later reissue's copy of the same take.
 
 A recording's version is read, the most explicit source first, from
   its disambiguation comment     "live, 1991-05-17: ...", "demo", "radio edit", "acoustic"
-  its recording-of-work link     the live, partial or medley attribute
+  its recording-of-work link     the live attribute, where the recording is on a live release (or
+                                 its releases are unknown), and the partial or medley attribute
   the release groups it is on    only ever on live albums, or only on demos, remixes or DJ mixes
 and is "original" otherwise. A comment that names no version ("2011 remaster", "mono", "explicit")
 leaves the question to the other two. The link's instrumental and karaoke attributes are not used:
@@ -117,7 +118,10 @@ def version_of(comment: str = "", work_flags: int = 0, rg_flags: int = 0) -> str
     for name, pattern in _COMMENT:
         if pattern.search(text):
             return name
-    if work_flags & work_bit("live"):
+    # a work link's live attribute is believed where the recording is on a live release, or where
+    # nothing is known of its releases: Kings of Leon's "Taper Jean Girl", on twenty studio and
+    # compilation releases and no live one, carries it too
+    if work_flags & work_bit("live") and (rg_flags & rg_bit("live") or not rg_flags):
         return "live"
     if work_flags & (work_bit("partial") | work_bit("medley")):
         return "partial"

@@ -157,6 +157,7 @@ def test_the_scope_is_listeners_and_history(sources, tmp_path):
     assert "obscure" not in cat.index  # one listener, and nobody of ours played it
     tutti = cat[cat.index == "tutti"].set_index("version")
     assert set(tutti.index) == {"original", "live"}  # the history adds the live version its title named
+    assert tutti.loc["live", "listeners"] == 0 and not tutti.loc["live", "pop_known"]  # not the song's count
     remap = pd.read_parquet(out / "id_remap.parquet").set_index("track_id")
     assert remap.loc["old-tutti-live", "id"] == b.record_id("tutti", "live") and remap["in_catalog"].all()
     assert "old-review" not in remap.index

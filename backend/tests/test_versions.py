@@ -31,6 +31,9 @@ def test_the_comment_names_the_version():
 
 def test_without_a_word_in_the_comment_the_work_link_then_the_release_groups_decide():
     assert version_of("", work_bit("live")) == "live"
+    assert version_of("", work_bit("live"), rg_bit("live") | rg_bit("live", on=False)) == "live"
+    # the attribute on a recording no live release carries is not believed ("Taper Jean Girl")
+    assert version_of("", work_bit("live"), rg_bit("live", on=False) | rg_bit("compilation")) == "original"
     assert version_of("", work_bit("instrumental")) == "original"  # only on the copies an editor linked
     assert version_of("", work_bit("medley")) == "partial"
     assert version_of("", work_bit("cover")) == "original"  # a cover is still the artist's own recording

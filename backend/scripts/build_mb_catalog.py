@@ -244,7 +244,11 @@ def assemble(
         bits.append(sum(1 << fam_index[f] for f in fams if f in fam_index))
         genres_text.append(SEP.join(list(dict.fromkeys(label for a in artists for label in labels_of.get(a, [])))[:6]))
     bits = np.array(bits, dtype=np.int32)
-    listeners = records["canonical"].map(pop["listeners"]).fillna(0).astype(np.int64).to_numpy()
+    # ListenBrainz counts a group's listens on its canonical recording, the song as it is mostly
+    # heard: a second version a history song added does not inherit them
+    primary = records["primary"].to_numpy(dtype=bool) if "primary" in records else np.ones(len(records), dtype=bool)
+    listeners = np.where(primary, records["canonical"].map(pop["listeners"]).fillna(0).astype(np.int64).to_numpy(), 0)
+    listens = np.where(primary, records["canonical"].map(pop["listens"]).fillna(0).astype(np.int64).to_numpy(), 0)
     return pd.DataFrame(
         {
             "id": [record_id(c, ver) for c, ver in zip(records["canonical"], records["version"], strict=True)],
@@ -266,7 +270,7 @@ def assemble(
                 for language, artists in zip(records["language"].fillna(""), records["artist_list"], strict=True)
             ],
             "pop_known": listeners > 0,
-            "listens": records["canonical"].map(pop["listens"]).fillna(0).astype(np.int64).to_numpy(),
+            "listens": listens,
             "listeners": listeners,
             "known": (records["first_date"].to_numpy() > 0) & (bits > 0),  # a year and a family, as before
             "explicit": False,
@@ -358,7 +362,9 @@ def build(
         chosen = primary_versions(v)
         mine = history[history["canonical"].str[0] == part]
         extra = mine.merge(v, on=["canonical", "version"], how="inner")[v.columns].drop_duplicates(["canonical", "version"])
-        records = pd.concat([chosen, extra], ignore_index=True).drop_duplicates(["canonical", "version"])
+        records = pd.concat([chosen.assign(primary=True), extra.assign(primary=False)], ignore_index=True).drop_duplicates(
+            ["canonical", "version"]
+        )
         records = records.join(rows, on="canonical")
         parts.append(assemble(records, fams_of, labels_of, region_of, sources.families, pop))
         counts.update(groups=int(v["canonical"].nunique()), records=len(records), history_versions=len(extra))
