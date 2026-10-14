@@ -1402,3 +1402,39 @@ take, as before.
 
 Certain matches went from 9,163 to 9,180: 17 gained (10 remixes, 7 live takes) and none lost. Of the
 songs listeners played or judged, 91.4 % carry over unattended, now each to the version it is.
+
+## The rebuilt catalog's sources, 2026-10-15
+
+The rebuild's first build (docs/rebuild.md) adds two sources to the MusicBrainz export.
+
+**ListenBrainz listen counts.** ListenBrainz's popularity endpoint takes a thousand recordings a
+request, under a limit of 30 requests in 10 seconds. `fetch_listens.py` asked it for all 32.1
+million canonical recordings. Its first attempt crawled at 1.1 requests a second: a new connection
+that tried IPv6 first hung for a full minute before falling back. Over IPv4 the rate was 2.44. Who
+is counted matters more than the count. On half the recordings, 67 % of those with any listener had
+an English tracklist, and the most listened were Nirvana, Radiohead, Oasis and Coldplay. A single
+threshold would make a catalog as English as ListenBrainz's listeners: 100 listeners kept 5,522
+Turkish, 2,618 Korean and 803 Hindi recordings out of 2.26 million. So the scope keeps each
+language's 20,000 most listened (among those with two listeners or more) whatever the threshold,
+and popularity is ranked within each language, so that the most listened Turkish song stands where
+the most listened English one does. The floor does not help where ListenBrainz's listeners barely
+listen at all: of the open-sources sample's Latin-family songs, a third were in scope on half the
+data.
+
+**ListenBrainz co-listening.** The labs similar-artists endpoint takes a list of artists in one
+request (500 answered in 0.6 s), with the session algorithm the 2026-09-12 probe measured best.
+For the 170,920 artists of a rehearsal build, 78,140 have neighbours (1.44 million edges), and 81 %
+of its records have at least one artist with them, 74–87 % across the larger languages. A
+neighbour shares a genre family with its artist 75.2 % of the time; shuffled, 22.8 %.
+
+**Wikidata**, all at once: 332,374 artists with a MusicBrainz id, in 256 queries split by the id's
+first two characters; 137,188 of them have a genre, and the genre graph under them has 5,443
+nodes.
+
+**What the rehearsals caught.** The first, on 1.4 million canonical recordings, peaked at 2.3 GB.
+The build now works one sixteenth of the canonical MBIDs at a time, and reads languages two million
+rows at a time where a filter listing every listened recording held 4.3 GB. Among the most listened
+"live" records were studio songs. Kings of Leon's "Taper Jean Girl", on twenty studio and
+compilation releases and no live one, carries the live attribute on its work link, so that
+attribute now counts only on a recording a live release carries. And a second version that a
+history song adds no longer inherits its group's listeners.
