@@ -57,8 +57,9 @@ In the order they depend on each other:
    percentile of ListenBrainz listeners, masked by `pop_known`; a co-listening term reads
    `artist_neighbours.parquet` (`fetch_neighbours.py`); taste moves from audio features to a
    64-dimensional projection of the card vectors. CLAP stays quarantined.
-4. **Playback links.** `video_links` and `preview_links` are keyed by the old ids. The rows a
-   configured resolver wrote carry over through `id_remap.parquet`; the rest resolve again on demand.
+4. **Playback links.** `video_links` and `preview_links` are keyed by the old ids.
+   `migrate_history.py` copies the ones that may still be served to the new ids (YouTube videos the
+   Data API found, iTunes previews); the rest resolve again on demand, under the new titles.
 5. **Evals** on the new catalog before anything switches: the ask suite, the taste and next-song
    evals. The old baselines do not carry over, since their pools and labels were Spotify's (the
    2026-09-12 note).
