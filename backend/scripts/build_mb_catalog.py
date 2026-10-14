@@ -278,6 +278,18 @@ def assemble(
     )
 
 
+def recording_languages(mbids: pd.Index, facts: Path) -> pd.Series:
+    """The release language of each of these recordings ("" where none), from the facts read two
+    million rows at a time: a filter listing every listened recording at once held more than four
+    gigabytes on the 2026-10-15 rehearsal."""
+    wanted = pa.array(mbids.to_numpy(dtype=object), type=pa.string())
+    parts = []
+    for batch in pq.ParquetFile(facts).iter_batches(batch_size=2_000_000, columns=["recording_mbid", "language"]):
+        parts.append(batch.filter(pc.is_in(batch.column("recording_mbid"), value_set=wanted)).to_pandas())
+    found = pd.concat(parts, ignore_index=True).drop_duplicates("recording_mbid").set_index("recording_mbid")["language"]
+    return found.reindex(mbids).fillna("")
+
+
 def language_floor(pop: pd.DataFrame, facts: Path, floor: int, at_least: int = FLOOR_MIN_LISTENERS) -> set[str]:
     """Each release language's `floor` most listened canonical recordings with at least `at_least`
     listeners: ListenBrainz's listeners are not the world's, and a threshold alone would keep a
@@ -285,15 +297,7 @@ def language_floor(pop: pd.DataFrame, facts: Path, floor: int, at_least: int = F
     if floor <= 0:
         return set()
     listened = pop[pop["listeners"] >= at_least]
-    # the facts are read two million rows at a time: a filter listing every listened recording at
-    # once held more than four gigabytes on the 2026-10-15 rehearsal
-    wanted = pa.array(listened.index.to_numpy(dtype=object), type=pa.string())
-    parts = []
-    for batch in pq.ParquetFile(facts).iter_batches(batch_size=2_000_000, columns=["recording_mbid", "language"]):
-        parts.append(batch.filter(pc.is_in(batch.column("recording_mbid"), value_set=wanted)).to_pandas())
-    del wanted
-    lang = pd.concat(parts, ignore_index=True).set_index("recording_mbid")["language"]
-    df = listened[["listeners"]].join(lang).fillna({"language": ""})
+    df = listened[["listeners"]].assign(language=recording_languages(listened.index, facts))
     df = df.sort_values("listeners", ascending=False, kind="stable")
     return set(df.index[df.groupby("language").cumcount() < floor])
 
