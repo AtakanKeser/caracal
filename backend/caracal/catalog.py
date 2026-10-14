@@ -114,6 +114,19 @@ NUMERIC_FEATURES = {
 
 FUZZY_CORE = 150_000  # fuzzy (typo) search runs over the most popular tracks only
 _FOLD_TABLE = str.maketrans({"ı": "i", "ø": "o", "ł": "l", "đ": "d", "ß": "ss", "æ": "ae", "œ": "oe", "þ": "th"})
+_APOSTROPHES = re.compile(r"['’ʼ‘`´]")
+# A query's last word that asks for a version of a song rather than naming it ("... live"), in a
+# catalog that keeps versions apart (scripts/build_mb_catalog.py); MusicBrainz titles do not carry it.
+SEARCH_VERSION_WORDS = {
+    "live": "live",
+    "canli": "live",
+    "demo": "demo",
+    "remix": "remix",
+    "acoustic": "acoustic",
+    "akustik": "acoustic",
+    "instrumental": "instrumental",
+    "karaoke": "karaoke",
+}
 
 
 def fold(text: str) -> str:
@@ -125,6 +138,20 @@ def fold(text: str) -> str:
 
 def _fts_phrase(text: str) -> str:
     return '"' + fold(text).replace('"', '""') + '"'
+
+
+def _fts_term(token: str) -> str:
+    """A query word as an FTS prefix term; one with an apostrophe also matches written without it,
+    as Turkish suffixes often are ("Leyla'ya", "Leylaya")."""
+    term = '"' + token.replace('"', '""') + '"*'
+    bare = _APOSTROPHES.sub("", token)
+    return f'({term} OR "{bare}"*)' if bare and bare != token else term
+
+
+def _score_text(text: str) -> str:
+    """The words search ranks by: folded, apostrophes dropped, punctuation read as a space, so that
+    "Army?" counts as "army" and "Leyla'ya" as "leylaya"."""
+    return " ".join(w for w in re.split(r"\W+", _APOSTROPHES.sub("", fold(text))) if w)
 
 
 @dataclass(slots=True)
@@ -272,6 +299,10 @@ class Catalog:
         self.pop_norm: np.ndarray = self.popularity / 100.0
         self.explicit: np.ndarray = self.df["explicit"].to_numpy(dtype=bool)
         self.known: np.ndarray = self.df["known"].to_numpy(dtype=bool) if "known" in self.df.columns else np.ones(n, dtype=bool)
+        # the rebuilt catalog keeps a song's versions as separate records (caracal/versions.py)
+        self.version: np.ndarray | None = (
+            self.df["version"].fillna("").replace("", "original").to_numpy(dtype=object) if "version" in self.df.columns else None
+        )
         # False for rows that arrived without audio features (current chart songs): a zero vector in
         # features.npy, and the recommender treats them like tracks with missing metadata
         self.has_features: np.ndarray = (
@@ -351,7 +382,7 @@ class Catalog:
 
     # ------------------------------------------------------------------ text helpers
     def _search_text(self, i: int) -> str:
-        return fold(f"{self.df['name'].iat[i]} - {self.df['primary_artist'].iat[i]}")
+        return _score_text(f"{self.df['name'].iat[i]} {self.df['primary_artist'].iat[i]}")
 
     def _build_memory_fts(self) -> sqlite3.Connection:
         conn = sqlite3.connect(":memory:", check_same_thread=False)
@@ -474,13 +505,16 @@ class Catalog:
     # ------------------------------------------------------------------ search
     def search(self, query: str, limit: int = 10) -> list[Track]:
         """Name / artist search: FTS prefix match on every word first, fuzzy fallbacks for typos."""
-        q = fold(query.strip())
+        q = _APOSTROPHES.sub("'", fold(query.strip()))
         if not q:
             return []
         tokens = [t for t in re.split(r"[^\w']+", q) if t]
         meaningful = [t for t in tokens if t not in SEARCH_STOPWORDS] or tokens
-        q_clean = " ".join(meaningful)
-        expr = " ".join('"' + t.replace('"', '""') + '"*' for t in meaningful)
+        wanted = "original"
+        if self.version is not None and len(meaningful) > 1 and meaningful[-1] in SEARCH_VERSION_WORDS:
+            wanted = SEARCH_VERSION_WORDS[meaningful.pop()]
+        q_clean = _score_text(" ".join(meaningful))
+        expr = " AND ".join(_fts_term(t) for t in meaningful)  # FTS5 wants AND spelled out before a "("
         cand = self._fts_rows(expr, max(300, limit * 30))
         if len(cand) == 0:
             hits = process.extract(q_clean, self._fuzzy_text, scorer=fuzz.token_set_ratio, limit=limit * 3, score_cutoff=70)
@@ -489,9 +523,11 @@ class Catalog:
             cand = np.asarray([self._fuzzy_idx[h[2]] for h in hits], dtype="int64")
             if len(cand) == 0:
                 return []
-        # rank: how completely the query is covered, then popularity, then curated metadata
+        # rank: how completely the query is covered, then the version asked for (the original unless
+        # the query ends in "live", "remix"...), then popularity, then curated metadata
         scores = np.asarray([fuzz.token_set_ratio(q_clean, self._search_text(int(i))) for i in cand], dtype="float32")
-        order = np.lexsort((-self.known[cand].astype("int8"), -self.popularity[cand], -scores))
+        fits = (self.version[cand] == wanted) if self.version is not None else np.ones(len(cand), dtype=bool)
+        order = np.lexsort((-self.known[cand].astype("int8"), -self.popularity[cand], -fits.astype("int8"), -scores))
         return self.tracks_at(cand[order][:limit])
 
     def artist_mask(self, artist: str) -> np.ndarray:
