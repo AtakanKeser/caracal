@@ -53,6 +53,8 @@ ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
 OUT = DATA / "mb"
 MIN_LISTENERS = 3
+LANGUAGE_FLOOR = 0  # each language's most listened recordings kept whatever the threshold (measure_scope.py)
+FLOOR_MIN_LISTENERS = 2  # ...among those with at least this many listeners
 # a release language as the region tag the recommender's quotas read (the old catalog's own names)
 REGIONS = {
     "tur": "turkish", "ota": "turkish", "spa": "latin", "por": "brazilian", "fra": "french", "deu": "german",
@@ -274,7 +276,26 @@ def assemble(
     )
 
 
-def build(sources: Sources, out: Path, min_listeners: int = MIN_LISTENERS, log=print) -> dict:
+def language_floor(pop: pd.DataFrame, facts: Path, floor: int, at_least: int = FLOOR_MIN_LISTENERS) -> set[str]:
+    """Each release language's `floor` most listened canonical recordings with at least `at_least`
+    listeners: ListenBrainz's listeners are not the world's, and a threshold alone would keep a
+    language as deep only as its share of them. Recordings without a language form one group."""
+    if floor <= 0:
+        return set()
+    listened = pop[pop["listeners"] >= at_least]
+    lang = pq.read_table(facts, columns=["recording_mbid", "language"], filters=[("recording_mbid", "in", list(listened.index))])
+    df = listened[["listeners"]].join(lang.to_pandas().set_index("recording_mbid")["language"]).fillna({"language": ""})
+    df = df.sort_values("listeners", ascending=False, kind="stable")
+    return set(df.index[df.groupby("language").cumcount() < floor])
+
+
+def build(
+    sources: Sources,
+    out: Path,
+    min_listeners: int = MIN_LISTENERS,
+    log=print,
+    floor: int = LANGUAGE_FLOOR,
+) -> dict:
     t0 = time.time()
     stats: dict = {}
     pop = read_popularity(sources.popularity).set_index("recording_mbid")
@@ -283,7 +304,9 @@ def build(sources: Sources, out: Path, min_listeners: int = MIN_LISTENERS, log=p
         if sources.matches.exists()
         else pd.DataFrame(columns=["track_id", "canonical", "version"])
     )
-    scope = set(pop.index[pop["listeners"] >= min_listeners]) | set(history["canonical"])
+    floored = language_floor(pop, sources.facts, floor)
+    scope = set(pop.index[pop["listeners"] >= min_listeners]) | floored | set(history["canonical"])
+    stats["language_floor_added"] = len(floored - set(pop.index[pop["listeners"] >= min_listeners]))
     stats |= {"listened": len(pop), "scope": len(scope), "history_songs": len(history)}
     log(f"scope: {len(scope):,} canonical recordings ({len(pop):,} with listens, {len(history):,} history songs)")
 
@@ -346,6 +369,7 @@ def build(sources: Sources, out: Path, min_listeners: int = MIN_LISTENERS, log=p
     meta_out = {
         "families": sources.families,
         "min_listeners": min_listeners,
+        "language_floor": floor,
         "sources": {
             "facts": json.loads(facts_meta.read_text()).get("source", "") if facts_meta.exists() else "",
             "popularity": str(sources.popularity),
@@ -362,9 +386,10 @@ def build(sources: Sources, out: Path, min_listeners: int = MIN_LISTENERS, log=p
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--min-listeners", type=int, default=MIN_LISTENERS)
+    ap.add_argument("--language-floor", type=int, default=LANGUAGE_FLOOR, help="each language's most listened kept")
     ap.add_argument("--out", type=Path, default=OUT)
     args = ap.parse_args()
-    stats = build(Sources(), args.out, args.min_listeners, log=lambda s: print(s, flush=True))
+    stats = build(Sources(), args.out, args.min_listeners, log=lambda s: print(s, flush=True), floor=args.language_floor)
     print(json.dumps(stats, indent=2, default=str))
     return 0
 

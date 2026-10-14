@@ -184,3 +184,11 @@ def test_fields_come_from_their_sources(sources, tmp_path):
     with sqlite3.connect(out / "search.sqlite") as conn:
         hit = conn.execute("SELECT rowid FROM tracks WHERE tracks MATCH 'rhapsody'").fetchall()
     assert [cat.iloc[i]["name"] for (i,) in hit] == ["Bohemian Rhapsody"]
+
+
+def test_a_language_floor_keeps_each_language_s_most_listened(sources, tmp_path):
+    pop = b.read_popularity(sources.popularity).set_index("recording_mbid")
+    # "mujer" (Spanish, 70 listeners) and "simarik" (Turkish, 4,000) lead their languages
+    assert b.language_floor(pop, sources.facts, floor=1, at_least=2) >= {"mujer", "simarik", "bohemian"}
+    cat = b.build(sources, tmp_path / "high", min_listeners=10**6, log=lambda s: None, floor=1)
+    assert cat["language_floor_added"] == 3  # the English, Spanish and Turkish leaders; no threshold kept any
