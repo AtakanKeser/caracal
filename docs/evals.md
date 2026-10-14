@@ -1045,3 +1045,96 @@ later. The probe only borrows it (`uv run --with Unidecode`); running it inside 
 not distribution, but it has to be a decision, and the report already says the image is never to be
 published.
 
+
+## Matching our songs to MusicBrainz recordings, 2026-10-14
+
+A listener's plays, likes and skips are keyed by today's track ids, and they move to the rebuilt
+catalog only for the songs that find their MusicBrainz recording. `caracal/matching.py` matches in
+one pass over the canonical dump (32.1 M rows, under four minutes for 10,741 songs), in four stages
+of falling certainty: **exact** (artist and title fold to the same keys), **credit** (same title, and
+the credit leads with our first artist: Queen finds "Queen & David Bowie"), **guest** (same title,
+our artist credited further in) and **fuzzy** (rapidfuzz ratio ≥ 92 on the artist or ≥ 90 on the
+title). Only exact and credit are carried over without a person looking, and not when our title
+named a take the dump cannot check: "live", "demo", "re-recorded" and "edit" are dropped from our
+titles like "- 2011 Remaster" is, but they name another recording, and the dump's recording titles
+rarely say which. Folding is our own rather than unidecode (GPL-2.0, and it reads kanji as
+Chinese): accents dropped, Turkish ı and a few other letters mapped by hand, Cyrillic spelt in Latin
+letters, "&" and "and" dropped from names. `scripts/match_catalog.py` runs and measures it; its
+output, old id to recording, stays under data/ and is deleted once the migration is verified (launch
+review, B-12).
+
+Same stratified sample as the open-sources probe, against its exact key:
+
+| stratum | n | exact key | certain | any stage |
+|---|---:|---:|---:|---:|
+| ALL (stratified, not catalog-weighted) | 2165 | 62.3% | 70.2% | 73.6% |
+| era:1990-2010 | 149 | 71.8% | 75.2% | 78.5% |
+| era:2022+ | 150 | 59.3% | 68.0% | 68.0% |
+| family:blues | 60 | 85.0% | 86.7% | 91.7% |
+| family:chill / lo-fi | 60 | 40.0% | 45.0% | 48.3% |
+| family:classical | 60 | 40.0% | 48.3% | 56.7% |
+| family:country | 60 | 81.7% | 83.3% | 90.0% |
+| family:electronic | 60 | 58.3% | 75.0% | 76.7% |
+| family:folk / acoustic | 59 | 72.9% | 79.7% | 83.1% |
+| family:funk / disco | 60 | 71.7% | 75.0% | 75.0% |
+| family:hip hop | 60 | 60.0% | 81.7% | 85.0% |
+| family:indie / alternative | 60 | 81.7% | 83.3% | 85.0% |
+| family:jazz | 60 | 85.0% | 86.7% | 90.0% |
+| family:latin | 60 | 65.0% | 73.3% | 76.7% |
+| family:metal | 60 | 95.0% | 96.7% | 98.3% |
+| family:pop | 60 | 58.3% | 73.3% | 76.7% |
+| family:punk | 59 | 79.7% | 88.1% | 89.8% |
+| family:r&b / soul | 60 | 75.0% | 83.3% | 86.7% |
+| family:reggae | 60 | 55.0% | 80.0% | 83.3% |
+| family:rock | 60 | 88.3% | 86.7% | 91.7% |
+| family:soundtrack | 60 | 35.0% | 53.3% | 53.3% |
+| family:turkish | 60 | 78.3% | 81.7% | 81.7% |
+| family:world | 60 | 45.0% | 61.7% | 66.7% |
+| features | 199 | 57.3% | 61.8% | 65.3% |
+| longtail | 150 | 52.0% | 60.7% | 68.7% |
+| region:german | 80 | 48.8% | 52.5% | 60.0% |
+| region:japanese | 80 | 18.8% | 35.0% | 37.5% |
+| region:latin | 79 | 57.0% | 68.4% | 69.6% |
+| region:turkish | 80 | 65.0% | 70.0% | 73.8% |
+
+What a listener's history would carry over:
+
+| songs | n | certain | another take | guest | fuzzy | none |
+|---|---:|---:|---:|---:|---:|---:|
+| shown, played or judged | 8,691 | 89.4% | 0.8% | 0.3% | 0.9% | 8.7% |
+| played or judged | 3,228 | 91.4% | 0.4% | 0.2% | 0.8% | 7.2% |
+
+How often the recording's length in MusicBrainz agrees with ours within 7 s, beside how often it
+agrees between one match's song and another match's recording (chance). Lanes under 150 matches
+were checked in full.
+
+| lane | checked | with a length | agrees | by chance |
+|---|---:|---:|---:|---:|
+| exact | 150 | 148 | 93.9% | 6.9% |
+| credit | 104 | 102 | 96.1% | 7.1% |
+| another take | 87 | 87 | 54.0% | 5.0% |
+| guest | 36 | 34 | 76.5% | 6.5% |
+| fuzzy | 118 | 110 | 69.1% | 3.9% |
+
+**Credits are most of the gain.** 246 songs found over the exact key and none lost. "(feat. X)"
+sits in our titles and in MusicBrainz's credits (hip hop 60 → 82 % certain, reggae 55 → 80 %), and
+several artists credited together, "&" against "and", fold to one name. Spelling Cyrillic in Latin
+letters brought back the one song a plain fold had lost to the exact key (Krovostok, "Юрик Паршев").
+
+**A guest is not the artist.** The first version counted any credited name: credit agreed in
+length 84.5 % of the time on 60 checked. Split by position, a credit that leads with our artist
+agrees 96.1 % and one that only mentions it 76.5 %. The guests are duets and covers: Eric Clapton's
+"Ten Long Years" found B.B. King & Eric Clapton's, Joan Jett's "I Hate Myself for Loving You" found
+Dolly Parton's cover with her as guest (now exact on the band's own, "&" being "and").
+
+**Another take is another recording.** Queen's "Live at Wembley Stadium" songs find the studio
+recordings by name, and lengths agree 54 % of the time. They go to review rather than being
+guessed: 0.4 % of what listeners played or judged. Rock is the one family where the certain share
+fell below the exact key's, for this reason.
+
+**What is still missing** is mostly script and works. Japanese is 37.5 %: where one side writes
+romaji and the other kana or kanji, the names never meet; MusicBrainz's artist aliases, in the full
+dump rather than the canonical one, are the way across. Classical and soundtrack titles are work
+titles written many ways ("Nocturne No.1 In B Flat Minor, Op.9 No.1"), and lo-fi is mostly not in
+MusicBrainz. Lengths are not used to match because the canonical dump has none; the full dump's
+recording lengths would let a take or a guest be decided without a person.
