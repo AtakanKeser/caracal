@@ -229,9 +229,16 @@ FACT_COLUMNS = [
 
 
 def assemble(
-    records: pd.DataFrame, fams_of: dict, labels_of: dict, region_of: dict, families: list[str], pop: pd.DataFrame
+    records: pd.DataFrame,
+    fams_of: dict,
+    labels_of: dict,
+    region_of: dict,
+    families: list[str],
+    pop: pd.DataFrame,
+    language_names: dict[str, str] | None = None,
 ) -> pd.DataFrame:
     """The catalog's columns for these records (popularity is set over the whole catalog afterwards)."""
+    language_names = language_names or {}
     records = records.copy()
     records["artist_list"] = records["artist_mbids"].str.split(",").map(lambda xs: [x.strip() for x in xs if x.strip()])
     names = [split_credit(c, len(a)) for c, a in zip(records["artist_credit_name"], records["artist_list"], strict=True)]
@@ -261,7 +268,10 @@ def assemble(
             "date_precision": records["first_date"].map(precision).to_numpy(),
             "duration_ms": records["length_ms"].fillna(0).astype(np.int64).to_numpy(),
             "version": records["version"].to_numpy(),
-            "language": records["language"].fillna("").to_numpy(),
+            # the language's name, as the app's language filter and the old catalog's cards have it;
+            # the ISO 639-3 code beside it
+            "language": records["language"].fillna("").map(lambda c: language_names.get(c, c)).to_numpy(),
+            "language_code": records["language"].fillna("").to_numpy(),
             "language_share": records["language_share"].fillna(0).astype(np.int16).to_numpy(),
             "genres": genres_text,
             "family_bits": bits,
@@ -346,6 +356,12 @@ def build(
     groups = pd.concat([pd.DataFrame({"canonical": rows.index, "recording_mbid": rows.index}), members], ignore_index=True)
     del members
     log(f"groups: {len(groups):,} recordings, {time.time() - t0:.0f}s")
+    facts_meta = sources.facts.with_suffix(".json")
+    language_names = (
+        {c: v["name"] for c, v in json.loads(facts_meta.read_text()).get("languages", {}).items() if v.get("name")}
+        if facts_meta.exists()
+        else {}
+    )
     fams_of, labels_of, region_of = (
         families_of_artists(sources.artists, sources.genres) if sources.artists.exists() else ({}, {}, {})
     )
@@ -366,7 +382,7 @@ def build(
             ["canonical", "version"]
         )
         records = records.join(rows, on="canonical")
-        parts.append(assemble(records, fams_of, labels_of, region_of, sources.families, pop))
+        parts.append(assemble(records, fams_of, labels_of, region_of, sources.families, pop, language_names))
         counts.update(groups=int(v["canonical"].nunique()), records=len(records), history_versions=len(extra))
         log(f"  part {part}: {len(records):,} records, {time.time() - t0:.0f}s")
     del groups, rows
@@ -378,8 +394,8 @@ def build(
     # listeners are mostly English-speaking, and a percentile over all of them would rank every
     # Turkish or Japanese song below the English ones it is as loved as. The global one is kept beside it.
     known = catalog["pop_known"].to_numpy()
-    listened = catalog.loc[known, ["listeners", "language"]]
-    within = listened.groupby("language")["listeners"].rank(pct=True)
+    listened = catalog.loc[known, ["listeners", "language_code"]]
+    within = listened.groupby("language_code")["listeners"].rank(pct=True)
     popularity = np.zeros(len(catalog), dtype=np.int16)
     popularity[known] = np.ceil(within * 100).astype(np.int16).to_numpy()
     overall = np.zeros(len(catalog), dtype=np.int16)

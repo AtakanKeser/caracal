@@ -247,11 +247,19 @@ class Catalog:
         if not parquet.exists():
             raise FileNotFoundError(f"{parquet} not found. Build it with: uv run python scripts/build_catalog.py")
         self.df: pd.DataFrame = pd.read_parquet(parquet)
-        self.X: np.ndarray = np.load(data_dir / "features.npy")  # (N, F) float32, L2-normalised
         self.meta: dict[str, Any] = json.loads((data_dir / "catalog_meta.json").read_text())
-        self.feature_names: list[str] = self.meta["similarity_features"]
-        self.means = np.asarray(self.meta["feature_means"], dtype="float64")
-        self.stds = np.asarray(self.meta["feature_stds"], dtype="float64")
+        if (data_dir / "features.npy").exists():
+            self.X: np.ndarray = np.load(data_dir / "features.npy")  # (N, F) float32, L2-normalised
+            self.feature_names: list[str] = self.meta["similarity_features"]
+            self.means = np.asarray(self.meta["feature_means"], dtype="float64")
+            self.stds = np.asarray(self.meta["feature_stds"], dtype="float64")
+        else:
+            # The rebuilt catalog (scripts/build_mb_catalog.py) has no audio features: every vector is
+            # empty and every similarity zero, as has_features says, and a rule about a feature matches
+            # nothing, so that _relax gives it up like any soft rule
+            self.X = np.zeros((len(self.df), 0), dtype="float32")
+            self.feature_names = []
+            self.means, self.stds = np.zeros(0), np.ones(0)
         self.families: list[str] = self.meta["families"]
         assert len(self.df) == len(self.X), "catalog.parquet and features.npy are out of sync"
 
@@ -565,7 +573,10 @@ class Catalog:
             elif f == "explicit":
                 mask &= (self.explicit == bool(val)) & self.explicit_known
             elif f in NUMERIC_FEATURES:
-                col = self._cols[f]
+                col = self._cols.get(f)
+                if col is None:  # a measurement this catalog does not have: unknown never satisfies a rule
+                    mask &= self._nothing
+                    continue
                 mask &= _numeric_rule(col, op, val)
                 if f == "year":
                     mask &= self.year > 0
@@ -576,7 +587,7 @@ class Catalog:
 
     # ------------------------------------------------------------------ vectors
     def vector_from_tracks(self, idx: np.ndarray, weights: np.ndarray | None = None) -> np.ndarray | None:
-        if len(idx) == 0:
+        if len(idx) == 0 or not self.X.shape[1]:  # nothing to average, or no features to average over
             return None
         v = np.average(self.X[idx], axis=0, weights=weights)
         n = float(np.linalg.norm(v))

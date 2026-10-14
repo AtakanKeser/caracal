@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import sqlite3
 import tarfile
 
@@ -90,6 +91,8 @@ def sources(tmp_path):
     facts = pd.DataFrame(FACTS, columns=cols)
     facts["first_official"], facts["language_share"], facts["video"] = facts["first_release"], 100, False
     facts.to_parquet(tmp_path / "facts.parquet", index=False)
+    names = {"eng": "English", "tur": "Turkish", "spa": "Spanish"}
+    (tmp_path / "facts.json").write_text(json.dumps({"languages": {c: {"name": n} for c, n in names.items()}}))
     pd.DataFrame(
         {
             "recording_mbid": ["burn-live", "bohemian", "under", "sg", "tutti", "obscure", "simarik", "mujer"],
@@ -171,12 +174,13 @@ def test_fields_come_from_their_sources(sources, tmp_path):
     assert under["artists"].split(b.SEP) == ["Queen", "David Bowie"] and under["primary_artist"] == "Queen"
     assert cat.loc["sg", "artists"] == "Simon & Garfunkel"  # one artist credited: one name
     # an English tracklist names no region; the artist's country does (K-pop's case)
-    assert (cat.loc["sg", "language"], cat.loc["sg", "region"]) == ("eng", "korean")
+    assert (cat.loc["sg", "language_code"], cat.loc["sg", "region"]) == ("eng", "korean")
     assert cat.loc["bohemian", "region"] == ""  # the United Kingdom names none
     assert under["family_bits"] == fam["pop"] | fam["rock"]  # Queen's genres; Bowie is not in Wikidata here
     assert cat.loc["mujer", "version"] == "live"  # the title says so where no comment does
     sim = cat.loc["simarik"]
-    assert sim["family_bits"] == fam["pop"] | fam["turkish"] and (sim["language"], sim["region"]) == ("tur", "turkish")
+    assert sim["family_bits"] == fam["pop"] | fam["turkish"] and (sim["language_code"], sim["region"]) == ("tur", "turkish")
+    assert sim["language"] == "Turkish"  # the name the app's language filter reads
     assert not cat["explicit_known"].any() and not cat["has_features"].any()
     assert cat.loc["simarik", "known"] and not cat.loc["sg", "known"]  # a year and a family; Simon & Garfunkel has no family here
     assert cat.loc["bohemian", "popularity"] > cat.loc["sg", "popularity"] > 0
