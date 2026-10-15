@@ -532,18 +532,22 @@ class Catalog:
                 return []
         # rank: how completely the query is covered; the version asked for (the original unless the
         # query ends in "live", "remix"...); a title the query says every word of ("Geceler" before
-        # "Haram Geceler"), the closest whole first, where what a title carries in brackets or after a
-        # dash does not count ("Peaches (feat. Daniel Caesar & Giveon)" is "Peaches", and a version
-        # has its own column); then popularity, then curated metadata
+        # "Haram Geceler"), the closest whole first, where what names a release rather than a take
+        # does not count (the matcher's cleaning: "Peaches (feat. Daniel Caesar & Giveon)" is
+        # "Peaches", "La Javanaise (mono version)" "La Javanaise", while "(house mix)" stays);
+        # then popularity, then curated metadata
         scores = np.asarray([fuzz.token_set_ratio(q_clean, self._search_text(int(i))) for i in cand], dtype="float32")
-        stems = [_TITLE_EXTRAS.sub("", str(self.df["name"].iat[int(i)])) or str(self.df["name"].iat[int(i)]) for i in cand]
+        names = [str(self.df["name"].iat[int(i)]) for i in cand]
         wanted = "original"
         # a last word that belongs to a title found is the title's ("Show Me How to Live")
         best = np.flatnonzero(scores == scores.max())
-        if asked and not any(asked in _words(stems[k]) for k in best):
+        if asked and not any(asked in _words(_TITLE_EXTRAS.sub("", names[k])) for k in best):
             wanted = SEARCH_VERSION_WORDS[asked]
         fits = (self.version[cand] == wanted) if self.version is not None else np.ones(len(cand), dtype=bool)
         said = _words(q)
+        from caracal.matching import clean_title  # here: caracal.youtube, which it reads, imports this module
+
+        stems = [clean_title(name) for name in names]
         covered = np.asarray([_words(stem) <= said for stem in stems], dtype=bool)
         artists = [str(self.df["primary_artist"].iat[int(i)]) for i in cand]
         plain = [

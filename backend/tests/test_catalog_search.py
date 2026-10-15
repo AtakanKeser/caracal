@@ -40,6 +40,8 @@ def versioned(tmp_path, monkeypatch):
         _like(rows, "Tarkan", id="k-3", name="Geceler (Akustik)", version="acoustic", popularity=95),
         _like(rows, "Adele", id="a-feat", name="Peaches (feat. Daniel Caesar & Giveon)", popularity=100),
         _like(rows, "Adele", id="a-solo", name="Peaches", popularity=36),
+        _like(rows, "Daft Punk", id="d-1", name="Another Night", popularity=10),
+        _like(rows, "Daft Punk", id="d-mix", name="Another Night (house mix)", popularity=90),
     ]
     return catalog_mod.Catalog(write_catalog(tmp_path / "versioned", rows))
 
@@ -70,7 +72,9 @@ def test_a_title_ending_in_a_version_word_is_still_the_title(versioned):
 
 def test_a_title_the_query_says_whole_comes_before_one_that_says_more(versioned):
     assert versioned.search("tarkan geceler")[0].id == "k-1"
-    # what a title carries in brackets does not count against it: the song most play comes first
+    # what names a release rather than a take does not count against a title: the song most play
+    # comes first; a mix is a take of its own
     assert versioned.search("adele peaches")[0].id == "a-feat"
+    assert versioned.search("daft punk another night")[0].id == "d-1"
     # the artist alone names no title: the most popular original comes first, not the shortest title
     assert versioned.search("tarkan")[0].id == "k-2"
