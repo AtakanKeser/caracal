@@ -103,6 +103,7 @@ W_KNOWN = 0.15  # tracks with full metadata (year, popularity, genres) are a saf
 # 11% of a cold pop queue, 0.10 -> 0%), so the share is capped rather than the score nudged.
 NO_AUDIO_SHARE = 0.25
 MIN_POOL = 3  # a filter set must leave at least max(queue size, this) tracks or it gets relaxed
+DEEP_CANDIDATES = 250  # per queue slot: how far down the ranking a queue looks before it comes back short
 FATIGUE_WINDOW = 20  # plays; an artist heard several times recently is rested for a while
 EXPLORE_AFTER = 5  # feedback signals before one discovery slot is added to each queue
 # The wildcard. Every other slot is the scorer agreeing with itself: of the first-time plays measured on
@@ -603,7 +604,9 @@ def build_queue(
     per_region: dict[str, int] = {}
     # a region the request itself named is not rationed: "Sagopa Kajmer gibi" may be all Turkish
     region_caps = {r: cap for r, cap in _region_caps(tp, size).items() if r not in named_regions}
-    no_audio_cap = max(1, int(np.ceil(size * NO_AUDIO_SHARE)))
+    # a share of songs without audio, where some have it; in a catalog where none has (the rebuilt
+    # one) the cap would hold every queue to two songs
+    no_audio_cap = max(1, int(np.ceil(size * NO_AUDIO_SHARE))) if catalog.X.shape[1] else size
     no_audio = 0
 
     def take(candidates: np.ndarray, respect_quota: bool) -> None:
@@ -650,6 +653,12 @@ def build_queue(
                 take(cand2[np.argsort(-s2[cand2])], True)
     if len(picks) < size:
         take(cand, False)  # give up on the quotas rather than hand back a short queue
+    if len(picks) < size and pool_size > k:
+        # the best candidates were one artist's: a listener who likes Radiohead, in a catalog that keeps
+        # every version of their songs, had all of the first k and a queue of one. Look further down.
+        deep_k = min(pool_size, size * DEEP_CANDIDATES)
+        deep = np.argpartition(-score, deep_k - 1)[:deep_k]
+        take(deep[np.argsort(-score[deep])], False)
 
     # a detour is for a queue that follows the listener, not for one that answers what they just asked,
     # and a queue gets one detour at most: the wildcard when the draw says so, the scorer's otherwise

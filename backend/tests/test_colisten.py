@@ -73,3 +73,24 @@ def test_a_request_naming_a_song_lifts_its_artist_s_neighbours(tmp_path):
     queen = np.flatnonzero(unheard.df["primary_artist"].to_numpy() == "Queen")[:1]
     q = build_queue(unheard, TasteProfile(), size=4, seed=0, seed_rows=queen)
     assert [r.track.primary_artist for r in q.items][:2] == ["Queen", "Miles Davis"]
+
+
+def test_a_queue_fills_when_one_artist_holds_the_top_and_nothing_has_audio(tmp_path):
+    """The rebuilt catalog keeps every version of a song and has no audio: a listener who likes one
+    artist found that artist's records taking every early candidate, and the share cap on songs
+    without audio held the queue to two."""
+    rows = _rows()
+    queen = next(r for r in rows if r["primary_artist"] == "Queen")
+    rows += [dict(queen, id=f"q{k}", name=f"Queen take {k}", popularity=99) for k in range(120)]
+    for r in rows:
+        r["artist_mbids"] = "m-" + r["primary_artist"].lower().replace(" ", "-")
+    d = write_catalog(tmp_path / "many", rows)
+    (d / "features.npy").unlink()
+    meta = json.loads((d / "catalog_meta.json").read_text())
+    for key in ("similarity_features", "feature_means", "feature_stds"):
+        meta.pop(key)
+    (d / "catalog_meta.json").write_text(json.dumps(meta))
+    cat = catalog_mod.Catalog(d)
+    tp = TasteProfile(artist_affinity={_code(cat, "Queen"): 1.0})
+    q = build_queue(cat, tp, size=8, seed=0)
+    assert len(q.items) == 8 and len({r.track.primary_artist for r in q.items}) == 8
