@@ -1633,3 +1633,48 @@ scorer is largely finding its own choices again; on the songs never shown (11 an
 zero. Part of the gap is real all the same: the old scorer compared a listener's songs by their
 audio, and the rebuilt one knows only which artists are played together. A song-level stand-in,
 ListenBrainz's similar recordings or the card vectors, is the next thing the scorer needs.
+
+## Songs played in the same sessions, 2026-10-15
+
+Artist co-listening cannot tell one of an artist's songs from another, and the old scorer had
+compared a listener's songs by their audio. ListenBrainz's labs API also answers which recordings
+are played in the same sessions as a given one. Of its algorithms, a pilot on 1,087 records
+stratified by listeners and language chose the nine-thousand-day one:
+
+| algorithm | records answered | neighbours that are ours | sharing a family (shuffled) |
+|---|---:|---:|---:|
+| 9,000 days | **16.4 %** | 94.2 % | **85.9 %** (46.7 %) |
+| 7,500 days, top 1,000 listeners | 12.8 % | 93.3 % | 87.2 % (48.8 %) |
+| 1,500 days, top 1,000 listeners | 4.7 % | 94.6 % | 89.7 % (58.8 %) |
+| by listens | 0.5 % | 96.7 % | 92.6 % (62.6 %) |
+
+Answers follow listeners: 74 % of records with 10,000 or more, 15 % from 1,000, 2 to 5 % below,
+and 4 % of Turkish records, where artist co-listening (72.6 %) keeps carrying them.
+`fetch_similar_recordings.py` asks the records with 1,000 listeners or more, most listened first,
+500 a request; the most listened answer slowly (about 42 seconds a request at first, 19 by the
+twenty-thousandth record). The 63,829 records with 10,000 listeners came first: 49,709 of them
+(76 %) have neighbours, 1,073,896 edges between the catalog's records.
+
+The scorer reads them in three places: a listener's liked, finished and onboarding songs lift
+their neighbours (`W_SONGSIM`); a request that names songs lifts theirs, by the stronger of this
+and artist co-listening, so that the named song stays first; and a played song is followed by the
+songs played with it. A listener with liked songs is no longer cold where the catalog has no audio
+to make a taste vector from: every listener of the rebuilt catalog had been, and popularity counted
+twice for all of them.
+
+Replaying the play log (`eval_next_item.py`, 1,087 first-time songs from 33 listeners):
+
+| W_SONGSIM | recall@10 in pool | recall@100 of the catalog | MRR | median rank |
+|---:|---:|---:|---:|---:|
+| 0 | 0.255 | 0.0083 | 0.00033 | 318,688 |
+| 0.5 | 0.264 | 0.0101 | 0.00153 | 315,371 |
+| 1 | 0.267 | 0.0110 | 0.00188 | 312,620 |
+| 2 | 0.269 | 0.0156 | 0.00187 | 311,663 |
+
+The listener no longer counted cold took first-time recall from 0.236 to 0.255 by itself, and
+Turkish answers from 0.346 to 0.471. The song-level term moves the very top: MRR five and a half
+times higher at 1. Turkish is unchanged, having almost no song-level edges. 1 is kept, W_SIM's
+weight in the old scorer: 2 measures no better at the top, and above 1 the songs played with a
+listener's likes could outweigh what they ask for, which a replay of profiles without requests
+cannot measure. The old scorer's own replay stays far ahead (0.657, MRR 0.027), for the
+closed-loop reason above.
