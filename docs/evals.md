@@ -1421,7 +1421,8 @@ the most listened English one does. The floor does not help where ListenBrainz's
 listen at all: of the open-sources sample's Latin-family songs, a third were in scope on half the
 data.
 
-**ListenBrainz co-listening.** The labs similar-artists endpoint takes a list of artists in one
+**ListenBrainz co-listening.** (Measured on lists the API misattributes; see "ListenBrainz's lists
+are misattributed" below.) The labs similar-artists endpoint takes a list of artists in one
 request (500 answered in 0.6 s), with the session algorithm the 2026-09-12 probe measured best.
 For the 170,920 artists of a rehearsal build, 78,140 have neighbours (1.44 million edges), and 81 %
 of its records have at least one artist with them, 74–87 % across the larger languages. A
@@ -1499,7 +1500,8 @@ what they are only in their titles, are re-recordings now and keep their own yea
 takes named in other languages ("Deniz Kabuğu - Akustik", "Whisky e Gelo - Acústico") are acoustic:
 187 more.
 
-**Co-listening.** The labs endpoint answered for 122,478 of the 291,126 artists asked (2.18 million
+**Co-listening.** (Misattributed; see "ListenBrainz's lists are misattributed" below.) The labs
+endpoint answered for 122,478 of the 291,126 artists asked (2.18 million
 edges). 80.7 % of the records have an artist with neighbours: 94.6 % of those with 1,000 listeners or
 more, 45.9 % of those the floor or the history brought in under 100; Turkish 72.6 %, Korean 71.5 %.
 
@@ -1575,7 +1577,8 @@ artists as `W_SEED_SIM` lifts what sounds like them. The edges between the catal
 written beside it: 2,131,564 among 308,672 artists, after 43,723 artists the new scope added were
 asked.
 
-Replaying the play log through the scorer on the rebuilt catalog (`eval_next_item.py`, with the
+(The edges below were misattributed; see "ListenBrainz's lists are misattributed".) Replaying the
+play log through the scorer on the rebuilt catalog (`eval_next_item.py`, with the
 history migrated to the new ids; 1,087 first-time songs from 33 listeners):
 
 | W_COLISTEN | recall@10 in pool | recall@100 of the catalog | MRR | median rank | Turkish answers, recall@10 |
@@ -1635,6 +1638,9 @@ audio, and the rebuilt one knows only which artists are played together. A song-
 ListenBrainz's similar recordings or the card vectors, is the next thing the scorer needs.
 
 ## Songs played in the same sessions, 2026-10-15
+
+(Everything below was measured on lists the API misattributes; see "ListenBrainz's lists are
+misattributed" below for what holds.)
 
 Artist co-listening cannot tell one of an artist's songs from another, and the old scorer had
 compared a listener's songs by their audio. ListenBrainz's labs API also answers which recordings
