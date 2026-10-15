@@ -4,9 +4,10 @@ The catalog in use comes from Spotify-derived datasets and leaves with the rebui
 the discovery architecture note of 2026-09-12). This builds its successor beside it, in data/mb/,
 from what scripts/extract_mb_recordings.py, fetch_listens.py and fetch_wikidata.py gathered:
 
-  scope     the canonical recordings ListenBrainz knows at least MIN_LISTENERS listeners for, each
-            language's LANGUAGE_FLOOR most listened whatever their count, and every song a listener
-            of ours has been shown, played or judged
+  scope     the canonical recordings ListenBrainz knows at least MIN_LISTENERS listeners for in
+            English and OTHER_MIN_LISTENERS in any other language or none, each language's
+            LANGUAGE_FLOOR most listened whatever their count, and every song a listener of ours has
+            been shown, played or judged
   records   each canonical group split by version (caracal.versions); a group's record is its
             original version where it has one, else the canonical recording's own. A song from the
             history adds the version it maps to (a "- Live" title, the group's live version)
@@ -61,6 +62,11 @@ OUT = DATA / "mb"
 # 100 listeners kept 2.26 million and a floor of 20,000 per language added about 320,000, most of
 # them Turkish, Korean, Chinese and Hindi songs the threshold had left out (measure_scope.py)
 MIN_LISTENERS = 100
+# Every other language, and none, at a quarter of it (chosen 2026-10-15): ListenBrainz's listeners
+# under-hear them, and 25 kept 70.9 % of the open-sources sample against 63.3 %, the Latin region's
+# 50.9 % against 22.6 %, for 3.56 million records against 2.99 (docs/evals.md)
+OTHER_MIN_LISTENERS = 25
+ENGLISH = "eng"
 LANGUAGE_FLOOR = 20_000  # each language's most listened recordings kept whatever the threshold
 FLOOR_MIN_LISTENERS = 2  # ...among those with at least this many listeners
 # a record of the same artist, title and version, as long to within the matcher's tolerance, is the
@@ -101,6 +107,7 @@ class Sources:
     artists: Path = DATA / "raw" / "wikidata" / "artists.parquet"
     genres: Path = DATA / "raw" / "wikidata" / "genres.parquet"
     matches: Path = DATA / "probe" / "matching" / "matches.csv"
+    neighbours: Path = DATA / "raw" / "listenbrainz" / "artist_neighbours.parquet"
     families: list[str] = field(default_factory=lambda: json.loads((DATA / "catalog_meta.json").read_text())["families"])
 
 
@@ -305,7 +312,25 @@ def assemble(
     )
 
 
-def namesake_years(catalog: pd.DataFrame, tolerance_ms: int = NAMESAKE_TOLERANCE_MS) -> np.ndarray:
+def song_parts(catalog: pd.DataFrame) -> tuple[pd.Series, pd.Series, pd.Series]:
+    """A record's first artist folded with a leading "the" aside, its title without brackets or a
+    dash suffix, and its whole title, folded: the parts that say two records are one song."""
+    artist = catalog["primary_artist"].map(fold_name).str.replace(r"^the", "", regex=True)
+    title = catalog["name"].map(fold)
+    stem = catalog["name"].map(lambda t: fold(_DASH_SUFFIX.sub("", _BRACKETS.sub("", t))))
+    return artist, stem.where(stem != "", title), title
+
+
+def song_keys(parts: tuple[pd.Series, pd.Series, pd.Series]) -> pd.Series:
+    """One key for every version and namesake of a song ("Breathe" and "Breathe (in the Air)", a
+    take and its live version), for the queue's rule against playing a song twice in one queue."""
+    artist, stem, _ = parts
+    return artist + "|" + stem
+
+
+def namesake_years(
+    catalog: pd.DataFrame, tolerance_ms: int = NAMESAKE_TOLERANCE_MS, parts: tuple[pd.Series, pd.Series, pd.Series] | None = None
+) -> np.ndarray:
     """Each record's year, or the earliest year of a namesake that is the same song.
 
     MusicBrainz groups recordings by credit and title, so a reissue can stand apart from the song it
@@ -315,10 +340,7 @@ def namesake_years(catalog: pd.DataFrame, tolerance_ms: int = NAMESAKE_TOLERANCE
     aside), the same title without its brackets or dash suffix, and the same version; it is the same
     song when the two lengths are within `tolerance_ms`, or when one is unknown and the whole titles
     agree. A record takes the earliest such year, or its first where it had none."""
-    artist = catalog["primary_artist"].map(fold_name).str.replace(r"^the", "", regex=True)
-    title = catalog["name"].map(fold)
-    stem = catalog["name"].map(lambda t: fold(_DASH_SUFFIX.sub("", _BRACKETS.sub("", t))))
-    stem = stem.where(stem != "", title)
+    artist, stem, title = parts if parts is not None else song_parts(catalog)
     df = pd.DataFrame(
         {
             "row": np.arange(len(catalog)),
@@ -339,6 +361,17 @@ def namesake_years(catalog: pd.DataFrame, tolerance_ms: int = NAMESAKE_TOLERANCE
     return years
 
 
+def write_neighbours(catalog: pd.DataFrame, neighbours: Path, out: Path) -> int:
+    """ListenBrainz's co-listening edges between the catalog's own artists, beside the catalog
+    (fetch_neighbours.py gathers them for every artist it credits), for the scorer's co-listening
+    term. Returns the edges written."""
+    artists = {a for joined in catalog["artist_mbids"] for a in joined.split(SEP) if a}
+    edges = pd.read_parquet(neighbours)
+    edges = edges[edges["artist_mbid"].isin(artists) & edges["neighbour_mbid"].isin(artists)]
+    edges.to_parquet(out / "artist_neighbours.parquet", index=False, compression="zstd")
+    return len(edges)
+
+
 def recording_languages(mbids: pd.Index, facts: Path) -> pd.Series:
     """The release language of each of these recordings ("" where none), from the facts read two
     million rows at a time: a filter listing every listened recording at once held more than four
@@ -355,12 +388,24 @@ def language_floor(pop: pd.DataFrame, facts: Path, floor: int, at_least: int = F
     """Each release language's `floor` most listened canonical recordings with at least `at_least`
     listeners: ListenBrainz's listeners are not the world's, and a threshold alone would keep a
     language as deep only as its share of them. Recordings without a language form one group."""
-    if floor <= 0:
-        return set()
-    listened = pop[pop["listeners"] >= at_least]
+    return scope_sets(pop, facts, 10**12, 10**12, floor, at_least)[1]
+
+
+def scope_sets(
+    pop: pd.DataFrame, facts: Path, min_listeners: int, other_min: int, floor: int, at_least: int = FLOOR_MIN_LISTENERS
+) -> tuple[set[str], set[str]]:
+    """The recordings above their language's threshold (`min_listeners` in English, `other_min` in
+    any other language or none), and each language's `floor` most listened with at least `at_least`
+    listeners (language_floor), from one reading of the languages."""
+    listened = pop[pop["listeners"] >= min(at_least, min_listeners, other_min)]
     df = listened[["listeners"]].assign(language=recording_languages(listened.index, facts))
-    df = df.sort_values("listeners", ascending=False, kind="stable")
-    return set(df.index[df.groupby("language").cumcount() < floor])
+    need = np.where(df["language"].to_numpy() == ENGLISH, min_listeners, other_min)
+    above = set(df.index[df["listeners"].to_numpy() >= need])
+    floored: set[str] = set()
+    if floor > 0:
+        pool = df[df["listeners"] >= at_least].sort_values("listeners", ascending=False, kind="stable")
+        floored = set(pool.index[pool.groupby("language").cumcount() < floor])
+    return above, floored
 
 
 def build(
@@ -369,6 +414,7 @@ def build(
     min_listeners: int = MIN_LISTENERS,
     log=print,
     floor: int = LANGUAGE_FLOOR,
+    other_min: int = OTHER_MIN_LISTENERS,
 ) -> dict:
     t0 = time.time()
     stats: dict = {}
@@ -378,8 +424,7 @@ def build(
         if sources.matches.exists()
         else pd.DataFrame(columns=["track_id", "canonical", "version"])
     )
-    floored = language_floor(pop, sources.facts, floor)
-    above = set(pop.index[pop["listeners"] >= min_listeners])
+    above, floored = scope_sets(pop, sources.facts, min_listeners, other_min, floor)
     scope = above | floored | set(history["canonical"])
     stats |= {
         "listened": len(pop),
@@ -434,7 +479,10 @@ def build(
     catalog = pd.concat(parts, ignore_index=True)
     del parts
     own_year = catalog["year"].to_numpy()
-    catalog["year"] = namesake_years(catalog)
+    parts = song_parts(catalog)
+    catalog["year"] = namesake_years(catalog, parts=parts)
+    catalog["song_key"] = song_keys(parts).to_numpy()
+    del parts
     catalog["known"] = (catalog["year"] > 0) & (catalog["family_bits"] > 0)
     stats["dated_by_namesake"] = int((catalog["year"].to_numpy() != own_year).sum())
     log(f"years from an earlier namesake: {stats['dated_by_namesake']:,}")
@@ -458,6 +506,8 @@ def build(
     remap["in_catalog"] = remap["id"].isin(set(catalog["id"]))
     remap[["track_id", "id", "canonical", "version", "in_catalog"]].to_parquet(out / "id_remap.parquet", index=False)
     build_fts(out / "search.sqlite", catalog, catalog["genres"].str.replace(SEP, " "))
+    if sources.neighbours.exists():
+        stats["neighbour_edges"] = write_neighbours(catalog, sources.neighbours, out)
     stats |= {
         "rows": len(catalog),
         "with_year": float((catalog["year"] > 0).mean()),
@@ -472,6 +522,7 @@ def build(
     meta_out = {
         "families": sources.families,
         "min_listeners": min_listeners,
+        "other_min_listeners": other_min,
         "language_floor": floor,
         "sources": {
             "facts": json.loads(facts_meta.read_text()).get("source", "") if facts_meta.exists() else "",
@@ -488,11 +539,19 @@ def build(
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--min-listeners", type=int, default=MIN_LISTENERS)
+    ap.add_argument("--min-listeners", type=int, default=MIN_LISTENERS, help="the threshold in English")
+    ap.add_argument("--other-min-listeners", type=int, default=OTHER_MIN_LISTENERS, help="in any other language or none")
     ap.add_argument("--language-floor", type=int, default=LANGUAGE_FLOOR, help="each language's most listened kept")
     ap.add_argument("--out", type=Path, default=OUT)
     args = ap.parse_args()
-    stats = build(Sources(), args.out, args.min_listeners, log=lambda s: print(s, flush=True), floor=args.language_floor)
+    stats = build(
+        Sources(),
+        args.out,
+        args.min_listeners,
+        log=lambda s: print(s, flush=True),
+        floor=args.language_floor,
+        other_min=args.other_min_listeners,
+    )
     print(json.dumps(stats, indent=2, default=str))
     return 0
 

@@ -8,7 +8,8 @@ up to BATCH artists; each comes back with up to fifty neighbours and a score.
 
 Artists come from data/mb/catalog.parquet (scripts/build_mb_catalog.py). The run resumes: the
 artists already asked are listed in neighbours.asked beside the answers (neighbours.csv), and at the
-end both become data/raw/listenbrainz/artist_neighbours.parquet (artist_mbid, neighbour_mbid, score).
+end both become data/raw/listenbrainz/artist_neighbours.parquet (artist_mbid, neighbour_mbid, score),
+and the edges between the catalog's own artists are written beside the catalog for the app.
 
 Usage: uv run python scripts/fetch_neighbours.py [--catalog data/mb/catalog.parquet]
 """
@@ -114,6 +115,12 @@ def main() -> int:
     print(f"{len(artists):,} artists in {args.catalog}", flush=True)
     fetch(artists, OUT, client(), log=lambda s: print(s, flush=True))
     print(json.dumps(finish(OUT), indent=2), flush=True)
+    from build_mb_catalog import write_neighbours
+
+    kept = write_neighbours(
+        pd.read_parquet(args.catalog, columns=["artist_mbids"]), OUT / "artist_neighbours.parquet", args.catalog.parent
+    )
+    print(f"{kept:,} edges between the catalog's artists -> {args.catalog.parent / 'artist_neighbours.parquet'}", flush=True)
     return 0
 
 

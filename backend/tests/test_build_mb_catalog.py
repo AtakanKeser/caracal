@@ -131,6 +131,7 @@ def sources(tmp_path):
         artists=tmp_path / "artists.parquet",
         genres=tmp_path / "genres.parquet",
         matches=tmp_path / "matches.csv",
+        neighbours=tmp_path / "neighbours.parquet",  # none: the build leaves the co-listening file out
         families=FAMILIES,
     )
 
@@ -198,7 +199,7 @@ def test_a_language_floor_keeps_each_language_s_most_listened(sources, tmp_path)
     pop = b.read_popularity(sources.popularity).set_index("recording_mbid")
     # "mujer" (Spanish, 70 listeners) and "simarik" (Turkish, 4,000) lead their languages
     assert b.language_floor(pop, sources.facts, floor=1, at_least=2) >= {"mujer", "simarik", "bohemian"}
-    cat = b.build(sources, tmp_path / "high", min_listeners=10**6, log=lambda s: None, floor=1)
+    cat = b.build(sources, tmp_path / "high", min_listeners=10**6, log=lambda s: None, floor=1, other_min=10**6)
     assert cat["language_floor_added"] == 3  # the English, Spanish and Turkish leaders; no threshold kept any
 
 
@@ -220,3 +221,31 @@ def test_a_record_takes_the_year_of_an_earlier_namesake_that_is_the_same_song():
     catalog = pd.DataFrame(rows, columns=["primary_artist", "name", "year", "duration_ms", "version"])
     catalog["year"] = catalog["year"].astype("int32")
     assert b.namesake_years(catalog).tolist() == [1973, 1973, 1988, 1993, 1993, 2011, 2015, 2010, 1999, 1999, 2020, 2010]
+
+
+def test_a_language_other_than_english_has_a_lower_threshold(sources, tmp_path):
+    pop = b.read_popularity(sources.popularity).set_index("recording_mbid")
+    # "mujer" (Spanish, 70 listeners) clears 50 for other languages; "sg" (English, 9,000) does not clear 10,000
+    above, _ = b.scope_sets(pop, sources.facts, min_listeners=10_000, other_min=50, floor=0)
+    assert above == {"bohemian", "under", "simarik", "mujer"}
+
+
+def test_every_version_and_namesake_of_a_song_shares_its_key():
+    catalog = pd.DataFrame(
+        {
+            "primary_artist": ["Pink Floyd", "Pink Floyd", "The Smashing Pumpkins", "Smashing Pumpkins", "Pink Floyd"],
+            "name": ["Breathe", "Breathe (in the Air)", "Today", "Today - Live", "Time"],
+        }
+    )
+    keys = b.song_keys(b.song_parts(catalog)).tolist()
+    assert keys[0] == keys[1] and keys[2] == keys[3] and len(set(keys)) == 3
+
+
+def test_the_neighbours_kept_are_those_between_the_catalog_s_artists(tmp_path):
+    catalog = pd.DataFrame({"artist_mbids": ["a1", "a2\x1fa3"]})
+    pd.DataFrame(
+        {"artist_mbid": ["a1", "a1", "a2", "x"], "neighbour_mbid": ["a2", "x", "a3", "a1"], "score": [9, 8, 7, 6]}
+    ).to_parquet(tmp_path / "all.parquet", index=False)
+    assert b.write_neighbours(catalog, tmp_path / "all.parquet", tmp_path) == 2
+    kept = pd.read_parquet(tmp_path / "artist_neighbours.parquet")
+    assert list(zip(kept["artist_mbid"], kept["neighbour_mbid"], strict=True)) == [("a1", "a2"), ("a2", "a3")]
