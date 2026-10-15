@@ -39,9 +39,10 @@ def rank(catalog, query: str, wanted: str, top: int = TOP) -> tuple[int, str]:
 
 
 def same_name(df: pd.DataFrame) -> pd.Series:
-    """Folded artist, title and version: one key for records a listener cannot tell apart."""
+    """Folded artist (a leading "the" aside), title and version: one key for records a listener
+    cannot tell apart."""
     words = lambda s: s.map(lambda t: " ".join(re.findall(r"\w+", fold(t))))  # noqa: E731
-    return words(df["primary_artist"]) + "|" + words(df["name"]) + "|" + df["version"]
+    return words(df["primary_artist"]).str.replace(r"^the ", "", regex=True) + "|" + words(df["name"]) + "|" + df["version"]
 
 
 def pct(x: float) -> str:
