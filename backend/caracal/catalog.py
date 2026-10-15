@@ -524,6 +524,8 @@ class Catalog:
         expr = " AND ".join(_fts_term(t) for t in meaningful)  # FTS5 wants AND spelled out before a "("
         cand = self._fts_rows(expr, max(300, limit * 30))
         if len(cand) == 0:
+            cand = self._within_artist(meaningful, limit)
+        if len(cand) == 0:
             hits = process.extract(q_clean, self._fuzzy_text, scorer=fuzz.token_set_ratio, limit=limit * 3, score_cutoff=70)
             if not hits:
                 hits = process.extract(q_clean, self._fuzzy_text, scorer=fuzz.WRatio, limit=limit * 3, score_cutoff=85)
@@ -560,6 +562,26 @@ class Catalog:
         keys = (closeness, covered.astype("int8"), fits.astype("int8"), scores)
         order = np.lexsort((-self.known[cand].astype("int8"), -self.popularity[cand], *(-k for k in keys)))
         return self.tracks_at(cand[order][:limit])
+
+    def _within_artist(self, words: list[str], limit: int) -> np.ndarray:
+        """A title the prefix search cannot find as it was typed ("Bu Şarkılarda Olmasa" where
+        MusicBrainz writes "Bu Şarkılar da Olmasa"): the longest run of the query's first or last
+        words that names an artist, and the rest spelled nearly as one of that artist's titles,
+        cleaned as the matcher cleans them. Letter by letter: a looser measure (WRatio) lets one
+        shared word ("me") join "Make Me Wanna Holler" to "Fool of Me". The typo fallback after
+        this reads only the most popular records."""
+        from caracal.matching import clean_title  # here: caracal.youtube, which it reads, imports this module
+
+        for k in range(len(words) - 1, 0, -1):
+            for artist, title in ((words[:k], words[k:]), (words[-k:], words[:-k])):
+                rows = self._fts_rows(f"artist:{_fts_phrase(' '.join(artist))}", 20_000)
+                if len(rows) == 0:
+                    continue
+                names = [_score_text(clean_title(str(self.df["name"].iat[int(i)]))) for i in rows]
+                hits = process.extract(_score_text(" ".join(title)), names, scorer=fuzz.ratio, limit=limit * 3, score_cutoff=85)
+                if hits:
+                    return rows[[h[2] for h in hits]]
+        return np.asarray([], dtype="int64")
 
     def artist_mask(self, artist: str) -> np.ndarray:
         a = artist.strip().lower()

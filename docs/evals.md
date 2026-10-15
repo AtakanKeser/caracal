@@ -1510,11 +1510,14 @@ query's scores 100 however many more it has, so "Haram Geceler" beat "Geceler", 
 titles do not name could beat the song. With the night's changes to `Catalog.search` (punctuation
 and apostrophes, the original first unless the query ends in "live" or "remix", and a title the
 query says whole first, judged on the title as the matcher cleans it) the old catalog comes to
-99.2 % and the rebuilt one to 96.6 %. In the rebuilt one another version (0.3 %) or a namesake
-under another credit (2.2 %: "The Jimi Hendrix Experience" for "Jimi Hendrix") comes first for 2.5 %
-more, and 99.8 % are among the first ten (old 100 %). What is left is spelling: MusicBrainz's "Bu
-Şarkılar da Olmasa" for "Bu Şarkılarda Olmasa" is found by neither the prefix search nor the typo
-fallback, which reads only the 150,000 most popular records.
+99.2 % and the rebuilt one to 96.6 %. In the rebuilt one another version (0.3 %) or a namesake under
+another credit (2.2 %: "The Jimi Hendrix Experience" for "Jimi Hendrix") comes first for 2.5 % more,
+and 99.8 % are among the first ten (old 100 %). What is left is mostly spelling. A title spelled
+otherwise ("Bu Şarkılarda Olmasa" for MusicBrainz's "Bu Şarkılar da Olmasa") is now looked for among
+the titles of the artist the query starts or ends with, letter by letter (`fuzz.ratio` ≥ 85: WRatio
+gives 90 to one shared word, "Make Me Wanna Holler" and "Fool of Me"), before the typo fallback,
+which reads only the 150,000 most popular records. A credit MusicBrainz writes without its join
+("Karan AujlaMxrci") is still not found.
 
 **The history**, migrated on a copy of the live database: 7,250 of 7,698 judgements (94.2 %), 6,403
 of 6,837 plays (93.7 %) and 115,592 of 119,787 recommendations (96.5 %) move to the new ids; the

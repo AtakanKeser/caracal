@@ -40,6 +40,8 @@ def versioned(tmp_path, monkeypatch):
         _like(rows, "Tarkan", id="k-3", name="Geceler (Akustik)", version="acoustic", popularity=95),
         _like(rows, "Adele", id="a-feat", name="Peaches (feat. Daniel Caesar & Giveon)", popularity=100),
         _like(rows, "Adele", id="a-solo", name="Peaches", popularity=36),
+        _like(rows, "Tarkan", id="k-4", name="Bu Şarkılar da Olmasa", popularity=48),
+        _like(rows, "Madonna", id="m-fool", name="Fool of Me", popularity=50),
         _like(rows, "Daft Punk", id="d-1", name="Another Night", popularity=10),
         _like(rows, "Daft Punk", id="d-mix", name="Another Night (house mix)", popularity=90),
     ]
@@ -78,3 +80,11 @@ def test_a_title_the_query_says_whole_comes_before_one_that_says_more(versioned)
     assert versioned.search("daft punk another night")[0].id == "d-1"
     # the artist alone names no title: the most popular original comes first, not the shortest title
     assert versioned.search("tarkan")[0].id == "k-2"
+
+
+def test_a_title_spelled_otherwise_is_found_among_its_artist_s(versioned):
+    # the prefix search reads "şarkılarda" as one word, and the typo fallback is off in this fixture
+    assert versioned.search("tarkan bu şarkılarda olmasa")[0].id == "k-4"
+    assert versioned.search("bu sarkilarda olmasa tarkan")[0].id == "k-4"
+    # one shared word is not a title spelled otherwise
+    assert versioned.search("madonna make me wanna holler") == []
