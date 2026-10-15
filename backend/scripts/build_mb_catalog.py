@@ -11,7 +11,8 @@ from what scripts/extract_mb_recordings.py, fetch_listens.py and fetch_wikidata.
             original version where it has one, else the canonical recording's own. A song from the
             history adds the version it maps to (a "- Live" title, the group's live version)
   fields    title and credit from the canonical dump; year and its precision, length, version and
-            language from the full export; families from Wikidata's genres and scenes
+            language from the full export, the year from an earlier namesake where one is the same
+            song (namesake_years); families from Wikidata's genres and scenes
             (scripts/wikidata_genres.py); the region tag from the language, or where it names none
             from the artist's country (K-pop's tracklists are in English); listens and listeners
             from ListenBrainz, and popularity as their percentile within the record's language
@@ -35,6 +36,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -48,7 +50,7 @@ import pyarrow.parquet as pq
 from build_catalog import SEP, build_fts
 from wikidata_genres import KEEP, LATIN, SCENE_LANGUAGES, Artist, Graph, scene
 
-from caracal.matching import _JOIN, TAKES
+from caracal.matching import _JOIN, LENGTH_TOLERANCE_MS, TAKES, fold, fold_name
 from caracal.mbdata import ARCHIVE, DUMP, FACTS, REDIRECT, redirect_frame
 from caracal.versions import VERSIONS, title_version, version_of
 
@@ -61,6 +63,13 @@ OUT = DATA / "mb"
 MIN_LISTENERS = 100
 LANGUAGE_FLOOR = 20_000  # each language's most listened recordings kept whatever the threshold
 FLOOR_MIN_LISTENERS = 2  # ...among those with at least this many listeners
+# a record of the same artist, title and version, as long to within the matcher's tolerance, is the
+# same song: remasters differ by a few seconds of fade or silence ("Breathe" 2:48.7 and 2:45.0)
+NAMESAKE_TOLERANCE_MS = LENGTH_TOLERANCE_MS
+_BRACKETS = re.compile(r"\s*[(\[][^)\]]*[)\]]")
+_DASH_SUFFIX = re.compile(r"\s+[-–]\s+.*$")
+# titles too common to say two records are one song
+GENERIC_TITLES = {"intro", "outro", "interlude", "untitled", "skit", "prelude", "reprise", "hiddentrack", "bonustrack"}
 # a release language as the region tag the recommender's quotas read (the old catalog's own names)
 REGIONS = {
     "tur": "turkish", "ota": "turkish", "spa": "latin", "por": "brazilian", "fra": "french", "deu": "german",
@@ -296,6 +305,40 @@ def assemble(
     )
 
 
+def namesake_years(catalog: pd.DataFrame, tolerance_ms: int = NAMESAKE_TOLERANCE_MS) -> np.ndarray:
+    """Each record's year, or the earliest year of a namesake that is the same song.
+
+    MusicBrainz groups recordings by credit and title, so a reissue can stand apart from the song it
+    reissues, and ListenBrainz may count the song's listeners on it: "Breathe (in the Air)" from the
+    2023 Dark Side of the Moon, "Smashing Pumpkins" on a 2023 Siamese Dream where the 1993 one says
+    "The Smashing Pumpkins". A namesake is a record of the same first artist (a leading "the"
+    aside), the same title without its brackets or dash suffix, and the same version; it is the same
+    song when the two lengths are within `tolerance_ms`, or when one is unknown and the whole titles
+    agree. A record takes the earliest such year, or its first where it had none."""
+    artist = catalog["primary_artist"].map(fold_name).str.replace(r"^the", "", regex=True)
+    title = catalog["name"].map(fold)
+    stem = catalog["name"].map(lambda t: fold(_DASH_SUFFIX.sub("", _BRACKETS.sub("", t))))
+    stem = stem.where(stem != "", title)
+    df = pd.DataFrame(
+        {
+            "row": np.arange(len(catalog)),
+            "key": artist + "|" + stem + "|" + catalog["version"],
+            "title": title,
+            "year": catalog["year"].to_numpy(),
+            "length": catalog["duration_ms"].to_numpy(),
+        }
+    )
+    df = df[df["key"].duplicated(keep=False) & ~stem.isin(GENERIC_TITLES).to_numpy() & (artist != "").to_numpy()]
+    pairs = df.merge(df[df["year"] > 0], on="key", suffixes=("", "_n"))
+    pairs = pairs[(pairs["row"] != pairs["row_n"]) & ((pairs["year"] == 0) | (pairs["year_n"] < pairs["year"]))]
+    measured = (pairs["length"] > 0) & (pairs["length_n"] > 0)
+    same = np.where(measured, (pairs["length"] - pairs["length_n"]).abs() <= tolerance_ms, pairs["title"] == pairs["title_n"])
+    earliest = pairs[same].groupby("row")["year_n"].min()
+    years = catalog["year"].to_numpy().copy()
+    years[earliest.index.to_numpy()] = earliest.to_numpy()
+    return years
+
+
 def recording_languages(mbids: pd.Index, facts: Path) -> pd.Series:
     """The release language of each of these recordings ("" where none), from the facts read two
     million rows at a time: a filter listing every listened recording at once held more than four
@@ -390,6 +433,11 @@ def build(
 
     catalog = pd.concat(parts, ignore_index=True)
     del parts
+    own_year = catalog["year"].to_numpy()
+    catalog["year"] = namesake_years(catalog)
+    catalog["known"] = (catalog["year"] > 0) & (catalog["family_bits"] > 0)
+    stats["dated_by_namesake"] = int((catalog["year"].to_numpy() != own_year).sum())
+    log(f"years from an earlier namesake: {stats['dated_by_namesake']:,}")
     # Popularity is a percentile of listeners within the record's own language: ListenBrainz's
     # listeners are mostly English-speaking, and a percentile over all of them would rank every
     # Turkish or Japanese song below the English ones it is as loved as. The global one is kept beside it.

@@ -200,3 +200,23 @@ def test_a_language_floor_keeps_each_language_s_most_listened(sources, tmp_path)
     assert b.language_floor(pop, sources.facts, floor=1, at_least=2) >= {"mujer", "simarik", "bohemian"}
     cat = b.build(sources, tmp_path / "high", min_listeners=10**6, log=lambda s: None, floor=1)
     assert cat["language_floor_added"] == 3  # the English, Spanish and Turkish leaders; no threshold kept any
+
+
+def test_a_record_takes_the_year_of_an_earlier_namesake_that_is_the_same_song():
+    rows = [  # primary artist, title, year, length, version
+        ("Pink Floyd", "Breathe (in the Air)", 2023, 165_000, "original"),  # a remaster, 3.7 s shorter
+        ("Pink Floyd", "Breathe", 1973, 168_720, "original"),
+        ("Pink Floyd", "Breathe", 1988, 300_000, "live"),  # another version: its own year
+        ("Smashing Pumpkins", "Today", 2023, 0, "original"),  # no length: the whole title agrees
+        ("The Smashing Pumpkins", "Today", 1993, 194_000, "original"),
+        ("Smashing Pumpkins", "Today (remastered)", 2011, 0, "original"),  # no length, another title
+        ("Band", "Intro", 2015, 60_000, "original"),  # too common a title to say
+        ("Band", "Intro", 2010, 61_000, "original"),
+        ("Singer", "Song", 0, 200_000, "original"),  # no year: the namesake's
+        ("Singer", "Song", 1999, 201_000, "original"),
+        ("Other", "Other Song", 2020, 200_000, "original"),  # ten seconds longer: another take
+        ("Other", "Other Song", 2010, 210_000, "original"),
+    ]
+    catalog = pd.DataFrame(rows, columns=["primary_artist", "name", "year", "duration_ms", "version"])
+    catalog["year"] = catalog["year"].astype("int32")
+    assert b.namesake_years(catalog).tolist() == [1973, 1973, 1988, 1993, 1993, 2011, 2015, 2010, 1999, 1999, 2020, 2010]
