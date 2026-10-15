@@ -89,7 +89,9 @@ def fetch(recordings: list[str], out: Path, http: httpx.Client, size: int = BATC
 
 
 def finish(out: Path) -> dict:
-    df = pd.read_csv(out / "similar_recordings.csv", dtype={"reference_mbid": str, "recording_mbid": str})
+    df = pd.read_csv(  # a run stopped mid-write may leave half a line at the end
+        out / "similar_recordings.csv", dtype={"reference_mbid": str, "recording_mbid": str}, on_bad_lines="skip"
+    ).dropna()
     df = df.drop_duplicates(["reference_mbid", "recording_mbid"], keep="last")
     df.to_parquet(out / "similar_recordings.parquet", index=False, compression="zstd")
     asked = len(set((out / "similar_recordings.asked").read_text().split()))

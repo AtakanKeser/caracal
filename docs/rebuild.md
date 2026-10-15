@@ -14,6 +14,7 @@ scripts run in, what each needs and what each leaves behind. Everything they wri
 | 4 | `fetch_wikidata.py` | network: the Wikidata Query Service | `data/raw/wikidata/artists.parquet`, `genres.parquet` | ~75 min, cached |
 | 5 | `build_mb_catalog.py` | 1–4 | `data/mb/catalog.parquet`, `catalog_meta.json`, `search.sqlite`, `id_remap.parquet` | 14 min, 5.6 GB at peak |
 | 6 | `fetch_neighbours.py` | 5; network: ListenBrainz labs | `data/raw/listenbrainz/artist_neighbours.parquet`: co-listened artists | ~10 min, resumable |
+| 6b | `fetch_similar_recordings.py` | 5; network: ListenBrainz labs | `data/raw/listenbrainz/similar_recordings.parquet` and `data/mb/recording_neighbours.parquet`: songs played in the same sessions, for records with 1,000 listeners or more | hours, resumable |
 | 7 | `migrate_history.py` | 5, the live database (read only) | `data/mb/caracal.sqlite3`: a copy with the history on the new ids | seconds |
 | 8 | `plan_cards.py` | 5 | `data/mb/card_order.parquet` and the cost of each budget; asks no model | seconds |
 
@@ -65,7 +66,9 @@ In the order they depend on each other:
    64-dimensional projection of the card vectors. CLAP stays quarantined. Done on 2026-10-15: the
    co-listening term (`W_COLISTEN`, 0.5, reading `data/mb/artist_neighbours.parquet`), and a queue
    takes one record of a song by the catalog's song keys, where the near-duplicate rule compares
-   audio vectors the new catalog does not have. Still open: taste from the card vectors.
+   audio vectors the new catalog does not have. The song-level term (`W_SONGSIM`, reading
+   `data/mb/recording_neighbours.parquet`) followed the same day. Still open: taste from the card
+   vectors.
 4. **Playback links.** `video_links` and `preview_links` are keyed by the old ids.
    `migrate_history.py` copies the ones that may still be served to the new ids (YouTube videos the
    Data API found, iTunes previews); the rest resolve again on demand, under the new titles.
