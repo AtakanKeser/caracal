@@ -33,6 +33,13 @@ def versioned(tmp_path, monkeypatch):
         _like(rows, "Radiohead", id="r-remix", name="You and Whose Army (Fnord remix)", version="remix", popularity=90),
         _like(rows, "Radiohead", id="r-live", name="You and Whose Army?", version="live", popularity=95),
         _like(rows, "Sezen Aksu", id="s-1", name="Mecnun Leylaya Hasret", popularity=10),
+        _like(rows, "Nirvana", id="n-orig", name="Show Me How to Live", popularity=30),
+        _like(rows, "Nirvana", id="n-live", name="Show Me How to Live (live in Cuba)", version="live", popularity=80),
+        _like(rows, "Tarkan", id="k-1", name="Geceler", popularity=20),
+        _like(rows, "Tarkan", id="k-2", name="Haram Geceler", popularity=90),
+        _like(rows, "Tarkan", id="k-3", name="Geceler (Akustik)", version="acoustic", popularity=95),
+        _like(rows, "Adele", id="a-feat", name="Peaches (feat. Daniel Caesar & Giveon)", popularity=100),
+        _like(rows, "Adele", id="a-solo", name="Peaches", popularity=36),
     ]
     return catalog_mod.Catalog(write_catalog(tmp_path / "versioned", rows))
 
@@ -55,3 +62,15 @@ def test_an_apostrophe_matches_a_title_written_without_it(versioned):
     hits = versioned.search("sezen aksu mecnun leyla'ya hasret")
     assert hits and hits[0].id == "s-1"
     assert versioned.search("mecnun leyla’ya")[0].id == "s-1"
+
+
+def test_a_title_ending_in_a_version_word_is_still_the_title(versioned):
+    assert versioned.search("nirvana show me how to live")[0].id == "n-orig"
+
+
+def test_a_title_the_query_says_whole_comes_before_one_that_says_more(versioned):
+    assert versioned.search("tarkan geceler")[0].id == "k-1"
+    # what a title carries in brackets does not count against it: the song most play comes first
+    assert versioned.search("adele peaches")[0].id == "a-feat"
+    # the artist alone names no title: the most popular original comes first, not the shortest title
+    assert versioned.search("tarkan")[0].id == "k-2"

@@ -154,6 +154,13 @@ def _score_text(text: str) -> str:
     return " ".join(w for w in re.split(r"\W+", _APOSTROPHES.sub("", fold(text))) if w)
 
 
+def _words(text: str) -> set[str]:
+    return set(_score_text(text).split())
+
+
+_TITLE_EXTRAS = re.compile(r"\s*[(\[][^)\]]*[)\]]|\s+[-–]\s+.*$")  # "(live in Cuba)", "- Remastered"
+
+
 @dataclass(slots=True)
 class Track:
     id: str
@@ -510,9 +517,9 @@ class Catalog:
             return []
         tokens = [t for t in re.split(r"[^\w']+", q) if t]
         meaningful = [t for t in tokens if t not in SEARCH_STOPWORDS] or tokens
-        wanted = "original"
+        asked = ""  # the last word, where it may ask for a version rather than name the song
         if self.version is not None and len(meaningful) > 1 and meaningful[-1] in SEARCH_VERSION_WORDS:
-            wanted = SEARCH_VERSION_WORDS[meaningful.pop()]
+            asked = meaningful.pop()
         q_clean = _score_text(" ".join(meaningful))
         expr = " AND ".join(_fts_term(t) for t in meaningful)  # FTS5 wants AND spelled out before a "("
         cand = self._fts_rows(expr, max(300, limit * 30))
@@ -523,11 +530,31 @@ class Catalog:
             cand = np.asarray([self._fuzzy_idx[h[2]] for h in hits], dtype="int64")
             if len(cand) == 0:
                 return []
-        # rank: how completely the query is covered, then the version asked for (the original unless
-        # the query ends in "live", "remix"...), then popularity, then curated metadata
+        # rank: how completely the query is covered; the version asked for (the original unless the
+        # query ends in "live", "remix"...); a title the query says every word of ("Geceler" before
+        # "Haram Geceler"), the closest whole first, where what a title carries in brackets or after a
+        # dash does not count ("Peaches (feat. Daniel Caesar & Giveon)" is "Peaches", and a version
+        # has its own column); then popularity, then curated metadata
         scores = np.asarray([fuzz.token_set_ratio(q_clean, self._search_text(int(i))) for i in cand], dtype="float32")
+        stems = [_TITLE_EXTRAS.sub("", str(self.df["name"].iat[int(i)])) or str(self.df["name"].iat[int(i)]) for i in cand]
+        wanted = "original"
+        # a last word that belongs to a title found is the title's ("Show Me How to Live")
+        best = np.flatnonzero(scores == scores.max())
+        if asked and not any(asked in _words(stems[k]) for k in best):
+            wanted = SEARCH_VERSION_WORDS[asked]
         fits = (self.version[cand] == wanted) if self.version is not None else np.ones(len(cand), dtype=bool)
-        order = np.lexsort((-self.known[cand].astype("int8"), -self.popularity[cand], -fits.astype("int8"), -scores))
+        said = _words(q)
+        covered = np.asarray([_words(stem) <= said for stem in stems], dtype=bool)
+        artists = [str(self.df["primary_artist"].iat[int(i)]) for i in cand]
+        plain = [
+            " ".join(w for w in _score_text(f"{t} {a}").split() if w not in SEARCH_STOPWORDS)
+            for t, a in zip(stems, artists, strict=True)
+        ]
+        closeness = np.asarray(
+            [fuzz.token_sort_ratio(q_clean, p) if c else 0.0 for p, c in zip(plain, covered, strict=True)], dtype="float32"
+        )
+        keys = (closeness, covered.astype("int8"), fits.astype("int8"), scores)
+        order = np.lexsort((-self.known[cand].astype("int8"), -self.popularity[cand], *(-k for k in keys)))
         return self.tracks_at(cand[order][:limit])
 
     def artist_mask(self, artist: str) -> np.ndarray:
