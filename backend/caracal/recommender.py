@@ -83,6 +83,10 @@ W_ARTIST, W_FATIGUE, W_COLD_OBSCURE = 0.45, 0.2, 0.5
 # Co-listening: songs by the artists ListenBrainz's listeners play beside the artists this listener
 # likes (and, for a request that names songs, beside theirs). The rebuilt catalog has no audio to be
 # similar to; this is what takes the place of W_SIM there. Off where the catalog has no edges.
+# Replaying the play log on the rebuilt catalog (eval_next_item.py, 1,087 first-time songs, 33
+# listeners, 2026-10-15): recall@10 in the pool 0.203 at 0, 0.219 at 0.25, 0.236 at 0.5, 0.260 at 1;
+# recall@100 of the whole catalog 0.0046, 0.0101, 0.0101, 0.0074; MRR 0.00072, 0.00071, 0.00043,
+# 0.00033. Above 0.5 the neighbours crowd the very top. The intervals overlap: the log is thin.
 W_COLISTEN = 0.5
 W_TEXT = 0.8  # how much a card matching the listener's words is worth next to audio similarity
 W_SOFT = 0.5  # a preference the listener did not ask for in so many words: a lean, not a rule

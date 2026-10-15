@@ -62,11 +62,10 @@ In the order they depend on each other:
 3. **The scorer's terms** (the 2026-09-12 note): `popularity` is already the within-language
    percentile of ListenBrainz listeners, masked by `pop_known`; a co-listening term reads
    `artist_neighbours.parquet` (`fetch_neighbours.py`); taste moves from audio features to a
-   64-dimensional projection of the card vectors. CLAP stays quarantined. The queue's
-   near-duplicate rule (`build_queue`, `NEAR_DUPLICATE`) compares audio vectors too, so without
-   them it never fires: two versions of a song, or a song and its reissue under another credit
-   ("Smashing Pumpkins" and "The Smashing Pumpkins"), could share a queue. It needs a key from the
-   names, as `namesake_years` in the build forms one.
+   64-dimensional projection of the card vectors. CLAP stays quarantined. Done on 2026-10-15: the
+   co-listening term (`W_COLISTEN`, 0.5, reading `data/mb/artist_neighbours.parquet`), and a queue
+   takes one record of a song by the catalog's song keys, where the near-duplicate rule compares
+   audio vectors the new catalog does not have. Still open: taste from the card vectors.
 4. **Playback links.** `video_links` and `preview_links` are keyed by the old ids.
    `migrate_history.py` copies the ones that may still be served to the new ids (YouTube videos the
    Data API found, iTunes previews); the rest resolve again on demand, under the new titles.

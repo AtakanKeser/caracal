@@ -1553,3 +1553,39 @@ in under three hours: 99,742 cards for 5.68 million tokens in and 5.34 million o
 34 %, Portuguese 31 %, Russian 30 %, Japanese and German 28 %, Polish 14 %, records with no language
 26 %. The square-root order reaches far down the smaller languages' lists, where the model knows
 little; the honest "low" keeps those out of the text index rather than filling it with guesses.
+
+## Co-listening in the scorer, and the scope at 100 / 25, 2026-10-15
+
+The owner chose the lower threshold beside English: records in any language but English, or in
+none, now need 25 ListenBrainz listeners (English still 100). The build keeps 3,555,222 records
+(3,251,636 above their threshold, 303,366 by the floor), 19.5 minutes and 4.1 GB at its peak.
+English falls from 68.7 % of the records to 57.8 %; Spanish rises from 2.0 % to 3.6 %, Japanese from
+2.2 % to 4.0 %; 35.4 % carry a region tag (28.2 %). A language is known for 92.6 % (97.0 %), since
+the lower threshold also takes in records whose releases name none. 17,195 records take an earlier
+namesake's year.
+
+The rebuilt catalog has no audio, so beside what a listener liked the scorer had only genre,
+language, era and popularity. Two things now stand in. Each record carries a song key, its first
+artist (a leading "the" aside) and its title without brackets or a dash suffix, and a queue takes one
+record of a song: the near-duplicate rule compared audio vectors, and the one-per-artist rule sees
+"Smashing Pumpkins" and "The Smashing Pumpkins" as two artists. And a co-listening term
+(`W_COLISTEN`) lifts the artists ListenBrainz's listeners play beside the ones a listener likes, each
+by its edge over that artist's best, and a request that names songs lifts the neighbours of their
+artists as `W_SEED_SIM` lifts what sounds like them. The edges between the catalog's artists are
+written beside it: 2,131,564 among 308,672 artists, after 43,723 artists the new scope added were
+asked.
+
+Replaying the play log through the scorer on the rebuilt catalog (`eval_next_item.py`, with the
+history migrated to the new ids; 1,087 first-time songs from 33 listeners):
+
+| W_COLISTEN | recall@10 in pool | recall@100 of the catalog | MRR | median rank | Turkish answers, recall@10 |
+|---:|---:|---:|---:|---:|---:|
+| 0 | 0.203 | 0.0046 | 0.00072 | 378,339 | 0.255 |
+| 0.25 | 0.219 | 0.0101 | 0.00071 | 339,704 | 0.298 |
+| 0.5 | 0.236 | 0.0101 | 0.00043 | 320,692 | 0.346 |
+| 1 | 0.260 | 0.0074 | 0.00033 | 274,208 | 0.394 |
+
+Every weight helps on the sampled pool, and the whole catalog's top hundred is best at 0.25 and 0.5;
+above 0.5 the neighbours crowd the very top. 0.5 is kept. None of these differences is separated
+from zero: the log is 33 listeners, and 78.2 % of the first-time songs had been queued by the old
+recommender, whose scorer is not this one.
