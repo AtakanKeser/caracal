@@ -197,6 +197,25 @@ def _neighbour_table(
     return offsets, edges["dst"].to_numpy(dtype="int32"), edges["w"].to_numpy(dtype="float32")
 
 
+def _song_table(ids: np.ndarray, path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Song-level co-listening edges between rows, as offsets into neighbour rows and weights: each
+    edge's score over the best score among that record's neighbours."""
+    edges = pd.read_parquet(path, columns=["id", "neighbour_id", "score"])
+    index = pd.Index(ids)
+    df = pd.DataFrame(
+        {
+            "src": index.get_indexer(edges["id"]),
+            "dst": index.get_indexer(edges["neighbour_id"]),
+            "w": edges["score"].to_numpy(dtype="float32"),
+        }
+    )
+    df = df[(df["src"] >= 0) & (df["dst"] >= 0) & (df["src"] != df["dst"])]
+    df["w"] = df["w"] / df.groupby("src")["w"].transform("max").clip(lower=1e-9)
+    df = df.sort_values("src", kind="stable")
+    offsets = np.searchsorted(df["src"].to_numpy(), np.arange(len(ids) + 1))
+    return offsets, df["dst"].to_numpy(dtype="int32"), df["w"].to_numpy(dtype="float32")
+
+
 @dataclass(slots=True)
 class Track:
     id: str
@@ -388,6 +407,12 @@ class Catalog:
         edges_path = data_dir / "artist_neighbours.parquet"
         if edges_path.exists() and "artist_mbids" in self.df.columns and n:
             self.neighbours = _neighbour_table(self.df["artist_mbids"], self.artist_codes, self.n_artist_codes, edges_path)
+        # and between its songs (scripts/fetch_similar_recordings.py): for each row, the rows its
+        # listeners play in the same sessions, and how strongly
+        self.song_neighbours: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
+        songs_path = data_dir / "recording_neighbours.parquet"
+        if songs_path.exists() and n:
+            self.song_neighbours = _song_table(self.ids, songs_path)
 
         # per-feature raw columns for rule filters
         self._cols: dict[str, np.ndarray] = {f: self.df[f].to_numpy(dtype="float32") for f in self.feature_names}
@@ -672,6 +697,23 @@ class Catalog:
         if top <= 0:
             return None
         return (table / top)[self.artist_codes]
+
+    def similar_songs(self, weights: dict[int, float]) -> np.ndarray | None:
+        """Per track, how strongly ListenBrainz's listeners play it beside these tracks (row -> weight;
+        only positive weights count), scaled so the strongest is 1. None without song-level
+        co-listening or without a neighbour to lift."""
+        if self.song_neighbours is None:
+            return None
+        offsets, dst, w = self.song_neighbours
+        out = np.zeros(self.size, dtype="float32")
+        for row, weight in weights.items():
+            if weight > 0 and 0 <= row < self.size:
+                lo, hi = offsets[row], offsets[row + 1]
+                np.add.at(out, dst[lo:hi], weight * w[lo:hi])
+        top = float(out.max()) if len(out) else 0.0
+        if top <= 0:
+            return None
+        return out / top
 
     def artist_mask(self, artist: str) -> np.ndarray:
         a = artist.strip().lower()

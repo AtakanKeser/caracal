@@ -94,3 +94,43 @@ def test_a_queue_fills_when_one_artist_holds_the_top_and_nothing_has_audio(tmp_p
     tp = TasteProfile(artist_affinity={_code(cat, "Queen"): 1.0})
     q = build_queue(cat, tp, size=8, seed=0)
     assert len(q.items) == 8 and len({r.track.primary_artist for r in q.items}) == 8
+
+
+SONG_EDGES = [  # record, neighbour, ListenBrainz's score: Queen's anthem is played with Tarkan's
+    ("t000", "t130", 20),
+    ("t000", "t100", 10),
+]
+
+
+def _songs_dir(tmp_path, artists: bool = True):
+    d = _linked_dir(tmp_path, audio=False)
+    pd.DataFrame(SONG_EDGES, columns=["id", "neighbour_id", "score"]).to_parquet(d / "recording_neighbours.parquet")
+    if not artists:  # only the songs' edges: what they lift, no artist edge lifts too
+        (d / "artist_neighbours.parquet").unlink()
+    return d
+
+
+def test_a_song_s_session_neighbours_are_lifted_by_how_close_they_are(tmp_path):
+    cat = catalog_mod.Catalog(_songs_dir(tmp_path))
+    near = cat.similar_songs({cat.id_to_idx["t000"]: 1.0})
+    assert near[cat.id_to_idx["t130"]] == 1.0 and near[cat.id_to_idx["t100"]] == 0.5
+    assert near[cat.id_to_idx["t001"]] == 0.0  # Queen's other songs: the artist term's business
+    assert cat.similar_songs({cat.id_to_idx["t130"]: 1.0}) is None  # a song with no edges of its own
+
+
+def test_a_listener_who_liked_a_song_hears_what_is_played_with_it_and_is_not_cold(tmp_path):
+    cat = catalog_mod.Catalog(_songs_dir(tmp_path))
+    tp = TasteProfile(song_weights={cat.id_to_idx["t000"]: 1.0})
+    assert not tp.is_cold  # no audio, so no taste vector, but a liked song is a listener known
+    first = [r.track.id for r in build_queue(cat, tp, size=3, seed=0).items]
+    assert "t130" in first[:2]
+
+
+def test_a_request_naming_a_song_lifts_what_is_played_with_it_and_keeps_it_first(tmp_path):
+    cat = catalog_mod.Catalog(_songs_dir(tmp_path, artists=False))
+    q = build_queue(cat, TasteProfile(), size=4, seed=0, seed_rows=np.array([cat.id_to_idx["t000"]]))
+    assert [r.track.id for r in q.items][:2] == ["t000", "t130"]
+    # with the artist edges as well, the named song still comes first
+    both = catalog_mod.Catalog(_songs_dir(tmp_path / "both"))
+    q = build_queue(both, TasteProfile(), size=4, seed=0, seed_rows=np.array([both.id_to_idx["t000"]]))
+    assert [r.track.id for r in q.items][0] == "t000"

@@ -126,6 +126,9 @@ def command(
         near = catalog.colisten({int(catalog.artist_codes[i]): 1.0})
         if near is not None:
             score = score + near
+        played_with = catalog.similar_songs({i: 1.0})  # the songs played in the same sessions, first
+        if played_with is not None:
+            score = score + 2.0 * played_with
         follows = f"sounds like “{first.name}”" if catalog.X.shape[1] else f"often played with “{first.name}”"
         score[i] = -np.inf
         order = np.argsort(-score)[: size * 10]

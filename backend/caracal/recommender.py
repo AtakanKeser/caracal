@@ -88,6 +88,9 @@ W_ARTIST, W_FATIGUE, W_COLD_OBSCURE = 0.45, 0.2, 0.5
 # recall@100 of the whole catalog 0.0046, 0.0101, 0.0101, 0.0074; MRR 0.00072, 0.00071, 0.00043,
 # 0.00033. Above 0.5 the neighbours crowd the very top. The intervals overlap: the log is thin.
 W_COLISTEN = 0.5
+# The same at the level of songs (scripts/fetch_similar_recordings.py): the songs ListenBrainz's
+# listeners play in the same sessions as the ones this listener liked or finished.
+W_SONGSIM = 1.0
 W_TEXT = 0.8  # how much a card matching the listener's words is worth next to audio similarity
 W_SOFT = 0.5  # a preference the listener did not ask for in so many words: a lean, not a rule
 W_PICK = 1.6  # a song the model read the shortlist and chose; the first pick is worth the most
@@ -155,10 +158,14 @@ class TasteProfile:
     # artist code -> affinity in [-1, 1]
     artist_affinity: dict[int, float] = field(default_factory=dict)
     recent_artists: Counter[int] = field(default_factory=Counter)
+    # catalog row -> weight of the songs this listener liked, finished or picked at onboarding, for
+    # the song-level co-listening term
+    song_weights: dict[int, float] = field(default_factory=dict)
 
     @property
     def is_cold(self) -> bool:
-        return self.positive is None
+        # a catalog without audio gives no taste vector to anyone; the songs liked still tell
+        return self.positive is None and not self.song_weights
 
 
 @dataclass
@@ -257,6 +264,8 @@ def build_profile(catalog: Catalog, session: Session, profile: Profile, recent_w
             disliked_order.append(tid)
     tp.signal_count = n
     tp.artist_affinity = {c: float(np.tanh(s / 2.0)) for c, s in artist_sum.items()}
+    for i, w in zip(pos_idx, pos_w, strict=True):
+        tp.song_weights[i] = tp.song_weights.get(i, 0.0) + w
 
     # onboarding seeds: chosen tracks and moods
     seed_vectors: list[np.ndarray] = []
@@ -266,6 +275,7 @@ def build_profile(catalog: Catalog, session: Session, profile: Profile, recent_w
         if i is not None:
             seed_vectors.append(catalog.X[i])
             seed_idx.append(i)
+            tp.song_weights.setdefault(i, 1.0)
             region = catalog.region[i]
             if region:
                 region_votes[region] = region_votes.get(region, 0.0) + 1.0
@@ -456,6 +466,10 @@ def score_all(catalog: Catalog, tp: TasteProfile, rng: np.random.Generator, text
         near = catalog.colisten(tp.artist_affinity)
         if near is not None:
             score += W_COLISTEN * near
+    if tp.song_weights:
+        played_with = catalog.similar_songs(tp.song_weights)
+        if played_with is not None:
+            score += W_SONGSIM * played_with
     if tp.recent_artists:
         fatigue = {c: float(min(3, k)) for c, k in tp.recent_artists.items()}
         score -= W_FATIGUE * _by_artist(catalog, fatigue)
@@ -588,10 +602,19 @@ def build_queue(
         vector = catalog.vector_from_tracks(seed_rows)
         if vector is not None:
             score += W_SEED_SIM * (catalog.X @ vector)
-        # and songs by the artists listened to beside theirs, where there is no audio to compare
-        near = catalog.colisten({int(catalog.artist_codes[i]): 1.0 for i in seed_rows})
-        if near is not None:
-            score += W_SEED_SIM * near
+        # and what is played beside them, where there is no audio to compare: the songs played in the
+        # same sessions or the artists played beside theirs, whichever says more (both say the same
+        # thing, and together they would lift a neighbour above the song the request named)
+        lifts = [
+            x
+            for x in (
+                catalog.colisten({int(catalog.artist_codes[i]): 1.0 for i in seed_rows}),
+                catalog.similar_songs({int(i): 1.0 for i in seed_rows}),
+            )
+            if x is not None
+        ]
+        if lifts:
+            score += W_SEED_SIM * np.maximum.reduce(lifts)
         score[seed_rows] += W_SEED_HIT
     score[~mask] = -np.inf
     k = min(pool_size, size * 12)
