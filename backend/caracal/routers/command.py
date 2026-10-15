@@ -80,6 +80,12 @@ def command(
     mark_inferred(interpreter, body.message, filters)
     filters += [f.model_dump() | {"soft": True} for f in intent.soft]
     filters += [f.model_dump() | {"exclude": True} for f in intent.exclude]
+    # a rule this catalog cannot check at all is kept, matches everything, and is said (relax_note):
+    # the rebuilt catalog knows no song's explicit flag
+    for f in filters:
+        feature = str(f.get("feature", ""))
+        if not catalog.can_filter(feature) and feature not in intent.unsupported:
+            intent.unsupported.append(feature)
     out = IntentOut(
         kind=intent.kind,
         action=intent.action,
@@ -116,6 +122,11 @@ def command(
         bonus = follow_up_bonus(catalog, i)
         if bonus is not None:
             score = score + bonus
+        # without audio (the rebuilt catalog), the artists its listeners play beside this one's
+        near = catalog.colisten({int(catalog.artist_codes[i]): 1.0})
+        if near is not None:
+            score = score + near
+        follows = f"sounds like “{first.name}”" if catalog.X.shape[1] else f"often played with “{first.name}”"
         score[i] = -np.inf
         order = np.argsort(-score)[: size * 10]
         items = [QueueItemOut(track=TrackOut(**first.to_dict()), reason="you asked for it")]
@@ -125,7 +136,7 @@ def command(
             if code in seen:
                 continue
             seen.add(code)
-            items.append(QueueItemOut(track=TrackOut(**catalog.track_at(int(j)).to_dict()), reason=f"sounds like “{first.name}”"))
+            items.append(QueueItemOut(track=TrackOut(**catalog.track_at(int(j)).to_dict()), reason=follows))
             if len(items) >= size:
                 break
         label = f"{first.name} · {first.primary_artist}"

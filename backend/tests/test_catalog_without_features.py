@@ -34,3 +34,16 @@ def test_a_feature_rule_matches_nothing_and_the_others_still_apply(featureless, 
     assert not featureless.filter_mask([{"feature": "energy", "op": ">=", "value": 0.7}]).any()
     year = [{"feature": "year", "op": ">=", "value": 2000}]
     assert (featureless.filter_mask(year) == catalog.filter_mask(year)).all()
+
+
+def test_a_clean_only_rule_cannot_empty_a_catalog_that_knows_no_explicit_flag(catalog_dir, tmp_path):
+    import pandas as pd
+
+    d = tmp_path / "unknown-explicit"
+    shutil.copytree(catalog_dir, d)
+    df = pd.read_parquet(d / "catalog.parquet")
+    df["explicit"], df["explicit_known"] = False, False
+    df.to_parquet(d / "catalog.parquet", index=False)
+    cat = catalog_mod.Catalog(d)
+    assert not cat.can_filter("explicit")
+    assert cat.filter_mask([{"feature": "explicit", "op": "=", "value": False}]).all()

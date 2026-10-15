@@ -88,3 +88,24 @@ def test_a_title_spelled_otherwise_is_found_among_its_artist_s(versioned):
     assert versioned.search("bu sarkilarda olmasa tarkan")[0].id == "k-4"
     # one shared word is not a title spelled otherwise
     assert versioned.search("madonna make me wanna holler") == []
+
+
+def test_a_version_is_named_on_screen_unless_the_title_says_it(versioned):
+    assert versioned.track_at(versioned.id_to_idx["r-live"]).name == "You and Whose Army? (live)"
+    assert versioned.track_at(versioned.id_to_idx["n-live"]).name == "Show Me How to Live (live in Cuba)"
+    assert versioned.track_at(versioned.id_to_idx["r-orig"]).name == "You and Whose Army?"
+
+
+def test_search_ranks_by_listeners_anywhere_and_reads_canli_versiyonu(tmp_path, monkeypatch):
+    monkeypatch.setattr(catalog_mod, "FUZZY_CORE", 0)
+    rows = [r | {"version": "original", "popularity_global": 10} for r in _rows()]
+    rows += [
+        # top of its own language, little listened anywhere: a cover nobody named
+        _like(rows, "Tarkan", id="cover", name="Bohemian Rhapsody", version="live", popularity=100, popularity_global=40),
+        _like(rows, "Queen", id="queen-live", name="Bohemian Rhapsody", version="live", popularity=70, popularity_global=95),
+        _like(rows, "Queen", id="queen", name="Bohemian Rhapsody", version="original", popularity=99, popularity_global=99),
+    ]
+    cat = catalog_mod.Catalog(write_catalog(tmp_path / "global", rows))
+    assert cat.search("bohemian rhapsody live")[0].id == "queen-live"
+    assert cat.search("bohemian rhapsody canlı versiyonu")[0].id == "queen-live"
+    assert cat.search("bohemian rhapsody")[0].id == "queen"

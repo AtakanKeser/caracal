@@ -117,6 +117,22 @@ _FOLD_TABLE = str.maketrans({"ı": "i", "ø": "o", "ł": "l", "đ": "d", "ß": "
 _APOSTROPHES = re.compile(r"['’ʼ‘`´]")
 # A query's last word that asks for a version of a song rather than naming it ("... live"), in a
 # catalog that keeps versions apart (scripts/build_mb_catalog.py); MusicBrainz titles do not carry it.
+# words that say "a version of it" after the word that says which ("canlı versiyonu", "live version")
+SEARCH_VERSION_NOUNS = {"version", "versiyon", "versiyonu", "versiyonunu", "surum", "surumu", "kaydi", "performansi"}
+# how a record that is not the original version is named on screen: the rebuilt catalog's titles are
+# MusicBrainz's, which name the version in a separate field, not in the title
+VERSION_LABELS = {
+    "live": "live",
+    "demo": "demo",
+    "remix": "remix",
+    "edit": "edit",
+    "acoustic": "acoustic",
+    "instrumental": "instrumental",
+    "karaoke": "karaoke",
+    "re-recording": "re-recording",
+    "partial": "excerpt",
+    "dj-mix": "DJ mix",
+}
 SEARCH_VERSION_WORDS = {
     "live": "live",
     "canli": "live",
@@ -330,6 +346,12 @@ class Catalog:
         self.version: np.ndarray | None = (
             self.df["version"].fillna("").replace("", "original").to_numpy(dtype=object) if "version" in self.df.columns else None
         )
+        # Search ranks equally good matches by how many listen to them anywhere: the rebuilt catalog's
+        # popularity is a percentile within the record's language, which puts a Chinese cover of
+        # "Bohemian Rhapsody" level with Queen's for a query that names no language
+        self.search_popularity: np.ndarray = (
+            self.df["popularity_global"].to_numpy(dtype="float32") if "popularity_global" in self.df.columns else self.popularity
+        )
         # one code per song across its versions and namesakes (scripts/build_mb_catalog.py song_keys):
         # the queue keeps one of each, where the old catalog's audio vectors told them apart
         self.song: np.ndarray | None = None
@@ -458,7 +480,7 @@ class Catalog:
         r = self.df.iloc[i]
         return Track(
             id=str(r["id"]),
-            name=str(r["name"]),
+            name=self.shown_name(i),
             artists=_as_list(r["artists"]),
             primary_artist=str(r["primary_artist"]),
             year=int(r["year"]),
@@ -473,6 +495,22 @@ class Catalog:
             key=int(r["key"]) if "key" in r else None,
             mode=int(r["mode"]) if "mode" in r else None,
         )
+
+    def shown_name(self, i: int) -> str:
+        """The title as a listener sees it: with the version where the record is not the original
+        and its title does not already say so ("Bohemian Rhapsody (live)")."""
+        name = str(self.df["name"].iat[i])
+        label = VERSION_LABELS.get(str(self.version[i])) if self.version is not None else None
+        if label and fold(label) not in fold(name):
+            return f"{name} ({label})"
+        return name
+
+    def can_filter(self, feature: str) -> bool:
+        """Whether a rule on `feature` can be checked here at all: the rebuilt catalog knows no song's
+        explicit flag, and a clean-only rule there would empty every queue."""
+        if feature == "explicit":
+            return bool(self.explicit_known.any())
+        return True
 
     def families_at(self, i: int) -> list[str]:
         """The families a listener is shown for track `i`, and the only ones a reason may name.
@@ -550,6 +588,9 @@ class Catalog:
         tokens = [t for t in re.split(r"[^\w']+", q) if t]
         meaningful = [t for t in tokens if t not in SEARCH_STOPWORDS] or tokens
         asked = ""  # the last word, where it may ask for a version rather than name the song
+        if self.version is not None and len(meaningful) > 2 and meaningful[-1] in SEARCH_VERSION_NOUNS:
+            if meaningful[-2] in SEARCH_VERSION_WORDS:  # "canlı versiyonu": the noun goes, the word decides
+                meaningful.pop()
         if self.version is not None and len(meaningful) > 1 and meaningful[-1] in SEARCH_VERSION_WORDS:
             asked = meaningful.pop()
         q_clean = _score_text(" ".join(meaningful))
@@ -592,7 +633,7 @@ class Catalog:
             [fuzz.token_sort_ratio(q_clean, p) if c else 0.0 for p, c in zip(plain, covered, strict=True)], dtype="float32"
         )
         keys = (closeness, covered.astype("int8"), fits.astype("int8"), scores)
-        order = np.lexsort((-self.known[cand].astype("int8"), -self.popularity[cand], *(-k for k in keys)))
+        order = np.lexsort((-self.known[cand].astype("int8"), -self.search_popularity[cand], *(-k for k in keys)))
         return self.tracks_at(cand[order][:limit])
 
     def _within_artist(self, words: list[str], limit: int) -> np.ndarray:
@@ -709,7 +750,8 @@ class Catalog:
             elif f == "language":
                 mask &= self.language_masks.get(fold(str(val)), self._nothing)
             elif f == "explicit":
-                mask &= (self.explicit == bool(val)) & self.explicit_known
+                if self.can_filter("explicit"):  # else the command says so (routers/command.py)
+                    mask &= (self.explicit == bool(val)) & self.explicit_known
             elif f in NUMERIC_FEATURES:
                 col = self._cols.get(f)
                 if col is None:  # a measurement this catalog does not have: unknown never satisfies a rule
