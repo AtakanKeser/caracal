@@ -1684,3 +1684,35 @@ weight in the old scorer: 2 measures no better at the top, and above 1 the songs
 listener's likes could outweigh what they ask for, which a replay of profiles without requests
 cannot measure. The old scorer's own replay stays far ahead (0.657, MRR 0.027), for the
 closed-loop reason above.
+
+## ListenBrainz's lists are misattributed, 2026-10-15
+
+The labs endpoints for similar artists and similar recordings take a list of references and answer
+for all of them in one response, each row naming the reference it belongs to. That naming is wrong
+for a list. A hundred popular artists asked together came back as 9,857 rows naming only 1,507
+distinct artist-neighbour pairs, 2,217 of the rows on one artist; asked one at a time, the same
+artists gave the same 9,857 rows as 9,857 pairs, a hundred each. Recordings likewise: a hundred of
+the most listened gave 9,753 rows in every case, but 2,436 distinct pairs in one list, 4,431 in lists
+of 25, 7,617 in lists of five. Everything fetched in lists of 500 that day is void, and so is what
+was measured on it: the co-listening coverage and purity in "The rebuilt catalog's sources" and "The
+first full build", the `W_COLISTEN` table in "Co-listening in the scorer" and everything in "Songs
+played in the same sessions" except the choice of algorithm. The data is kept aside in
+`batched-misattributed/`. Both fetchers now ask one reference a request, four at a time, about
+sixteen a second, and keep only rows that name the reference asked.
+
+Asked that way, the 63,829 records with 10,000 listeners have 51,125 answered (80.1 %), 1,868,640
+edges between the catalog's records, a median of 28 a record; 87.4 % of the edges join records
+sharing a family (47.4 % shuffled), close to what the lists had shown. Replayed with artist
+co-listening off, since its edges are being fetched again:
+
+| W_SONGSIM | recall@10 in pool | recall@100 of the catalog | MRR | median rank |
+|---:|---:|---:|---:|---:|
+| 0 | 0.198 | 0.0055 | 0.00160 | 382,390 |
+| 0.5 | 0.205 | 0.0083 | 0.00231 | 373,206 |
+| 1 | 0.209 | 0.0147 | 0.00256 | 364,814 |
+| 2 | 0.215 | 0.0138 | 0.00226 | 364,814 |
+
+1 is kept: the catalog's top hundred holds the next song 2.7 times as often as without the term,
+and MRR is 1.6 times as high. Turkish answers stay at 0.308 at every weight, without song-level
+edges; the lists' artist edges, wrong as they were, had carried them to 0.471, which is what the
+artist edges asked one at a time have to answer to.

@@ -90,11 +90,10 @@ W_ARTIST, W_FATIGUE, W_COLD_OBSCURE = 0.45, 0.2, 0.5
 W_COLISTEN = 0.5
 # The same at the level of songs (scripts/fetch_similar_recordings.py): the songs ListenBrainz's
 # listeners play in the same sessions as the ones this listener liked or finished. Replaying the
-# play log (eval_next_item.py, 1,087 first-time songs, edges for the 49,709 records with 10,000
-# listeners or more that have any): MRR 0.00033 at 0, 0.00153 at 0.5, 0.00188 at 1, 0.00187 at 2;
-# recall@100 of the catalog 0.0083, 0.0101, 0.0110, 0.0156. 1 is W_SIM's weight in the old scorer:
-# above it the songs played with a listener's likes could outweigh what they ask for (text_weight
-# 0.8), which no replay of a profile without a request can measure.
+# play log (eval_next_item.py, 1,087 first-time songs; edges asked one recording at a time for the
+# 63,829 records with 10,000 listeners, artist co-listening off): recall@100 of the catalog 0.0055
+# at 0, 0.0083 at 0.5, 0.0147 at 1, 0.0138 at 2; MRR 0.00160, 0.00231, 0.00256, 0.00226. Above 1
+# the songs played with a listener's likes could also outweigh what they ask for (text_weight 0.8).
 W_SONGSIM = 1.0
 W_TEXT = 0.8  # how much a card matching the listener's words is worth next to audio similarity
 W_SOFT = 0.5  # a preference the listener did not ask for in so many words: a lean, not a rule
