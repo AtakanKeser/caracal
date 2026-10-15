@@ -15,10 +15,19 @@ There are two ways to run it. Live, eight requests at a time, when the cards are
 through the Batch API, which costs half as much and answers within a day — the right choice for a
 run that covers the catalog, and the reason submitting and collecting are separate commands.
 
+For the catalog rebuilt from open sources (docs/rebuild.md), --data-dir data/mb reads its records
+and keeps its batches beside it. The history's songs still come first, carried over to the new ids
+by its id_remap.parquet, and the rest follow plan_cards.py's order rather than popularity, which is
+ranked within each language there. The cards go to the same database, under the new ids, so the
+history migration carries them over at the switch. A reasoning model (gpt-5-nano) can be asked to
+think less with --effort; its reasoning is billed as output.
+
 Usage:
   uv run --directory backend python scripts/enrich_cards.py --model gpt-5.4-nano --limit 500
   uv run --directory backend python scripts/enrich_cards.py --model gpt-5.4-nano --limit 260000 --batch
   uv run --directory backend python scripts/enrich_cards.py --collect
+  uv run --directory backend python scripts/enrich_cards.py --data-dir ../data/mb --model gpt-5-nano \
+      --effort minimal --limit 200000 --batch
 """
 
 from __future__ import annotations
@@ -50,6 +59,7 @@ BATCH = 16
 # an exhausted account or a revoked key answers instantly and forever; without this the run would
 # burn through every remaining batch printing the same error
 GIVE_UP_AFTER = 20
+REASONING: dict | None = None  # {"effort": ...} for a reasoning model, from --effort
 
 SYSTEM = """You write short knowledge cards for songs so a music app can match listener requests to them.
 
@@ -112,23 +122,29 @@ def unknown_to(session, df: pd.DataFrame, model: str, min_popularity: int) -> li
     return list(pool.sort_values("popularity", ascending=False)["id"])
 
 
-def priority_ids(session, df: pd.DataFrame) -> list[str]:
-    """Roadmap order: asked for or played, then liked, then new, then recommended, then the rest."""
+def priority_ids(session, df: pd.DataFrame, remap: dict[str, str] | None = None, order: list[str] | None = None) -> list[str]:
+    """Roadmap order: asked for or played, then liked, then new, then recommended, then the rest.
+
+    For the rebuilt catalog the history is still on the old ids, which `remap` carries over, and
+    `order` (plan_cards.py's) replaces both popularity sorts: popularity is ranked within a language
+    there, and no record has audio features."""
     known = set(df["id"])
     out: list[str] = []
     seen: set[str] = set()
 
     def add(ids) -> None:
         for tid in ids:
+            tid = remap.get(tid, tid) if remap else tid
             if tid in known and tid not in seen:
                 seen.add(tid)
                 out.append(tid)
 
     add(t for (t,) in session.execute(select(Play.track_id).order_by(Play.started_at.desc()).limit(5000)))
     add(t for (t,) in session.execute(select(Feedback.track_id).where(Feedback.kind == "like")))
-    add(df.loc[~df["has_features"]].sort_values("popularity", ascending=False)["id"])
+    if order is None:
+        add(df.loc[~df["has_features"]].sort_values("popularity", ascending=False)["id"])
     add(t for (t,) in session.execute(select(Recommendation.track_id).order_by(Recommendation.created_at.desc()).limit(20000)))
-    add(df.sort_values("popularity", ascending=False)["id"])
+    add(order if order is not None else df.sort_values("popularity", ascending=False)["id"])
     return out
 
 
@@ -158,6 +174,7 @@ def ask(client: OpenAI, model: str, rows: pd.DataFrame) -> tuple[list[Card], tup
         model=model,
         input=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": listing_for(rows)}],
         text_format=Cards,
+        **({"reasoning": REASONING} if REASONING else {}),
     )
     parsed = resp.output_parsed
     return (parsed.cards if parsed else []), (resp.usage.input_tokens, resp.usage.output_tokens)
@@ -173,6 +190,7 @@ def request_line(custom_id: str, model: str, rows: pd.DataFrame) -> dict:
             "model": model,
             "input": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": listing_for(rows)}],
             "text": {"format": text_format()},
+            **({"reasoning": REASONING} if REASONING else {}),
         },
     }
 
@@ -266,7 +284,8 @@ def submit(client: OpenAI | None, model: str, by_id: pd.DataFrame, todo: list[st
         )
         print(f"  batch {batch.id}: {len(chunk):,} requests, {len(songs):,} songs, status {batch.status}")
     if client is not None:
-        print("\nSent. Collect them with:  uv run --directory backend python scripts/enrich_cards.py --collect")
+        where = "" if BATCH_STATE.parent == DATA else f" --data-dir {BATCH_STATE.parent}"
+        print(f"\nSent. Collect them with:  uv run --directory backend python scripts/enrich_cards.py --collect{where}")
     return 0
 
 
@@ -285,6 +304,10 @@ def collect(client: OpenAI, session) -> int:
         models.add(entry["model"])
         size, kept = int(entry.get("batch_size", BATCH)), 0
         output = client.files.content(batch.output_file_id).text if batch.output_file_id else ""  # none when all failed
+        if output:  # kept, so the cards can be written again into another database (a later migration)
+            raw = BATCH_STATE.parent / "raw"
+            raw.mkdir(parents=True, exist_ok=True)
+            (raw / f"enrich_out_{entry['id']}.jsonl").write_text(output)
         for raw in output.splitlines():
             if not raw.strip():
                 continue
@@ -325,14 +348,23 @@ def main() -> int:
     ap.add_argument("--batch", action="store_true", help="send the work to the Batch API: half price, within a day")
     ap.add_argument("--collect", action="store_true", help="write the cards from batches that have finished")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument(
+        "--data-dir", type=Path, default=None, help="the catalog to card (default data/); data/mb for the rebuilt one"
+    )
+    ap.add_argument("--effort", choices=["minimal", "low", "medium", "high"], help="reasoning effort, for a reasoning model")
     args = ap.parse_args()
 
+    global BATCH_STATE, REASONING
+    data = args.data_dir or DATA
+    if args.data_dir:
+        BATCH_STATE = data / "enrich_batches.json"
+    REASONING = {"effort": args.effort} if args.effort else None
     settings = get_settings()
     model = args.model or settings.openai_model
     if args.collect:
         return collect(OpenAI(api_key=settings.openai_api_key, timeout=180), next(get_session()))
     df = pd.read_parquet(
-        DATA / "catalog.parquet",
+        data / "catalog.parquet",
         columns=["id", "name", "primary_artist", "year", "genres", "popularity", "pop_known", "has_features"],
     )
     df = df[df["pop_known"]].reset_index(drop=True)
@@ -355,7 +387,13 @@ def main() -> int:
         # that already have a card
         wanted += unknown_to(session, df, args.redo_low, args.min_popularity)
     else:
-        wanted += priority_ids(session, df)
+        remap = order = None
+        if (data / "id_remap.parquet").exists():
+            pairs = pd.read_parquet(data / "id_remap.parquet", columns=["track_id", "id"])
+            remap = dict(zip(pairs["track_id"], pairs["id"], strict=True))
+        if (data / "card_order.parquet").exists():
+            order = list(pd.read_parquet(data / "card_order.parquet", columns=["id"])["id"])
+        wanted += priority_ids(session, df, remap, order)
     todo, seen = [], set(done)
     for tid in wanted:
         if tid not in seen:
@@ -366,8 +404,10 @@ def main() -> int:
 
     by_id = df.set_index("id")
     print(f"model {model}, prompt v{PROMPT_VERSION}: {len(done):,} cards already written, {len(todo):,} to write")
+    if args.batch:
+        (data / "raw").mkdir(parents=True, exist_ok=True)
     if args.batch and args.dry_run and todo:
-        return submit(None, model, by_id, todo, DATA / "raw")
+        return submit(None, model, by_id, todo, data / "raw")
     if args.dry_run or not todo:
         for tid in todo[:5]:
             r = by_id.loc[tid]
@@ -376,7 +416,7 @@ def main() -> int:
 
     client = OpenAI(api_key=settings.openai_api_key, timeout=180, max_retries=3)
     if args.batch:
-        return submit(client, model, by_id, todo, DATA / "raw")
+        return submit(client, model, by_id, todo, data / "raw")
     t0, tok_in, tok_out, kept, asked, recovered = time.time(), 0, 0, 0, 0, 0
     batches = [by_id.loc[todo[i : i + BATCH]].reset_index() for i in range(0, len(todo), BATCH)]
 

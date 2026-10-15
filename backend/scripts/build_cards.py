@@ -9,7 +9,12 @@ listener asking for "düğün için şarkılar" can reach a song whose card says
 Rebuilding is cheap and resumable: vectors are written straight into a memory-mapped file and a
 sidecar records how far it got, so an interrupted run continues instead of starting over.
 
+For the catalog rebuilt from open sources, --data-dir reads its records and writes its index beside
+it, and --only-carded keeps to the records a model was asked about: all three million would take
+4.6 GB of vectors, and a card without the model's half is searched by name, which FTS does.
+
 Usage: uv run --group ml --directory backend python scripts/build_cards.py [--tier hot|all]
+       uv run --group ml --directory backend python scripts/build_cards.py --data-dir ../data/mb --only-carded
 """
 
 from __future__ import annotations
@@ -85,10 +90,14 @@ def enrichment(db: Path, model: str | None = None) -> dict[str, str]:
     rank = {"high": 2, "medium": 1, "low": 0}
     strength = {"gpt-5.4-mini": 2, "gpt-5.4-nano": 1}
     if "model" in rows.columns:
-        rows = rows.assign(
-            _c=rows["confidence"].map(lambda c: rank.get(str(c), 0)),
-            _m=rows["model"].map(lambda m: strength.get(str(m), 0)),
-        ).sort_values(["_c", "_m"]).drop(columns=["_c", "_m"])
+        rows = (
+            rows.assign(
+                _c=rows["confidence"].map(lambda c: rank.get(str(c), 0)),
+                _m=rows["model"].map(lambda m: strength.get(str(m), 0)),
+            )
+            .sort_values(["_c", "_m"])
+            .drop(columns=["_c", "_m"])
+        )
     out: dict[str, str] = {}
     for r in rows.itertuples():
         if r.confidence == "low":
@@ -109,6 +118,14 @@ def enrichment(db: Path, model: str | None = None) -> dict[str, str]:
     return out
 
 
+def carded_ids(db: Path) -> set[str]:
+    """Every song a model has written a card for, whatever it answered."""
+    if not db.exists():
+        return set()
+    with sqlite3.connect(f"file:{db}?mode=ro", uri=True) as con:
+        return {t for (t,) in con.execute("SELECT DISTINCT track_id FROM track_cards")}
+
+
 def encode(cards: list[str], out: np.ndarray, start: int, model, note) -> None:
     for i in range(start, len(cards), BATCH):
         chunk = [f"passage: {c}" for c in cards[i : i + BATCH]]
@@ -122,13 +139,18 @@ def main() -> int:
     ap.add_argument("--db", type=Path, default=DATA / "caracal.sqlite3")
     ap.add_argument("--card-model", default=None, help="use only this model's enrichment (default: any)")
     ap.add_argument("--restart", action="store_true", help="ignore an unfinished run and start over")
+    ap.add_argument("--data-dir", type=Path, default=None, help="the catalog to index (default data/)")
+    ap.add_argument("--only-carded", action="store_true", help="only the records a model has written a card for")
     args = ap.parse_args()
 
     t0 = time.time()
-    df = pd.read_parquet(DATA / "catalog.parquet", columns=COLUMNS)
+    data = args.data_dir or DATA
+    df = pd.read_parquet(data / "catalog.parquet", columns=COLUMNS)
     if args.tier == "hot":
         df = df[df["pop_known"]].copy()
-    print(f"{len(df):,} tracks ({args.tier} tier)")
+    if args.only_carded:
+        df = df[df["id"].isin(carded_ids(args.db))].copy()
+    print(f"{len(df):,} tracks ({args.tier} tier{', carded only' if args.only_carded else ''})")
 
     extra = enrichment(args.db, args.card_model)
     cards = [metadata_card(r) for r in df.itertuples()]
@@ -137,8 +159,8 @@ def main() -> int:
     print(f"cards written in {time.time() - t0:.0f}s; {len(extra):,} carry model-written knowledge")
     print(f"  example: {cards[0][:150]}")
 
-    vec_path = DATA / f"card_vectors_{args.tier}.f16.npy"
-    card_path = DATA / f"cards_{args.tier}.parquet"
+    vec_path = data / f"card_vectors_{args.tier}.f16.npy"
+    card_path = data / f"cards_{args.tier}.parquet"
     side_path = vec_path.with_suffix(".progress.json")
     state = {"model": MODEL, "card_version": CARD_VERSION, "rows": len(cards), "done": 0}
     changed: np.ndarray | None = None
@@ -190,7 +212,7 @@ def main() -> int:
 
     knowledge = np.array([tid in extra for tid in df["id"]], dtype=bool)
     pd.DataFrame({"id": df["id"].to_numpy(), "card": cards, "knowledge": knowledge}).to_parquet(card_path, index=False)
-    (DATA / "cards_meta.json").write_text(
+    (data / "cards_meta.json").write_text(
         json.dumps({"model": MODEL, "dim": dim, "card_version": CARD_VERSION, "tier": args.tier, "rows": len(cards)})
     )
     print(f"\n{len(cards):,} cards -> {vec_path.name} ({vectors.nbytes / 1e6:.0f} MB) in {time.time() - t0:.0f}s")

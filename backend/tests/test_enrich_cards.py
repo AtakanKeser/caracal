@@ -278,3 +278,61 @@ def test_the_live_path_keeps_a_card_whose_id_the_model_miscopied(tmp_path, monke
     session = next(db_mod.get_session())
     assert {(c.track_id, tuple(c.themes)) for c in session.query(TrackCard)} == {("t1", ("the sea",)), ("t2", ("the road",))}
     assert "recovered by position: 1" in capsys.readouterr().out
+
+
+def test_the_rebuilt_catalog_is_carded_history_first_then_in_its_planned_order():
+    """The history is on the old ids, which the remap carries over; the rest follow plan_cards.py's
+    order, not popularity (ranked within a language there) or audio features (none have them)."""
+    import enrich_cards as mod
+
+    df = pd.DataFrame({"id": ["mb-a", "mb-b", "mb-c", "mb-d"], "popularity": [100, 90, 100, 10], "has_features": False})
+
+    class Result(list):
+        pass
+
+    class Session:
+        def __init__(self):
+            self.calls = 0
+
+        def execute(self, stmt):
+            self.calls += 1
+            # plays, likes, recommendations: in that order
+            return Result({1: [("old-d",)], 2: [("old-x",)], 3: [("old-b",)]}[self.calls])
+
+    remap = {"old-d": "mb-d", "old-b": "mb-b"}
+    out = mod.priority_ids(Session(), df, remap, order=["mb-c", "mb-a", "mb-b", "mb-d"])
+    assert out == ["mb-d", "mb-b", "mb-c", "mb-a"]
+
+
+def test_a_reasoning_model_is_asked_to_think_as_little_as_it_was_told(rows, monkeypatch):
+    import enrich_cards as mod
+
+    assert "reasoning" not in request_line("r0", "gpt-5.4-nano", rows)["body"]
+    monkeypatch.setattr(mod, "REASONING", {"effort": "minimal"})
+    assert request_line("r0", "gpt-5-nano", rows)["body"]["reasoning"] == {"effort": "minimal"}
+
+
+def test_collect_keeps_each_finished_batch_s_output_on_disk(tmp_path, monkeypatch):
+    import enrich_cards as mod
+
+    state = tmp_path / "enrich_batches.json"
+    state.write_text(json.dumps([{"id": "b1", "model": "gpt-5-nano", "prompt_version": 1, "songs": ["t1"], "file": "a"}]))
+    monkeypatch.setattr(mod, "BATCH_STATE", state)
+    line = json.dumps(_output([_card("t1", "the sea")]))
+
+    class Batch:
+        status, output_file_id, error_file_id, request_counts = "completed", "f1", None, None
+
+    class Client:
+        batches = type("B", (), {"retrieve": staticmethod(lambda i: Batch())})
+        files = type("F", (), {"content": staticmethod(lambda i: type("R", (), {"text": line})())})
+
+    class Session:
+        def merge(self, row):
+            pass
+
+        def commit(self):
+            pass
+
+    assert mod.collect(Client(), Session()) == 0
+    assert (tmp_path / "raw" / "enrich_out_b1.jsonl").read_text() == line
