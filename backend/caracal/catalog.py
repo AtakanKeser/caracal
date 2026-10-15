@@ -310,6 +310,12 @@ class Catalog:
         self.version: np.ndarray | None = (
             self.df["version"].fillna("").replace("", "original").to_numpy(dtype=object) if "version" in self.df.columns else None
         )
+        # one code per song across its versions and namesakes (scripts/build_mb_catalog.py song_keys):
+        # the queue keeps one of each, where the old catalog's audio vectors told them apart
+        self.song: np.ndarray | None = None
+        if "song_key" in self.df.columns:
+            self.song = pd.factorize(self.df["song_key"])[0].astype("int32")
+            self.df = self.df.drop(columns="song_key")  # the codes are all anything reads
         # False for rows that arrived without audio features (current chart songs): a zero vector in
         # features.npy, and the recommender treats them like tracks with missing metadata
         self.has_features: np.ndarray = (

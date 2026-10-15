@@ -229,7 +229,7 @@ def test_a_region_tag_costs_a_song_nothing(twin_catalog):
 
 
 def test_popularity_is_read_only_where_it_was_measured(twin_catalog):
-    """"Nobody measured it" and "nobody listens to it" are different claims about a song.
+    """ "Nobody measured it" and "nobody listens to it" are different claims about a song.
 
     All 1,909,475 rows with pop_known False sit at popularity exactly 0, inside the 87.3 % of the
     catalog that does, so unmasked the scorer read the two as one and a cold listener started an
@@ -262,3 +262,25 @@ def test_an_explicit_language_is_still_a_condition(twin_catalog):
     languages = {twin_catalog.language[twin_catalog.id_to_idx[r.track.id]] for r in q.items}
     assert len(q.items) == 3 and languages == {"turkish"}
     assert not q.dropped
+
+
+def test_a_song_is_queued_once_whatever_versions_and_credits_it_has(tmp_path):
+    """The rebuilt catalog has no audio to tell two versions of a song apart, and two credits are two
+    artists to the one-per-artist rule ("Smashing Pumpkins", "The Smashing Pumpkins"): its song key
+    keeps one of them."""
+
+    def queue_with(same_song: bool) -> list[str]:
+        rows = _rows()
+        for r in rows:
+            r["song_key"], r["popularity"] = r["id"], 10
+        a, b = rows[0], rows[-1]  # different families, so the audio rule cannot be what keeps one out
+        a.update(popularity=100, primary_artist="Smashing Pumpkins", artists=["Smashing Pumpkins"], artist_ids=["sp1"])
+        b.update(popularity=100, primary_artist="The Smashing Pumpkins", artists=["The Smashing Pumpkins"], artist_ids=["sp2"])
+        if same_song:
+            a["song_key"] = b["song_key"] = "smashingpumpkins|today"
+        cat = catalog_mod.Catalog(write_catalog(tmp_path / f"songs-{same_song}", rows))
+        ids = [r.track.id for r in build_queue(cat, TasteProfile(), size=8, seed=0).items]
+        return [t for t in (a["id"], b["id"]) if t in ids]
+
+    assert len(queue_with(same_song=False)) == 2
+    assert len(queue_with(same_song=True)) == 1

@@ -583,6 +583,7 @@ def build_queue(
     cand = cand[np.argsort(-score[cand])]
 
     picks: list[int] = []
+    songs: set[int] = set()  # catalog.song codes taken: a song's other versions and namesakes stay out
     per_artist: dict[int, int] = {}
     per_region: dict[str, int] = {}
     # a region the request itself named is not rationed: "Sagopa Kajmer gibi" may be all Turkish
@@ -609,7 +610,11 @@ def build_queue(
                 continue
             if picks and float(np.max(catalog.X[picks] @ catalog.X[i])) > NEAR_DUPLICATE:
                 continue
+            if catalog.song is not None and int(catalog.song[i]) in songs:
+                continue  # "Breathe" and "Breathe (in the Air)", a take and its live version
             per_artist[a] = per_artist.get(a, 0) + 1
+            if catalog.song is not None:
+                songs.add(int(catalog.song[i]))
             if region:
                 per_region[region] = per_region.get(region, 0) + 1
             no_audio += featureless
@@ -707,8 +712,14 @@ def _wildcard_pick(
     top = np.argpartition(-score, k - 1)[:k]
     taken = set(picks)
     used = {code for code, n in per_artist.items() if n > 0}
+    songs = {int(catalog.song[p]) for p in picks} if catalog.song is not None else set()
     eligible = sorted(
-        int(i) for i in top if np.isfinite(score[i]) and int(i) not in taken and int(catalog.artist_codes[i]) not in used
+        int(i)
+        for i in top
+        if np.isfinite(score[i])
+        and int(i) not in taken
+        and int(catalog.artist_codes[i]) not in used
+        and (catalog.song is None or int(catalog.song[i]) not in songs)
     )
     if not eligible:
         return None
@@ -734,6 +745,8 @@ def _discovery_pick(
     used = [code for code, k in per_artist.items() if k > 0]
     if used:
         pool &= ~np.isin(catalog.artist_codes, used)
+    if catalog.song is not None and picks:
+        pool &= ~np.isin(catalog.song, catalog.song[picks])
     if not pool.any():
         return None
     local = np.where(pool, score, -np.inf)
