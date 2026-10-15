@@ -1589,3 +1589,47 @@ Every weight helps on the sampled pool, and the whole catalog's top hundred is b
 above 0.5 the neighbours crowd the very top. 0.5 is kept. None of these differences is separated
 from zero: the log is 33 listeners, and 78.2 % of the first-time songs had been queued by the old
 recommender, whose scorer is not this one.
+
+## The ask suite and the play log on the rebuilt catalog, 2026-10-15
+
+Both backends side by side the same evening, the same planner and cache: the old catalog on 8010,
+the rebuilt one (3,555,222 records, 99,842 cards, co-listening) on 8011 with the history migrated
+to its ids.
+
+| kind | old catalog | rebuilt, first run | rebuilt, after the fixes |
+|---|---:|---:|---:|
+| theme | 50 % | 50 % | 30 %, then 50 % and 50 % |
+| list | 70 % | 60 % | 40 %, then 60 % and 50 % |
+| negative | 80 % | 70 % | 80 % |
+| occasion | 80 % | 90 % | 90 % |
+| memory | 80 % | 80 % | 80 % |
+| seed | 90 % | 100 % | 100 % |
+| language | 90 % | 90 % | 90 % |
+| record | 100 % | 88 % | 100 % |
+| sound, mood, era, activity, control | 100 % | 100 % | 100 % |
+| **all** | **88 %** (112/128) | **87 %** (111) | **85 %** (109) |
+
+Theme and list read the cards and the model's shortlist and move most between runs (two
+re-runs of those twenty scenarios scored 50 % and 50 % on theme, 60 % and 50 % on list), so the
+rebuilt catalog understands requests as well as the old one, within the noise. Two of its first
+run's failures were its own and are fixed: "Bohemian Rhapsody canlı versiyonu" played Faye Wong's,
+because search broke ties on popularity within the record's language and read "canlı versiyonu" as
+words of the title (it now breaks them on the percentile over all listeners, reads the version
+asked for, and shows a version that is not the original in the title, "Bohemian Rhapsody (live)");
+and "pop, explicit olmasın" came back empty, because no record there has a known explicit flag (a
+rule the catalog cannot check now matches everything and is said).
+
+The play log tells a different story, and it is not one this log can settle. Replayed through each
+scorer (`eval_next_item.py`, first-time songs):
+
+| | recall@10 in pool | recall@100 of the catalog | MRR | median rank |
+|---|---:|---:|---:|---:|
+| old catalog, old scorer (n = 1,270) | 0.657 | 0.2197 | 0.02739 | 860 |
+| rebuilt, with co-listening (n = 1,087) | 0.236 | 0.0101 | 0.00043 | 320,692 |
+| popularity alone, rebuilt | 0.167 | 0.0000 | 0.00001 | 515,554 |
+
+78 % of those songs had been queued by the old recommender before they were played, so the old
+scorer is largely finding its own choices again; on the songs never shown (11 and 10) both score
+zero. Part of the gap is real all the same: the old scorer compared a listener's songs by their
+audio, and the rebuilt one knows only which artists are played together. A song-level stand-in,
+ListenBrainz's similar recordings or the card vectors, is the next thing the scorer needs.
