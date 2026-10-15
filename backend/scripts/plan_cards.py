@@ -10,8 +10,11 @@ would give it all of a small one and equal turns would give it next to nothing (
 language left English 0 % of the first 100,000 across the rebuild's 230 languages).
 
 Nothing is asked of a model here. Output: data/mb/card_order.parquet (id, position, language), and a
-table of what each budget covers per language and costs, with the measured 70 input and 86 output
-tokens per song, on the models the card pilot compares.
+table of what each budget covers per language and costs on gpt-5.4-nano, with the 57 input and 53
+output tokens per song the first 100,000 cards of the rebuilt catalog took (2026-10-15: $3.90 in
+batch). gpt-5-nano is not priced here: it reasons, and its reasoning is billed as output (646 tokens
+a song at its default effort, 2026-09-09), and at minimal effort it called 94 % of the history's
+songs unknown where gpt-5.4-nano called 21 % (docs/evals.md).
 
 Usage: uv run python scripts/plan_cards.py
 """
@@ -27,9 +30,9 @@ from llm_answers import PRICES
 
 ROOT = Path(__file__).resolve().parents[2]
 CATALOG = ROOT / "data" / "mb" / "catalog.parquet"
-TOKENS_IN, TOKENS_OUT = 70, 86  # per song, measured on gpt-5.4-nano cards (2026-09-09)
+TOKENS_IN, TOKENS_OUT = 57, 53  # per song: gpt-5.4-nano's first 100,000 cards of the rebuilt catalog
 BUDGETS = (100_000, 200_000, 500_000)
-MODELS = ("gpt-5-nano", "gpt-5.4-nano")
+MODELS = ("gpt-5.4-nano",)
 
 
 def card_order(catalog: pd.DataFrame) -> pd.DataFrame:

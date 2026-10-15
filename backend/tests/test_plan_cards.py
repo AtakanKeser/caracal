@@ -24,6 +24,6 @@ def test_languages_advance_side_by_side_at_the_root_of_their_size():
 
 
 def test_cost_is_the_measured_tokens_at_the_model_s_price():
-    # 1,000 songs on gpt-5-nano: 70k tokens in at $0.05/M, 86k out at $0.40/M; the Batch API halves it
-    assert abs(pc.cost(1000, "gpt-5-nano", batch=False) - (0.0035 + 0.0344)) < 1e-9
-    assert abs(pc.cost(1000, "gpt-5-nano", batch=True) - (0.0035 + 0.0344) / 2) < 1e-9
+    # 1,000 songs on gpt-5.4-nano: 57k tokens in at $0.20/M, 53k out at $1.25/M; the Batch API halves it
+    assert abs(pc.cost(1000, "gpt-5.4-nano", batch=False) - (0.0114 + 0.06625)) < 1e-9
+    assert abs(pc.cost(1000, "gpt-5.4-nano", batch=True) - (0.0114 + 0.06625) / 2) < 1e-9

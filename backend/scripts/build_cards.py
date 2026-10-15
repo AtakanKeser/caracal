@@ -11,10 +11,12 @@ sidecar records how far it got, so an interrupted run continues instead of start
 
 For the catalog rebuilt from open sources, --data-dir reads its records and writes its index beside
 it, and --only-carded keeps to the records a model was asked about: all three million would take
-4.6 GB of vectors, and a card without the model's half is searched by name, which FTS does.
+4.6 GB of vectors, and a card without the model's half is searched by name, which FTS does. The app
+reads the hot tier.
 
 Usage: uv run --group ml --directory backend python scripts/build_cards.py [--tier hot|all]
-       uv run --group ml --directory backend python scripts/build_cards.py --data-dir ../data/mb --only-carded
+       uv run --group ml --directory backend python scripts/build_cards.py --tier hot --data-dir ../data/mb \
+           --only-carded --card-model gpt-5.4-nano
 """
 
 from __future__ import annotations

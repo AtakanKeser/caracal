@@ -1535,3 +1535,21 @@ own year and listeners: Queen's "Under Pressure" (118,468 listeners, dated 1985)
 Queen & David Bowie's (72,143, 1981), 32 seconds longer; "Jimi Hendrix — Ain't No Telling" is a
 2025 auction tape with 12,877 listeners beside the Experience's 1967 song. And the queue's
 near-duplicate rule reads audio vectors (docs/rebuild.md).
+
+## The rebuilt catalog's first cards, 2026-10-15
+
+The card writer was chosen again on the rebuilt catalog, since a budget of ten dollars made the
+cheaper model tempting. `gpt-5-nano` at its default effort had spent 646 output tokens a song on
+reasoning (2026-09-09). At `--effort minimal` it took 58 + 81 tokens a song, cheap enough, but it
+called 94 % of the history's songs unknown, where `gpt-5.4-nano` had called 21 % of the same songs
+unknown; on 100 little-known records it said "low" 91 % of the time against 72 %. Where both knew a
+song their themes seldom met (Jaccard 0.06), and `gpt-5-nano`'s were the weaker: Sagopa Kajmer's
+"Beyâban" as love and romance. The cards stay with `gpt-5.4-nano`.
+
+One batch of 100,000 records, the history's 5,073 first and then `plan_cards.py`'s order, came back
+in under three hours: 99,742 cards for 5.68 million tokens in and 5.34 million out, $3.90, which is
+57 + 53 tokens a song (the 2026-09-09 estimate was 70 + 86). 23.3 % carry knowledge (19 % medium,
+4.3 % high). By language, the share the model knew: English 61 %, Turkish 36 %, Spanish 35 %, French
+34 %, Portuguese 31 %, Russian 30 %, Japanese and German 28 %, Polish 14 %, records with no language
+26 %. The square-root order reaches far down the smaller languages' lists, where the model knows
+little; the honest "low" keeps those out of the text index rather than filling it with guesses.

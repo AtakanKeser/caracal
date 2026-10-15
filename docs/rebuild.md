@@ -54,9 +54,11 @@ In the order they depend on each other:
    `feature_means` and `feature_stds`, and asserts the matrix has a row per song. The new catalog has
    no audio features. The loader takes a catalog without them (`similarity` scores zero, as
    `has_features` already says), until the taste space below replaces them.
-2. **Cards.** `enrich_cards.py` reading `data/mb/catalog.parquet`, in `plan_cards.py`'s order, then
-   the card vectors and the text index. Cards cost money (`plan_cards.py` prices each budget), so
-   they wait for a decision. Until they exist, text requests find nothing in the new catalog.
+2. **Cards.** `enrich_cards.py --data-dir <abs>/data/mb --model gpt-5.4-nano --limit N --batch`, then
+   `--collect` with the same `--data-dir`, then `build_cards.py --tier hot --data-dir ../data/mb
+   --only-carded --card-model gpt-5.4-nano`. The cards are written to the live database under the
+   new ids, so the migration carries them over; each batch's output is also kept in
+   `data/mb/raw/`. The first 100,000 cost $3.90 (2026-10-15, `docs/evals.md`).
 3. **The scorer's terms** (the 2026-09-12 note): `popularity` is already the within-language
    percentile of ListenBrainz listeners, masked by `pop_known`; a co-listening term reads
    `artist_neighbours.parquet` (`fetch_neighbours.py`); taste moves from audio features to a
