@@ -78,7 +78,7 @@ _COMMENT = (
     ("demo", re.compile(r"\bdemo\b")),
     ("karaoke", re.compile(r"\bkaraoke\b")),
     ("instrumental", re.compile(r"\binstrumental\b")),
-    ("acoustic", re.compile(r"\b(?:acoustic|unplugged)\b")),
+    ("acoustic", re.compile(r"\b(?:acoustic|acoustique|ac[úu]stic[oa]s?|unplugged)\b|\bakustik")),
     # Taylor Swift's re-recordings name themselves in their titles, and nowhere else
     ("re-recording", re.compile(r"\bre-?record|\btaylor['’]s version\b")),
     ("edit", re.compile(r"\bedit\b|\b(?:radio|single) (?:version|mix)\b")),

@@ -88,6 +88,9 @@ def test_a_title_s_suffix_names_its_version_and_the_group_s_with_it():
         "Song (live, 1991-05-17: Seattle)": "live",
         "Back To Sleep REMIX": "remix",
         "Remix to Ignition": "original",
+        "Olsun (Akustik)": "acoustic",
+        "Keine Liebe (Akustikversion)": "acoustic",
+        "Garota de Ipanema (Acústico)": "acoustic",
         "Love Story (Taylor’s Version)": "re-recording",
         "All Too Well (10 Minute Version) (Taylor's Version) (From The Vault)": "re-recording",
     }
