@@ -8,6 +8,16 @@
       "port": 8010
     },
     {
+      "name": "backend-mb",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "DATA_DIR=../data/mb",
+        "DATABASE_URL=sqlite:///../data/mb/caracal.sqlite3",
+        "uv", "run", "--directory", "backend", "uvicorn", "caracal.main:app", "--port", "8011"
+      ],
+      "port": 8011
+    },
+    {
       "name": "frontend",
       "runtimeExecutable": "npm",
       "runtimeArgs": ["--prefix", "frontend", "run", "dev", "--", "--port", "5174", "--strictPort"],
