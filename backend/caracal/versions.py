@@ -79,7 +79,8 @@ _COMMENT = (
     ("karaoke", re.compile(r"\bkaraoke\b")),
     ("instrumental", re.compile(r"\binstrumental\b")),
     ("acoustic", re.compile(r"\b(?:acoustic|unplugged)\b")),
-    ("re-recording", re.compile(r"\bre-?record")),
+    # Taylor Swift's re-recordings name themselves in their titles, and nowhere else
+    ("re-recording", re.compile(r"\bre-?record|\btaylor['’]s version\b")),
     ("edit", re.compile(r"\bedit\b|\b(?:radio|single) (?:version|mix)\b")),
     ("remix", re.compile(r"\bre-?mix|\brmx\b|\b(?:extended|club|dub|dance|12-inch|12\") (?:mix|version)\b")),
     ("partial", re.compile(r"\b(?:excerpt|medley|snippet|partial)\b")),
