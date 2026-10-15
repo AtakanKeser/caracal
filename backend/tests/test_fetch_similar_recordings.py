@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 
+import fetch_neighbours as fn
 import fetch_similar_recordings as fs
 import httpx
 import pandas as pd
@@ -12,7 +13,8 @@ import pandas as pd
 def _http(calls):
     def handle(request: httpx.Request) -> httpx.Response:
         (body,) = json.loads(request.content)
-        calls.append(body["recording_mbids"])
+        assert len(body["recording_mbids"]) == 1  # one reference a request: a list's rows come back misattributed
+        calls.append(body["recording_mbids"][0])
         assert body["algorithm"] == fs.ALGORITHM
         answer = [
             {"reference_mbid": r, "recording_mbid": f"{r}-near-{k}", "score": 10 - k}
@@ -25,13 +27,13 @@ def _http(calls):
     return httpx.Client(transport=httpx.MockTransport(handle))
 
 
-def test_recordings_are_asked_in_batches_once_and_kept(tmp_path, monkeypatch):
-    monkeypatch.setattr(fs.time, "sleep", lambda s: None)
+def test_recordings_are_asked_one_at_a_time_once_and_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(fn, "MIN_GAP_S", 0.0)
     out, calls = tmp_path / "lb", []
     recordings = ["r1", "r2", "quiet1", "r3", "r4"]
-    assert fs.fetch(recordings[:3], out, _http(calls), size=2, log=lambda s: None) == 3
-    assert fs.fetch(recordings, out, _http(calls), size=2, log=lambda s: None) == 2  # only the new ones
-    assert calls == [["r1", "r2"], ["quiet1"], ["r3", "r4"]]
+    assert fs.fetch(recordings[:3], out, _http(calls), workers=1, log=lambda s: None) == 3
+    assert fs.fetch(recordings, out, _http(calls), workers=1, log=lambda s: None) == 2  # only the new ones
+    assert calls == ["r1", "r2", "quiet1", "r3", "r4"]
     manifest = fs.finish(out)
     got = pd.read_parquet(out / "similar_recordings.parquet")
     assert len(got) == 8 and manifest["recordings_asked"] == 5 and manifest["recordings_answered"] == 4

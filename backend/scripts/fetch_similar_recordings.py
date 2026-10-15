@@ -9,8 +9,10 @@ family with the record they were asked for (46.7 % shuffled), against 12.8 %, 4.
 coverage for the others. Coverage follows listeners: 74 % of records with 10,000 or more, 15 % from
 1,000, 2 to 5 % below, so MIN_LISTENERS keeps the asking to where the answers are.
 
-One request asks BATCH canonical recordings (500 answered in 2.8 s); each comes back with up to
-fifty neighbours and a score. The run resumes: the recordings asked are listed in
+One recording a request (fetch_neighbours.py says why: a list's rows come back attributed to the
+wrong references), WORKERS at a time; each comes back with up to a hundred neighbours and a score.
+The pilot's figures above were measured on lists of a hundred and wait to be measured again. The
+run resumes: the recordings asked are listed in
 similar_recordings.asked beside the answers (similar_recordings.csv), and at the end both become
 data/raw/listenbrainz/similar_recordings.parquet (reference_mbid, recording_mbid, score), and the
 edges between the catalog's own records are written beside it as recording_neighbours.parquet
@@ -23,24 +25,20 @@ Usage: uv run python scripts/fetch_similar_recordings.py [--catalog data/mb/cata
 from __future__ import annotations
 
 import argparse
-import csv
 import json
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
 import pandas as pd
-from fetch_neighbours import client
+from fetch_neighbours import WORKERS, ask_each, client
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
 OUT = DATA / "raw" / "listenbrainz"
 API = "https://labs.api.listenbrainz.org/similar-recordings/json"
 ALGORITHM = "session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30"
-BATCH = 500
 MIN_LISTENERS = 1_000
-MIN_INTERVAL_S = 1.0
 
 
 def catalog_recordings(catalog: Path, min_listeners: int = MIN_LISTENERS) -> list[str]:
@@ -50,42 +48,14 @@ def catalog_recordings(catalog: Path, min_listeners: int = MIN_LISTENERS) -> lis
     return list(dict.fromkeys(df["canonical_mbid"]))
 
 
-def ask(http: httpx.Client, recordings: list[str]) -> list[dict]:
-    for attempt in range(8):
-        try:
-            r = http.post(API, json=[{"recording_mbids": recordings, "algorithm": ALGORITHM}])
-        except httpx.HTTPError:
-            r = None
-        if r is not None and r.status_code == 200:
-            return r.json()
-        time.sleep(min(300, 5 * 2**attempt))
-    raise SystemExit("ListenBrainz labs kept failing; run again to resume")
-
-
-def fetch(recordings: list[str], out: Path, http: httpx.Client, size: int = BATCH, log=print) -> int:
+def fetch(recordings: list[str], out: Path, http: httpx.Client, workers: int = WORKERS, log=print) -> int:
     out.mkdir(parents=True, exist_ok=True)
     rows, asked_path = out / "similar_recordings.csv", out / "similar_recordings.asked"
     asked = set(asked_path.read_text().split()) if asked_path.exists() else set()
     if not rows.exists():
         rows.write_text("reference_mbid,recording_mbid,score\n")
     todo = [r for r in recordings if r not in asked]
-    last, done = 0.0, 0
-    for i in range(0, len(todo), size):
-        batch = todo[i : i + size]
-        time.sleep(max(0.0, MIN_INTERVAL_S - (time.time() - last)))
-        last = time.time()
-        answer = ask(http, batch)
-        with rows.open("a", newline="") as fh:
-            w = csv.writer(fh)
-            for x in answer:
-                if x.get("reference_mbid") and x.get("recording_mbid"):
-                    w.writerow([x["reference_mbid"], x["recording_mbid"], x.get("score") or 0])
-        with asked_path.open("a") as fh:
-            fh.write("\n".join(batch) + "\n")
-        done += len(batch)
-        if (i // size) % 20 == 0:
-            log(f"  {done:,} of {len(todo):,} recordings asked")
-    return done
+    return ask_each(http, API, "recording_mbids", "recording_mbid", todo, rows, asked_path, workers, log)
 
 
 def finish(out: Path) -> dict:

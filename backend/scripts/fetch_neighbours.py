@@ -3,8 +3,14 @@
 The discovery note of 2026-09-12 adds a co-listening term to the scorer (W_COLISTEN): artists whose
 listeners also listen to the artists a listener liked. ListenBrainz's labs API answers it from
 listening sessions, and on 2026-09-12 its artist-level session algorithm (ALGORITHM below) covered
-56.7 % of matched songs with a family purity of 0.705, against 0.480 for CLAP audio. One request asks
-up to BATCH artists; each comes back with up to fifty neighbours and a score.
+56.7 % of matched songs with a family purity of 0.705, against 0.480 for CLAP audio.
+
+One artist a request. The API takes a list, but it attributes a list's rows to the wrong artists: on
+2026-10-15, a hundred popular artists asked together came back as 9,857 rows naming only 1,507
+distinct artist-neighbour pairs, 2,217 of them on one artist; asked one at a time, the same 9,857
+rows were 9,857 pairs, a hundred neighbours each. Everything fetched in lists before that day was
+set aside (data/raw/listenbrainz/batched-misattributed/). WORKERS requests are in flight at once,
+started at least MIN_GAP_S apart.
 
 Artists come from data/mb/catalog.parquet (scripts/build_mb_catalog.py). The run resumes: the
 artists already asked are listed in neighbours.asked beside the answers (neighbours.csv), and at the
@@ -19,7 +25,9 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -32,8 +40,8 @@ OUT = DATA / "raw" / "listenbrainz"
 API = "https://labs.api.listenbrainz.org/similar-artists/json"
 ALGORITHM = "session_based_days_9000_session_300_contribution_5_threshold_15_limit_50_skip_30"
 UA = "Caracal/0.1 ( https://github.com/AtakanKeser/caracal )"
-BATCH = 500
-MIN_INTERVAL_S = 1.0
+WORKERS = 4
+MIN_GAP_S = 0.06  # between request starts, across the workers: about sixteen a second at most
 SEP = "\x1f"
 
 
@@ -52,46 +60,73 @@ def client() -> httpx.Client:
     )
 
 
-def ask(http: httpx.Client, artists: list[str]) -> list[dict]:
+def ask_one(http: httpx.Client, api: str, field: str, mbid: str) -> list[dict]:
+    """One reference's neighbours: a request naming only it, so every row is its own."""
     for attempt in range(8):
         try:
-            r = http.post(API, json=[{"artist_mbids": artists, "algorithm": ALGORITHM}])
+            r = http.post(api, json=[{field: [mbid], "algorithm": ALGORITHM}])
         except httpx.HTTPError:
             r = None
         if r is not None and r.status_code == 200:
-            return r.json()
+            return [x for x in r.json() if x.get("reference_mbid") == mbid]
         time.sleep(min(300, 5 * 2**attempt))
     raise SystemExit("ListenBrainz labs kept failing; run again to resume")
 
 
-def fetch(artists: list[str], out: Path, http: httpx.Client, size: int = BATCH, log=print) -> int:
+def ask_each(
+    http: httpx.Client,
+    api: str,
+    field: str,
+    neighbour_field: str,
+    todo: list[str],
+    rows: Path,
+    asked_path: Path,
+    workers: int = WORKERS,
+    log=print,
+) -> int:
+    """Ask every reference in `todo` by itself, WORKERS at a time; each answer's rows are appended to
+    `rows` before the reference is added to `asked_path`, so a stopped run loses nothing it wrote."""
+    gate, next_start = threading.Lock(), [0.0]
+
+    def work(mbid: str) -> tuple[str, list[dict]]:
+        with gate:  # spaced across the workers, not per worker
+            wait = next_start[0] - time.time()
+            next_start[0] = max(next_start[0], time.time()) + MIN_GAP_S
+        if wait > 0:
+            time.sleep(wait)
+        return mbid, ask_one(http, api, field, mbid)
+
+    done = 0
+    with ThreadPoolExecutor(max_workers=workers) as pool, rows.open("a", newline="") as fh, asked_path.open("a") as asked:
+        w = csv.writer(fh)
+        for start in range(0, len(todo), 2000):  # map queues all it is given: a slice at a time
+            for mbid, answer in pool.map(work, todo[start : start + 2000]):
+                for x in answer:
+                    if x.get(neighbour_field):
+                        w.writerow([mbid, x[neighbour_field], x.get("score") or 0])
+                fh.flush()
+                asked.write(mbid + "\n")
+                asked.flush()
+                done += 1
+                if done % 5000 == 0:
+                    log(f"  {done:,} of {len(todo):,} asked")
+    return done
+
+
+def fetch(artists: list[str], out: Path, http: httpx.Client, workers: int = WORKERS, log=print) -> int:
     out.mkdir(parents=True, exist_ok=True)
     rows, asked_path = out / "neighbours.csv", out / "neighbours.asked"
     asked = set(asked_path.read_text().split()) if asked_path.exists() else set()
     if not rows.exists():
         rows.write_text("artist_mbid,neighbour_mbid,score\n")
     todo = [a for a in artists if a not in asked]
-    last, done = 0.0, 0
-    for i in range(0, len(todo), size):
-        batch = todo[i : i + size]
-        time.sleep(max(0.0, MIN_INTERVAL_S - (time.time() - last)))
-        last = time.time()
-        answer = ask(http, batch)
-        with rows.open("a", newline="") as fh:
-            w = csv.writer(fh)
-            for x in answer:
-                if x.get("reference_mbid") and x.get("artist_mbid"):
-                    w.writerow([x["reference_mbid"], x["artist_mbid"], x.get("score") or 0])
-        with asked_path.open("a") as fh:
-            fh.write("\n".join(batch) + "\n")
-        done += len(batch)
-        if (i // size) % 50 == 0:
-            log(f"  {done:,} of {len(todo):,} artists asked")
-    return done
+    return ask_each(http, API, "artist_mbids", "artist_mbid", todo, rows, asked_path, workers, log)
 
 
 def finish(out: Path) -> dict:
-    df = pd.read_csv(out / "neighbours.csv", dtype={"artist_mbid": str, "neighbour_mbid": str})
+    df = pd.read_csv(  # a run stopped mid-write may leave half a line at the end
+        out / "neighbours.csv", dtype={"artist_mbid": str, "neighbour_mbid": str}, on_bad_lines="skip"
+    ).dropna()
     df = df.drop_duplicates(["artist_mbid", "neighbour_mbid"], keep="last")
     df.to_parquet(out / "artist_neighbours.parquet", index=False, compression="zstd")
     asked = len(set((out / "neighbours.asked").read_text().split()))
