@@ -80,6 +80,10 @@ W_REGION_BONUS = 0.25
 # all, exactly one ever played a song, while 36 of the 40 profiles that did play carry one.
 W_REGION_DECLARED = 0.1
 W_ARTIST, W_FATIGUE, W_COLD_OBSCURE = 0.45, 0.2, 0.5
+# Co-listening: songs by the artists ListenBrainz's listeners play beside the artists this listener
+# likes (and, for a request that names songs, beside theirs). The rebuilt catalog has no audio to be
+# similar to; this is what takes the place of W_SIM there. Off where the catalog has no edges.
+W_COLISTEN = 0.5
 W_TEXT = 0.8  # how much a card matching the listener's words is worth next to audio similarity
 W_SOFT = 0.5  # a preference the listener did not ask for in so many words: a lean, not a rule
 W_PICK = 1.6  # a song the model read the shortlist and chose; the first pick is worth the most
@@ -444,6 +448,9 @@ def score_all(catalog: Catalog, tp: TasteProfile, rng: np.random.Generator, text
 
     if tp.artist_affinity:
         score += W_ARTIST * _by_artist(catalog, tp.artist_affinity)
+        near = catalog.colisten(tp.artist_affinity)
+        if near is not None:
+            score += W_COLISTEN * near
     if tp.recent_artists:
         fatigue = {c: float(min(3, k)) for c, k in tp.recent_artists.items()}
         score -= W_FATIGUE * _by_artist(catalog, fatigue)
@@ -576,6 +583,10 @@ def build_queue(
         vector = catalog.vector_from_tracks(seed_rows)
         if vector is not None:
             score += W_SEED_SIM * (catalog.X @ vector)
+        # and songs by the artists listened to beside theirs, where there is no audio to compare
+        near = catalog.colisten({int(catalog.artist_codes[i]): 1.0 for i in seed_rows})
+        if near is not None:
+            score += W_SEED_SIM * near
         score[seed_rows] += W_SEED_HIT
     score[~mask] = -np.inf
     k = min(pool_size, size * 12)

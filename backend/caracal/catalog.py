@@ -161,6 +161,26 @@ def _words(text: str) -> set[str]:
 _TITLE_EXTRAS = re.compile(r"\s*[(\[][^)\]]*[)\]]|\s+[-–]\s+.*$")  # "(live in Cuba)", "- Remastered"
 
 
+def _neighbour_table(
+    artist_mbids: pd.Series, codes: np.ndarray, n_codes: int, path: Path
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Co-listening edges between artist codes, as offsets into neighbour codes and weights.
+
+    An artist code stands for the MBID first credited on its first record; one MBID credited under
+    two names has two codes, and both carry its edges. A weight is the edge's score over the best
+    score among that artist's neighbours, so each artist's closest neighbour weighs 1."""
+    code_ids, first_row = np.unique(codes, return_index=True)
+    mbids = artist_mbids.iloc[first_row].str.split(SEP, n=1).str[0].to_numpy()
+    pairs = pd.DataFrame({"mbid": mbids, "code": code_ids})
+    edges = pd.read_parquet(path, columns=["artist_mbid", "neighbour_mbid", "score"])
+    edges["w"] = edges["score"] / edges.groupby("artist_mbid")["score"].transform("max").clip(lower=1e-9)
+    edges = edges.merge(pairs.rename(columns={"mbid": "artist_mbid", "code": "src"}), on="artist_mbid")
+    edges = edges.merge(pairs.rename(columns={"mbid": "neighbour_mbid", "code": "dst"}), on="neighbour_mbid")
+    edges = edges[edges["src"] != edges["dst"]].groupby(["src", "dst"], as_index=False)["w"].max().sort_values("src")
+    offsets = np.searchsorted(edges["src"].to_numpy(), np.arange(n_codes + 1))
+    return offsets, edges["dst"].to_numpy(dtype="int32"), edges["w"].to_numpy(dtype="float32")
+
+
 @dataclass(slots=True)
 class Track:
     id: str
@@ -340,6 +360,12 @@ class Catalog:
         self.artist_lower: np.ndarray = artist_lower.to_numpy()
         self.artist_codes: np.ndarray = pd.factorize(artist_lower)[0]
         self.n_artist_codes: int = int(self.artist_codes.max()) + 1 if n else 0
+        # ListenBrainz's co-listening between the catalog's own artists (scripts/fetch_neighbours.py),
+        # where the rebuilt catalog carries it: for each artist code, its neighbours and how strongly
+        self.neighbours: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
+        edges_path = data_dir / "artist_neighbours.parquet"
+        if edges_path.exists() and "artist_mbids" in self.df.columns and n:
+            self.neighbours = _neighbour_table(self.df["artist_mbids"], self.artist_codes, self.n_artist_codes, edges_path)
 
         # per-feature raw columns for rule filters
         self._cols: dict[str, np.ndarray] = {f: self.df[f].to_numpy(dtype="float32") for f in self.feature_names}
@@ -588,6 +614,23 @@ class Catalog:
                 if hits:
                     return rows[[h[2] for h in hits]]
         return np.asarray([], dtype="int64")
+
+    def colisten(self, weights: dict[int, float]) -> np.ndarray | None:
+        """Per track, how strongly its artist is co-listened with these artists (artist code ->
+        weight; only positive weights count), scaled so the strongest is 1. None without
+        co-listening data or without a neighbour to lift."""
+        if self.neighbours is None:
+            return None
+        offsets, dst, w = self.neighbours
+        table = np.zeros(self.n_artist_codes, dtype="float32")
+        for code, weight in weights.items():
+            if weight > 0 and 0 <= code < self.n_artist_codes:
+                lo, hi = offsets[code], offsets[code + 1]
+                np.add.at(table, dst[lo:hi], weight * w[lo:hi])
+        top = float(table.max()) if len(table) else 0.0
+        if top <= 0:
+            return None
+        return (table / top)[self.artist_codes]
 
     def artist_mask(self, artist: str) -> np.ndarray:
         a = artist.strip().lower()
