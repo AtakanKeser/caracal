@@ -12,9 +12,10 @@ scripts run in, what each needs and what each leaves behind. Everything they wri
 | 2 | `match_catalog.py` | the canonical dump, the facts | `data/probe/matching/matches.csv`: the old catalog's songs and their recordings | 5 min |
 | 3 | `fetch_listens.py` | network: ListenBrainz's popularity API | `data/raw/listenbrainz/popularity.parquet`: listens and listeners per canonical recording | ~3.5 h, resumable |
 | 4 | `fetch_wikidata.py` | network: the Wikidata Query Service | `data/raw/wikidata/artists.parquet`, `genres.parquet` | ~75 min, cached |
-| 5 | `build_mb_catalog.py` | 1–4 | `data/mb/catalog.parquet`, `catalog_meta.json`, `search.sqlite`, `id_remap.parquet` | |
-| 6 | `migrate_history.py` | 5, the live database (read only) | `data/mb/caracal.sqlite3`: a copy with the history on the new ids | |
-| 7 | `plan_cards.py` | 5 | `data/mb/card_order.parquet` and the cost of each budget; asks no model | |
+| 5 | `build_mb_catalog.py` | 1–4 | `data/mb/catalog.parquet`, `catalog_meta.json`, `search.sqlite`, `id_remap.parquet` | 14 min, 5.6 GB at peak |
+| 6 | `fetch_neighbours.py` | 5; network: ListenBrainz labs | `data/raw/listenbrainz/artist_neighbours.parquet`: co-listened artists | ~10 min, resumable |
+| 7 | `migrate_history.py` | 5, the live database (read only) | `data/mb/caracal.sqlite3`: a copy with the history on the new ids | seconds |
+| 8 | `plan_cards.py` | 5 | `data/mb/card_order.parquet` and the cost of each budget; asks no model | seconds |
 
 The canonical dump itself (`data/raw/musicbrainz/canonical_musicbrainz_data.csv` and its archive,
 which holds the redirect table) was downloaded once, by hand, from MetaBrainz.
@@ -40,7 +41,10 @@ which holds the redirect table) was downloaded once, by hand, from MetaBrainz.
   no Spotify audio features (`has_features` false).
 
 The measurements behind these choices are in `docs/evals.md`, from "Matching our songs to
-MusicBrainz recordings" on.
+MusicBrainz recordings" on. Three scripts report on a build without changing it:
+`measure_mb_catalog.py` (fields, shares and the sample's coverage beside the old catalog),
+`measure_mb_search.py` (the app's search finding the history's songs in both catalogs) and
+`measure_scope.py` (what each threshold and floor would keep).
 
 ## The switch-over, still to do
 
@@ -56,7 +60,11 @@ In the order they depend on each other:
 3. **The scorer's terms** (the 2026-09-12 note): `popularity` is already the within-language
    percentile of ListenBrainz listeners, masked by `pop_known`; a co-listening term reads
    `artist_neighbours.parquet` (`fetch_neighbours.py`); taste moves from audio features to a
-   64-dimensional projection of the card vectors. CLAP stays quarantined.
+   64-dimensional projection of the card vectors. CLAP stays quarantined. The queue's
+   near-duplicate rule (`build_queue`, `NEAR_DUPLICATE`) compares audio vectors too, so without
+   them it never fires: two versions of a song, or a song and its reissue under another credit
+   ("Smashing Pumpkins" and "The Smashing Pumpkins"), could share a queue. It needs a key from the
+   names, as `namesake_years` in the build forms one.
 4. **Playback links.** `video_links` and `preview_links` are keyed by the old ids.
    `migrate_history.py` copies the ones that may still be served to the new ids (YouTube videos the
    Data API found, iTunes previews); the rest resolve again on demand, under the new titles.

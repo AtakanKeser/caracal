@@ -1438,3 +1438,97 @@ rows at a time where a filter listing every listened recording held 4.3 GB. Amon
 compilation releases and no live one, carries the live attribute on its work link, so that
 attribute now counts only on a recording a live release carries. And a second version that a
 history song adds no longer inherits its group's listeners.
+
+## The first full build, 2026-10-15
+
+ListenBrainz answered for all 32.1 million canonical recordings in 32,150 requests: 18,286,905 of
+them have at least one listener (median 5, 90th percentile 181). The build
+(`build_mb_catalog.py`, defaults) takes 14 minutes and 4.6 GB at its peak.
+
+**Scope.** 2,573,254 canonical recordings have 100 listeners or more. The floor of 20,000 per
+language adds 415,369 (Turkish 5,727 → 20,000, Korean 3,224 → 20,000, Chinese 6,108 → 20,000, Hindi
+1,264 → 17,572, Italian 17,618 → 20,000), and the history the few of its 9,182 certain songs neither
+brings in: 2,989,609 records. For a song nobody here has played, the rule is what decides, and of
+the open-sources sample's certain matches it keeps 63.3 %: indie 92 %, rock and jazz 87 %, the
+Turkish region 67.9 % (33.9 % without the floor), German 45.2 %, Japanese 40.7 %, the long tail 24.4
+%, the Latin region 22.6 %. ListenBrainz knows 90.6 % of those Latin songs, but few of its listeners
+play them, and the floor cannot help: Spanish has 59,995 records above the threshold.
+
+| field | rebuilt | old |
+|---|---:|---:|
+| a year | 98.8 % | 10.2 % |
+| a year to the day | 49.9 % | — |
+| a language | 97.0 % | 4.9 % |
+| a family | 67.9 % | 33.1 % |
+| a region tag | 28.2 % | 14.8 % |
+| a length | 97.1 % | — |
+
+**How it leans.** The catalog is as ListenBrainz's listeners are. 68.7 % of its records have an
+English tracklist, a quarter are rock (26.3 %; the old catalog's cards said 4.9 %), and 42.5 % of
+the dated ones are from the 2000s (old 22.5 %). Among the 63,829 records with 10,000 listeners or
+more, 52 % are from the 2000s and almost none from the 2020s: Nirvana's "Smells Like Teen Spirit"
+has 321,359 listeners, Olivia Rodrigo's "drivers license" 7,818. Popularity is a percentile within
+the language, so no language is ranked under another, but within English the counts favour what an
+older indie and rock crowd has played for years.
+
+**A lower threshold beside English.** The sample's certain matches the scope would keep, with the
+floor of 20,000 in every row (an ad hoc run of `measure_scope.py`'s data):
+
+| English, other languages | records | all | Latin region | German | Japanese | Turkish | long tail | 2022+ |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100, 100 (the build) | 2,988,623 | 63.3 % | 22.6 % | 45.2 % | 40.7 % | 67.9 % | 24.4 % | 54.9 % |
+| 100, 50 | 3,223,561 | 67.4 % | 39.6 % | 57.1 % | 44.4 % | 67.9 % | 27.8 % | 70.6 % |
+| 100, 25 | 3,555,002 | 70.9 % | 50.9 % | 69.0 % | 44.4 % | 71.4 % | 30.0 % | 77.5 % |
+| 100, 10 | 4,226,938 | 75.4 % | 58.5 % | 73.8 % | 59.3 % | 73.2 % | 33.3 % | 86.3 % |
+| 50, 25 | 4,343,828 | 74.5 % | 50.9 % | 69.0 % | 55.6 % | 71.4 % | 41.1 % | 78.4 % |
+
+A fifth more records for the languages ListenBrainz under-hears more than doubles the Latin share;
+the choice is one of size, and it is open.
+
+**Years from a namesake.** The first full build dated classics by their reissues: Pink Floyd's
+"Breathe (in the Air)" 2023 (29,642 listeners), Smashing Pumpkins' "Today" 2023 (40,228; the 1993
+one, credited to "The Smashing Pumpkins", has 458), the Beatles' "Let It Be (Remastered 2009)" 2020.
+MusicBrainz groups recordings by credit and title, so a reissue under a slightly different one
+stands apart, and ListenBrainz may count the song's listeners on it; 33,522 records (1.1 %) were
+dated five years or more after a record of the same first artist and base title. A record now takes
+the year of an earlier namesake of the same version whose length is within the matcher's seven
+seconds, or whose whole title agrees where a length is unknown (`namesake_years`): 13,747 records,
+2,309 of them with 1,000 listeners or more, and 570 that had no year. Three seconds missed "Breathe"
+(2:48.7 and 2:45.0) and "Let It Be" (4 s). Taylor Swift's "(Taylor's Version)" recordings, which say
+what they are only in their titles, are re-recordings now and keep their own year, and acoustic
+takes named in other languages ("Deniz Kabuğu - Akustik", "Whisky e Gelo - Acústico") are acoustic:
+187 more.
+
+**Co-listening.** The labs endpoint answered for 122,478 of the 291,126 artists asked (2.18 million
+edges). 80.7 % of the records have an artist with neighbours: 94.6 % of those with 1,000 listeners or
+more, 45.9 % of those the floor or the history brought in under 100; Turkish 72.6 %, Korean 71.5 %.
+
+**Search.** `measure_mb_search.py` asks the app's own search for 3,000 of the history's songs, by
+artist and cleaned title, in both catalogs. Its first run on the full build found the right record
+first for 94.1 % in the rebuilt catalog against 98.7 % in the old: a record whose words hold the
+query's scores 100 however many more it has, so "Haram Geceler" beat "Geceler", and a version the
+titles do not name could beat the song. With the night's changes to `Catalog.search` (punctuation
+and apostrophes, the original first unless the query ends in "live" or "remix", and a title the
+query says whole first, judged on the title as the matcher cleans it) the old catalog comes to
+99.2 % and the rebuilt one to 96.6 %. In the rebuilt one another version (0.3 %) or a namesake
+under another credit (2.2 %: "The Jimi Hendrix Experience" for "Jimi Hendrix") comes first for 2.5 %
+more, and 99.8 % are among the first ten (old 100 %). What is left is spelling: MusicBrainz's "Bu
+Şarkılar da Olmasa" for "Bu Şarkılarda Olmasa" is found by neither the prefix search nor the typo
+fallback, which reads only the 150,000 most popular records.
+
+**The history**, migrated on a copy of the live database: 7,250 of 7,698 judgements (94.2 %), 6,403
+of 6,837 plays (93.7 %) and 115,592 of 119,787 recommendations (96.5 %) move to the new ids; the
+rest wait in `legacy_*` tables. 767 iTunes previews move with them.
+
+**Cards.** `plan_cards.py` orders the records of 297 languages by the square-root rule. 200,000
+cards would cover 30,605 English records (1.5 %), 5,510 Japanese, 3,029 Turkish and 3,020 Korean
+(15 %), at $3.79 on gpt-5-nano or $12.15 on gpt-5.4-nano in batch; 500,000 cards $9.47 or $30.38;
+the whole catalog $56.65 or $181.62.
+
+**Not solved here.** K-pop and J-pop tracklists written in English: on the rehearsal, 37 % of the
+Korean-region records and 31 % of the Japanese had an English tracklist, so their language says
+English where the region says Korean. Songs split across credits keep both records, each with its
+own year and listeners: Queen's "Under Pressure" (118,468 listeners, dated 1985) stands beside
+Queen & David Bowie's (72,143, 1981), 32 seconds longer; "Jimi Hendrix — Ain't No Telling" is a
+2025 auction tape with 12,877 listeners beside the Experience's 1967 song. And the queue's
+near-duplicate rule reads audio vectors (docs/rebuild.md).
