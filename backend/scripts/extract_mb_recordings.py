@@ -91,9 +91,10 @@ _ESCAPE = re.compile(r"\\(.)")
 _UNESCAPED = {"t": "\t", "n": "\n", "r": "\r", "\\": "\\"}
 
 
-def read_table(fh, table: str, chunksize: int = CHUNK):
-    """A table of the export (PostgreSQL COPY text: tab-separated, \\N for NULL) in named chunks."""
-    order = sorted(TABLES[table].items(), key=lambda kv: kv[1][0])
+def read_table(fh, table: str, chunksize: int = CHUNK, tables: dict | None = None):
+    """A table of the export (PostgreSQL COPY text: tab-separated, \\N for NULL) in named chunks;
+    `tables` gives the columns to read (TABLES by default)."""
+    order = sorted((tables or TABLES)[table].items(), key=lambda kv: kv[1][0])
     dtype = {pos: {"int": np.int64, "nint": np.float64, "str": object}[kind] for _, (pos, kind) in order}
     try:
         reader = pd.read_csv(
