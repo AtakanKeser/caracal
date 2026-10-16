@@ -15,6 +15,8 @@ scripts run in, what each needs and what each leaves behind. Everything they wri
 | 5 | `build_mb_catalog.py` | 1–4 | `data/mb/catalog.parquet`, `catalog_meta.json`, `search.sqlite`, `id_remap.parquet` | 14 min, 5.6 GB at peak |
 | 6 | `fetch_neighbours.py` | 5; network: ListenBrainz labs | `data/raw/listenbrainz/artist_neighbours.parquet`: co-listened artists | ~10 min, resumable |
 | 6b | `fetch_similar_recordings.py` | 5; network: ListenBrainz labs | `data/raw/listenbrainz/similar_recordings.parquet` and `data/mb/recording_neighbours.parquet`: songs played in the same sessions, for records with 1,000 listeners or more | hours, resumable |
+| 6c | `extract_mb_links.py` | network: MusicBrainz's core export, streamed again | `data/raw/musicbrainz/recording_links.parquet`, `release_links.parquet`: YouTube videos and Apple Music pages | 11 min |
+| 6d | `map_record_links.py` | 5, 6c | `data/mb/record_links.parquet`: those links on the records they play, version by version | 3 min |
 | 7 | `migrate_history.py` | 5, the live database (read only) | `data/mb/caracal.sqlite3`: a copy with the history on the new ids | seconds |
 | 8 | `plan_cards.py` | 5 | `data/mb/card_order.parquet` and the cost of each budget; asks no model | seconds |
 
@@ -71,7 +73,9 @@ In the order they depend on each other:
    vectors.
 4. **Playback links.** `video_links` and `preview_links` are keyed by the old ids.
    `migrate_history.py` copies the ones that may still be served to the new ids (YouTube videos the
-   Data API found, iTunes previews); the rest resolve again on demand, under the new titles.
+   Data API found, iTunes previews); the rest resolve again on demand, under the new titles. Where
+   `record_links.parquet` names a record's YouTube videos or Apple song, they are checked or looked
+   up first (one unit for fifty videos, against a search's hundred).
 5. **Evals** on the new catalog before anything switches: the ask suite, the taste and next-song
    evals. The old baselines do not carry over, since their pools and labels were Spotify's (the
    2026-09-12 note).
