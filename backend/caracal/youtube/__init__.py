@@ -17,6 +17,11 @@ clear a minimum score, otherwise the track is reported as unavailable rather tha
 the wrong song. The final pick is verified with YouTube's oEmbed endpoint, which answers
 401/403/404 for videos that cannot be embedded, so the player almost never hits an error.
 Results are cached in the video_links table; videos the embed still refuses are remembered.
+
+A song may come with videos already known: MusicBrainz's editors attach them to recordings
+(scripts/extract_mb_links.py, map_record_links.py). Those are checked first with videos.list, one
+unit for up to fifty against a search's hundred, and a public, embeddable video not made for kids
+needs only KNOWN_MIN_SCORE of a search hit's evidence. The search runs only when none passes.
 A cached row is handed out only while the back-end that wrote it is still configured, which is
 what keeps the scraper's old rows out of the player until they are purged.
 """
@@ -59,6 +64,7 @@ BAD_WORDS = (
 )
 GOOD_WORDS = ("official", "audio", "lyrics", "lyric", "topic", "provided to youtube")
 MIN_SCORE = 1.0  # below this the best candidate is probably a different song
+KNOWN_MIN_SCORE = 0.5  # a video attached to the recording itself needs half a search hit's evidence
 MIN_DURATION_S = 60  # shorts and stingers
 NAME_SUFFIX_RE = re.compile(
     r"\s*[-(\[]\s*(?:\d{4}\s+)?(remaster(?:ed)?|mono|stereo|single version|album version|radio edit|"
@@ -179,6 +185,31 @@ class DataApiResolver:
             if it.get("id", {}).get("videoId")
         ]
 
+    def check(self, video_ids: list[str]) -> list[VideoCandidate]:
+        """Of these videos (up to fifty, one unit), the ones that may be played here: public,
+        embeddable and not made for kids, with their titles and lengths."""
+        r = self.http.get(
+            "/videos", params={"part": "snippet,status,contentDetails", "id": ",".join(video_ids[:50]), "key": self.key}
+        )
+        if r.status_code == 403 and "quota" in r.text.lower():
+            raise QuotaExceeded(r.text[:200])
+        r.raise_for_status()
+        out: list[VideoCandidate] = []
+        for v in r.json().get("items", []):
+            status, snippet = v.get("status", {}), v.get("snippet", {})
+            if status.get("privacyStatus") != "public" or not status.get("embeddable") or status.get("madeForKids"):
+                continue
+            out.append(
+                VideoCandidate(
+                    video_id=v["id"],
+                    title=snippet.get("title", ""),
+                    duration_s=_iso8601_seconds(v.get("contentDetails", {}).get("duration", "")),
+                    channel=snippet.get("channelTitle"),
+                    live=snippet.get("liveBroadcastContent", "none") != "none",
+                )
+            )
+        return out
+
 
 def _iso8601_seconds(s: str) -> int:
     m = re.match(r"P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", s or "")
@@ -268,7 +299,24 @@ class VideoService:
                 log.warning("resolver %s failed for %s: %s", r.name, track.id, exc)
         return [], None, False
 
-    def resolve(self, track: Track, session: Session, force: bool = False) -> VideoLink | None:
+    def _check(self, video_ids: list[str]) -> tuple[list[VideoCandidate], str | None, bool]:
+        """(the playable ones among known videos, back-end name, asked), as _search answers."""
+        if self._quota_spent():
+            return [], None, False
+        for r in self.resolvers:
+            if not hasattr(r, "check"):
+                continue
+            try:
+                return r.check(video_ids), r.name, True
+            except QuotaExceeded:
+                self._quota_until = next_quota_day(utcnow())
+                log.warning("YouTube Data API quota spent: matched songs keep playing, new ones wait until %s", self._quota_until)
+                return [], None, False
+            except Exception as exc:  # network / parsing
+                log.warning("resolver %s could not check videos for %s: %s", r.name, video_ids[:3], exc)
+        return [], None, False
+
+    def resolve(self, track: Track, session: Session, force: bool = False, known: list[str] | None = None) -> VideoLink | None:
         link = session.get(VideoLink, track.id)
         # A cached row counts only while the back-end that wrote it is still configured. That keeps
         # the 601 rows the scraper wrote (and 31 older ones with no source at all) out of the player:
@@ -282,19 +330,22 @@ class VideoService:
                 return None
         exclude = set(link.bad_video_ids or []) if link else set()
 
-        candidates, source, asked = self._search(track)
-        if not asked:
-            # Nothing was asked, so nothing was learned. Writing "unavailable" here would hide the
-            # song for a week over a spent quota or a dropped connection.
-            return None
-        best = None
-        for cand in rank_candidates(track, candidates, exclude):
-            if self.checker is not None and self.checker.embeddable(cand.video_id) is False:
-                exclude.add(cand.video_id)
-                log.info("video %s for %s is not embeddable, trying the next candidate", cand.video_id, track.id)
-                continue
-            best = cand
-            break
+        best, source = None, None
+        fresh = [v for v in dict.fromkeys(known or []) if v not in exclude]
+        if fresh:
+            checked, source, asked = self._check(fresh)
+            if not asked:
+                return None  # nothing was asked, so nothing was learned (as below)
+            scored = sorted(((score_candidate(track, c), c) for c in checked), key=lambda sc: -sc[0])
+            best = self._first_embeddable(track, [c for sc, c in scored if sc >= KNOWN_MIN_SCORE], exclude)
+            exclude |= set(fresh) - {c.video_id for c in checked}  # refused by status: not offered again
+        if best is None:
+            candidates, source, asked = self._search(track)
+            if not asked:
+                # Nothing was asked, so nothing was learned. Writing "unavailable" here would hide the
+                # song for a week over a spent quota or a dropped connection.
+                return None
+            best = self._first_embeddable(track, rank_candidates(track, candidates, exclude), exclude)
 
         if link is None:
             link = VideoLink(track_id=track.id, bad_video_ids=[])
@@ -311,7 +362,20 @@ class VideoService:
         session.commit()
         return link if best else None
 
-    def report_unplayable(self, track: Track, video_id: str, session: Session) -> VideoLink | None:
+    def _first_embeddable(self, track: Track, ranked: list[VideoCandidate], exclude: set[str]) -> VideoCandidate | None:
+        for cand in ranked:
+            if cand.video_id in exclude:
+                continue
+            if self.checker is not None and self.checker.embeddable(cand.video_id) is False:
+                exclude.add(cand.video_id)
+                log.info("video %s for %s is not embeddable, trying the next candidate", cand.video_id, track.id)
+                continue
+            return cand
+        return None
+
+    def report_unplayable(
+        self, track: Track, video_id: str, session: Session, known: list[str] | None = None
+    ) -> VideoLink | None:
         """The embedded player refused this video; remember it and find another one."""
         link = session.get(VideoLink, track.id)
         if link is None:
@@ -323,7 +387,7 @@ class VideoService:
         link.bad_video_ids = bad
         link.video_id = None
         session.commit()
-        return self.resolve(track, session, force=True)
+        return self.resolve(track, session, force=True, known=known)
 
 
 _service: VideoService | None = None

@@ -22,7 +22,9 @@ left are quarantined: never served, replaced whole when iTunes finds the song, a
 scripts/purge_unlicensed.py.
 
 Results are cached per track and storefront; a temporary rate-limit failure is never cached as
-"unavailable".
+"unavailable". A track whose Apple song id MusicBrainz names (scripts/map_record_links.py) is looked
+up by that id first, one exact answer instead of a search by name; the answer is scored like any
+other, so a wrong link cannot play the wrong song.
 """
 
 from __future__ import annotations
@@ -41,6 +43,7 @@ from caracal.youtube import clean_name
 log = logging.getLogger("caracal.previews")
 
 ITUNES_SEARCH_URL = "https://itunes.apple.com/search"
+ITUNES_LOOKUP_URL = "https://itunes.apple.com/lookup"
 # Providers whose cached rows are never handed out again; see the module docstring.
 QUARANTINED = frozenset({"deezer"})
 MIN_SCORE = 1.0
@@ -173,9 +176,16 @@ class ItunesResolver:
 
     def search(self, track: Track, country: str, limit: int = 6) -> list[PreviewCandidate]:
         term = f"{track.primary_artist} {clean_name(track.name)}"
-        r = self.http.get(
-            ITUNES_SEARCH_URL, params={"term": term, "entity": "song", "media": "music", "limit": limit, "country": country}
+        return self._read(
+            ITUNES_SEARCH_URL, {"term": term, "entity": "song", "media": "music", "limit": limit, "country": country}
         )
+
+    def lookup(self, song_id: int, country: str) -> list[PreviewCandidate]:
+        """The song with this Apple id on this storefront, if it is sold there."""
+        return self._read(ITUNES_LOOKUP_URL, {"id": song_id, "entity": "song", "country": country})
+
+    def _read(self, url: str, params: dict) -> list[PreviewCandidate]:
+        r = self.http.get(url, params=params)
         if r.status_code in (403, 429):
             raise RateLimited(f"itunes {r.status_code}")
         r.raise_for_status()
@@ -210,12 +220,17 @@ class PreviewService:
     def active(self) -> str:
         return ",".join(r.name for r in self.resolvers)
 
-    def _candidates(self, track: Track, country: str) -> tuple[list[PreviewCandidate], bool]:
+    def _candidates(self, track: Track, country: str, known: int | None = None) -> tuple[list[PreviewCandidate], bool]:
         """All candidates from providers in order; the flag says whether any provider was rate limited."""
         found: list[PreviewCandidate] = []
         limited = False
         for r in self.resolvers:
             try:
+                if known and hasattr(r, "lookup"):  # the id MusicBrainz names: one exact answer
+                    cands = r.lookup(known, country) or (r.lookup(known, DEFAULT_COUNTRY) if country != DEFAULT_COUNTRY else [])
+                    if pick_best(track, cands) is not None:
+                        found.extend(cands)
+                        break
                 cands = r.search(track, country)
                 if not cands and country != DEFAULT_COUNTRY and r.name == "itunes":
                     cands = r.search(track, DEFAULT_COUNTRY)  # not on the local storefront
@@ -232,7 +247,9 @@ class PreviewService:
                 break  # a convincing match from the preferred provider; no need to ask the next
         return found, limited
 
-    def resolve(self, track: Track, country: str, session: Session, force: bool = False) -> PreviewLink | None:
+    def resolve(
+        self, track: Track, country: str, session: Session, force: bool = False, known: int | None = None
+    ) -> PreviewLink | None:
         country = (country or DEFAULT_COUNTRY).lower()[:2]
         link = session.get(PreviewLink, (track.id, country))
         # a quarantined row is neither an answer nor a reason not to look: it is asked again
@@ -241,7 +258,7 @@ class PreviewService:
                 return link
             if link.unavailable and (utcnow() - link.resolved_at.replace(tzinfo=utcnow().tzinfo)).days < 7:
                 return None
-        candidates, limited = self._candidates(track, country)
+        candidates, limited = self._candidates(track, country, known)
         best = pick_best(track, candidates)
         if best is None and limited:
             raise PreviewUnavailableNow(track.id)  # do not poison the cache with a temporary failure

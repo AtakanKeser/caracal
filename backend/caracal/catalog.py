@@ -407,6 +407,17 @@ class Catalog:
         edges_path = data_dir / "artist_neighbours.parquet"
         if edges_path.exists() and "artist_mbids" in self.df.columns and n:
             self.neighbours = _neighbour_table(self.df["artist_mbids"], self.artist_codes, self.n_artist_codes, edges_path)
+        # videos and Apple Music songs MusicBrainz's editors attached to a record's own recordings
+        # (scripts/map_record_links.py): a video known needs no search, an Apple id no lookup by name
+        self._video_candidates: dict[str, list[str]] = {}
+        self._apple_songs: dict[str, int] = {}
+        links_path = data_dir / "record_links.parquet"
+        if links_path.exists():
+            links = pd.read_parquet(links_path, columns=["id", "site", "key"])
+            videos = links[links["site"] == "youtube"]
+            self._video_candidates = videos.groupby("id")["key"].agg(list).to_dict()
+            songs = links[(links["site"] == "apple_music") & links["key"].str.startswith("song:")].drop_duplicates("id")
+            self._apple_songs = dict(zip(songs["id"], songs["key"].str[5:].astype("int64"), strict=True))
         # and between its songs (scripts/fetch_similar_recordings.py): for each row, the rows its
         # listeners play in the same sessions, and how strongly
         self.song_neighbours: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
@@ -697,6 +708,14 @@ class Catalog:
         if top <= 0:
             return None
         return (table / top)[self.artist_codes]
+
+    def video_candidates(self, track_id: str) -> list[str]:
+        """YouTube videos known to play this record, to check before searching."""
+        return self._video_candidates.get(track_id, [])
+
+    def apple_song(self, track_id: str) -> int | None:
+        """The Apple Music song id known for this record, if MusicBrainz names one."""
+        return self._apple_songs.get(track_id)
 
     def similar_songs(self, weights: dict[int, float]) -> np.ndarray | None:
         """Per track, how strongly ListenBrainz's listeners play it beside these tracks (row -> weight;

@@ -155,7 +155,15 @@ def test_rows_the_scraper_wrote_are_never_served(catalog, tmp_path):
     with db_mod._SessionLocal() as session:
         for tid, source in (("t000", "ytdlp"), ("t001", None)):
             session.add(
-                VideoLink(track_id=tid, video_id="scraped", title="scraped title", duration_s=999, source=source, resolved_at=utcnow(), bad_video_ids=[])
+                VideoLink(
+                    track_id=tid,
+                    video_id="scraped",
+                    title="scraped title",
+                    duration_s=999,
+                    source=source,
+                    resolved_at=utcnow(),
+                    bad_video_ids=[],
+                )
             )
         session.commit()
         for tid in ("t000", "t001"):
@@ -183,7 +191,17 @@ def test_a_song_the_api_cannot_find_keeps_nothing_of_the_scrapers(catalog, tmp_p
 
     svc, db_mod = _service([Nothing()], tmp_path)
     with db_mod._SessionLocal() as session:
-        session.add(VideoLink(track_id="t000", video_id="scraped", title="scraped title", duration_s=999, source="ytdlp", resolved_at=utcnow(), bad_video_ids=[]))
+        session.add(
+            VideoLink(
+                track_id="t000",
+                video_id="scraped",
+                title="scraped title",
+                duration_s=999,
+                source="ytdlp",
+                resolved_at=utcnow(),
+                bad_video_ids=[],
+            )
+        )
         session.commit()
         assert svc.resolve(catalog.get("t000"), session) is None
         row = session.get(VideoLink, "t000")
@@ -204,3 +222,64 @@ def test_without_a_key_youtube_mode_is_off_and_says_so(app_client, monkeypatch):
     assert app_client.get("/music/config").json()["youtube"] is False
     tid = app_client.get("/catalog/search", params={"q": "queen"}).json()[0]["id"]
     assert app_client.get(f"/catalog/tracks/{tid}/video").status_code == 404
+
+
+# ----------------------------------------------------------------------------- videos already known
+
+
+class _ApiWithKnown(_Api):
+    """The Data API with videos.list: `playable` are the known videos that pass its status checks."""
+
+    def __init__(self, playable):
+        super().__init__()
+        self.playable, self.checked = playable, []
+
+    def check(self, video_ids):
+        self.checked.append(list(video_ids))
+        return [c for c in self.playable if c.video_id in video_ids]
+
+
+def test_a_known_video_is_checked_and_played_without_a_search(catalog, tmp_path):
+    track = catalog.get("t000")
+    official = VideoCandidate("known_ok", f"{track.primary_artist} - {track.name} (Official Video)", 200, track.primary_artist)
+    api = _ApiWithKnown([official])
+    svc, db_mod = _service([api], tmp_path)
+    with db_mod._SessionLocal() as session:
+        link = svc.resolve(track, session, known=["known_kids", "known_ok"])
+        assert link.video_id == "known_ok" and link.source == "data_api"
+        assert link.bad_video_ids == ["known_kids"]  # the status check turned it away: not offered again
+    assert api.checked == [["known_kids", "known_ok"]] and api.calls == 0  # one unit, no hundred-unit search
+
+
+def test_known_videos_that_do_not_pass_leave_it_to_the_search(catalog, tmp_path):
+    track = catalog.get("t000")
+    wrong = VideoCandidate("known_wrong", "Radiohead - Creep (Official Video)", 200, "Radiohead")
+    api = _ApiWithKnown([wrong])
+    svc, db_mod = _service([api], tmp_path)
+    with db_mod._SessionLocal() as session:
+        assert svc.resolve(track, session, known=["known_wrong"]).video_id == "v_api"
+    assert api.calls == 1
+
+
+def test_videos_list_keeps_only_public_embeddable_videos_not_made_for_kids():
+    import httpx
+
+    from caracal.youtube import DataApiResolver
+
+    def video(vid, privacy="public", embeddable=True, kids=False):
+        return {
+            "id": vid,
+            "snippet": {"title": f"Song {vid}", "channelTitle": "Artist", "liveBroadcastContent": "none"},
+            "status": {"privacyStatus": privacy, "embeddable": embeddable, "madeForKids": kids},
+            "contentDetails": {"duration": "PT3M20S"},
+        }
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/videos") and request.url.params["part"] == "snippet,status,contentDetails"
+        items = [video("ok"), video("kids", kids=True), video("private", privacy="private"), video("noembed", embeddable=False)]
+        return httpx.Response(200, json={"items": items})
+
+    resolver = DataApiResolver("key")
+    resolver.http = httpx.Client(base_url="https://www.googleapis.com/youtube/v3", transport=httpx.MockTransport(handle))
+    got = resolver.check(["ok", "kids", "private", "noembed"])
+    assert [(c.video_id, c.duration_s) for c in got] == [("ok", 200)]

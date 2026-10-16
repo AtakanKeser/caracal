@@ -55,7 +55,7 @@ def video(track_id: str, catalog: Catalog = CatalogDep, videos: VideoService = V
     t = catalog.get(track_id)
     if t is None:
         raise HTTPException(404, "track not found")
-    link = videos.resolve(t, session)
+    link = videos.resolve(t, session, known=catalog.video_candidates(t.id))
     if link is None or not link.video_id:
         raise HTTPException(404, "no playable video found for this track")
     return VideoOut(track_id=t.id, video_id=link.video_id, title=link.title, source=link.source, duration_s=link.duration_s)
@@ -72,11 +72,10 @@ def unplayable(
     t = catalog.get(track_id)
     if t is None:
         raise HTTPException(404, "track not found")
-    link = videos.report_unplayable(t, body.video_id, session)
+    link = videos.report_unplayable(t, body.video_id, session, known=catalog.video_candidates(t.id))
     if link is None or not link.video_id:
         raise HTTPException(404, "no alternative video found")
     return VideoOut(track_id=t.id, video_id=link.video_id, title=link.title, source=link.source, duration_s=link.duration_s)
-
 
 
 @router.get("/tracks/{track_id}/preview", response_model=PreviewOut)
@@ -97,7 +96,7 @@ def preview(
     if t is None:
         raise HTTPException(404, "track not found")
     try:
-        link = previews.resolve(t, country.lower(), session)
+        link = previews.resolve(t, country.lower(), session, known=catalog.apple_song(t.id))
     except PreviewUnavailableNow:
         raise HTTPException(503, "preview providers are rate limited, retry shortly", headers={"Retry-After": "5"}) from None
     if link is None or not link.preview_url:

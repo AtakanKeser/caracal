@@ -233,3 +233,48 @@ def test_the_clip_relay_is_gone(app_client):
     assert app_client.get(f"/catalog/tracks/{tid}/clip").status_code == 404
     body = app_client.get(f"/catalog/tracks/{tid}/preview", params={"country": "tr"}).json()
     assert body["preview_url"] == "https://audio/preview.m4a"  # the store's own URL, handed out as it is
+
+
+class _Store:
+    """iTunes with a lookup by id: `songs` maps an Apple id to what the store answers for it."""
+
+    name = "itunes"
+
+    def __init__(self, songs):
+        self.songs, self.searches, self.lookups = songs, 0, []
+
+    def lookup(self, song_id, country):
+        self.lookups.append((song_id, country))
+        return [self.songs[song_id]] if song_id in self.songs else []
+
+    def search(self, track, country, limit=6):
+        self.searches += 1
+        dur = int(track.duration_ms / 1000)
+        return [PreviewCandidate("itunes", 77, track.name, track.primary_artist, dur, "p-search", None, None)]
+
+
+def test_a_known_apple_id_is_looked_up_instead_of_searched_for(catalog, tmp_path):
+    from caracal import db as db_mod
+    from caracal.previews import PreviewService
+
+    track = catalog.get("t001")
+    dur = int(track.duration_ms / 1000)
+    store = _Store({555: PreviewCandidate("itunes", 555, track.name, track.primary_artist, dur, "p-known", "art", "url")})
+    db_mod.reset_engine_for_tests(f"sqlite:///{tmp_path / 'pv.sqlite3'}")
+    with db_mod._SessionLocal() as session:
+        link = PreviewService(resolvers=[store]).resolve(track, "tr", session, known=555)
+        assert (link.apple_track_id, link.preview_url) == (555, "p-known")
+    assert store.lookups == [(555, "tr")] and store.searches == 0
+
+
+def test_a_known_id_for_another_song_falls_back_to_the_search(catalog, tmp_path):
+    from caracal import db as db_mod
+    from caracal.previews import PreviewService
+
+    track = catalog.get("t001")
+    store = _Store({555: PreviewCandidate("itunes", 555, "Creep", "Radiohead", 238, "p-wrong", None, None)})
+    db_mod.reset_engine_for_tests(f"sqlite:///{tmp_path / 'pv2.sqlite3'}")
+    with db_mod._SessionLocal() as session:
+        link = PreviewService(resolvers=[store]).resolve(track, "us", session, known=555)
+        assert link.preview_url == "p-search"
+    assert store.searches == 1
