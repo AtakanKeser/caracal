@@ -19,9 +19,8 @@ length cannot referee it; the year can. For those songs the report gives how oft
 agrees with the catalog's, and how often it is later, the error the catalog's reissue dates cannot
 explain.
 
-The output is a private migration cross-reference (old track id -> recording MBID), kept under
-data/ and never committed: the launch review (question B-12) asks that it be deleted once the
-migration is verified.
+The output is a migration cross-reference (old track id -> recording MBID), kept under data/, never
+committed, and deleted once the migration is verified.
 
 Usage: uv run python scripts/match_catalog.py
 """

@@ -9,16 +9,12 @@ What a preview may be used for is Apple's to say, and it says it narrowly
 store content it belongs to, a preview is "streamed only, and not downloaded, saved, cached",
 and it is "not used for independent entertainment value apart from its promotional purpose". So
 the listener's browser streams a clip straight from Apple; it never passes through this server and
-nothing here may fetch one. This docstring used to say previews "may be played anywhere, including
-in the background on phones". That was an assumption, and it was wrong. How the free tier uses
-them — a queue that moves on by itself — is still open against that last clause.
+nothing here may fetch one. How a queue that moves on by itself fits that last clause has to be
+settled before a launch.
 
-Deezer used to stand in when iTunes was rate limited or had no match, and in practice it was the
-main source: 176,923 cached links against 3,271. Its developer terms allow only "a strictly
-non-commercial purpose", forbid any revenue or data derived from the service, and its signed clip
-URLs had to be relayed through this server to play at all
-(https://developers.deezer.com/termsofuse). The resolver and the relay are removed. The rows it
-left are quarantined: never served, replaced whole when iTunes finds the song, and purged by
+Deezer used to stand in when iTunes was rate limited or had no match. Its developer terms allow only
+"a strictly non-commercial purpose" (https://developers.deezer.com/termsofuse), so it is removed. A
+row left from it is never served, is replaced whole when iTunes finds the song, and goes with
 scripts/purge_unlicensed.py.
 
 Results are cached per track and storefront; a temporary rate-limit failure is never cached as

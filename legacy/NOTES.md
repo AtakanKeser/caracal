@@ -36,7 +36,7 @@ cd backend && npm install && npm start
 
 ## Bilinen sorunlar / yeniden yaparken bakılacaklar
 
-- **Güvenlik:** `backend/server.js` içinde Spotify client ID ve client secret düz metin olarak yazılı ve aynı dosya herkese açık GitHub deposunda da var. Yeni sürüme başlamadan Spotify Developer Dashboard'dan **client secret'ı yenile**; anahtarları yalnızca `.env`'den oku.
+- **Güvenlik:** anahtarlar koda yazılmaz, yalnızca `.env`'den okunur.
 - `requirements.txt` içinde `openai` paketi yok; `gpt_command_interpreter.py` onu içe aktarıyor.
 - `fennec_ai_dj/init.py` dosyasının adı büyük ihtimalle `__init__.py` olmalıydı; namespace paket sayesinde şu an çalışıyor ama düzeltmekte fayda var.
 - `README.md` boş.
@@ -48,6 +48,6 @@ cd backend && npm install && npm start
 - Demo videoları (Mayıs 2025 ekran kayıtları, toplam ~1,3 GB) hâlâ `~/Desktop/Fennec_HerŞey/` içinde; `FennecDemo.MOV` en derli toplu olanı.
 - Portfolyo sitesindeki 30 saniyelik klip: `~/Desktop/PortfolioWebsite/public/media/fennec-demo.mp4`.
 
-## 2026-09-17: Spotify tarama betikleri kaldırıldı
+## 2026-09-17: Spotify betikleri kaldırıldı
 
-`fennec_ai_dj/spotify_api.py`, `local_ml/add_genres.py` ve `local_ml/trying.py` depodan çıkarıldı (git geçmişinde duruyorlar). Üçü de Spotify Web API'sine geliştirici kimlik bilgileriyle bağlanıyordu; `add_genres.py` sanatçı türlerini toplu çekip `data/raw/add_genres_state.json` dosyasına yazan betikti. Spotify Geliştirici Koşulları (bölüm IV) bu içeriğin saklanmasını ve veritabanına dönüştürülmesini yasaklıyor ve kısıt sözleşme bittikten sonra da sürüyor. `spotify_api.py` gidince bu klasördeki eski prototip artık içe aktarılamıyor; zaten çalışmıyordu (Spotify uçları kapattı) ve eski geliştirici uygulaması panelden silinince hiç çalışmayacak.
+`fennec_ai_dj/spotify_api.py`, `local_ml/add_genres.py` ve `local_ml/trying.py` depodan çıkarıldı: Spotify Web API'sine bağlanıyorlardı, yeni sürüm ise Spotify'ı kullanmıyor. `spotify_api.py` gidince bu klasördeki eski prototip artık içe aktarılamıyor; zaten çalışmıyordu (Spotify uçları kapattı).

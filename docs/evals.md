@@ -498,6 +498,10 @@ stays in the table as a diagnostic, not as a target.
 
 ## Listening to the previews: the first pilot, 2026-09-10
 
+*This line of work stopped on 2026-09-17 for licence reasons, and the app does not use its
+measurements ([roadmap](roadmap.md), Phase 3). The notes on it, here and below, are the record of what
+was learned.*
+
 Phase 3 exists to answer one question before a day of machine time is spent on it — is what a
 thirty-second clip measures better than the nine features the datasets came with? The pipeline is
 built (`scripts/extract_audio.py`, table `track_audio`) and the first answer is not encouraging.
@@ -776,7 +780,7 @@ do not — with the iTunes store label as the only yardstick not derived from th
 | gpt-5.4-mini, genre prompt v2 | 97 of 100 asked | the gate check below | $0.093 at batch price |
 
 **The free sources do not carry genres for these songs.** Inheritance looks perfect on songs that
-already have genres, but that truth is the same artist-level crawl it copies; on real gap songs it is
+already have genres, but that truth is the same artist-level list it copies; on real gap songs it is
 no better than guessing "pop", and build_catalog's name copies contaminate it (Tracy Chapman rows
 labelled opera). CLAP's text tower carries no genre signal at all: it tags a fifth of non-Turkish
 songs "turkish" and never says "latin". Together the free sources label 41.5% of the gap, and only

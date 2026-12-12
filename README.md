@@ -16,8 +16,7 @@ player controls and the rule-based interpreter are unlimited.
 Two things this paragraph used to promise and no longer does: previews playing in the background
 on phones, and MusicKit as the road to a mobile app and CarPlay. Apple licenses previews for
 promotion, not as a listening product, YouTube's terms rule out background playback of the
-embed, and an App Store app brings its own rules for both. See the launch review before building
-towards either.
+embed, and an App Store app brings its own rules for both.
 
 This is a ground-up rebuild of a 2025 prototype ("Fennec") that depended on Spotify's
 recommendation, audio-feature and playback APIs. Those were closed to new apps, so the new

@@ -40,7 +40,7 @@ def _live(tmp_path):
             conn.execute(f"INSERT INTO plays (profile_id, track_id, started_at) VALUES ('p1', ?, '{T}')", (track,))
         links = [  # track, video, source, unavailable, resolved
             ("old-boh", "v-boh", "data_api", 0, "2026-10-01"),
-            ("old-tutti", "v-scraped", "ytdlp", 0, "2026-10-01"),  # the removed scraper's: never served
+            ("old-tutti", "v-scraped", "ytdlp", 0, "2026-10-01"),  # from a removed back-end: never served
             ("old-gone", "v-gone", "data_api", 0, "2026-10-01"),  # its song has no record
         ]
         for track, video, source, unavailable, resolved in links:

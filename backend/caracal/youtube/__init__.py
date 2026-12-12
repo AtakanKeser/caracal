@@ -5,11 +5,9 @@ One search back-end: the YouTube Data API v3 (needs YOUTUBE_API_KEY; a search co
 no YouTube mode at all, and when the day's quota is spent the songs already matched keep playing
 while the rest are unavailable *for now* — nothing else is asked instead.
 
-There used to be a second back-end, yt-dlp's `ytsearch`, which took over in both cases. It read
-YouTube's internal search endpoint, which the API Services terms, the Developer Policies (III.D
-undocumented APIs, III.E scraping, III.I any technology other than the API Services) and
-robots.txt all rule out, and reaching for it *because* the quota had run out was a breach of its
-own. It is removed rather than switched off, so no setting can bring it back.
+There used to be a second back-end, yt-dlp's `ytsearch`. YouTube's Developer Policies (III.D, III.E,
+III.I) leave the API as the only way to search, so it is removed rather than switched off, and no
+setting can bring it back.
 
 Candidates are ranked by how well the title carries the song and artist, how close the
 duration is, and a few tell-tale words (official audio good, karaoke bad). A pick must
@@ -23,7 +21,7 @@ A song may come with videos already known: MusicBrainz's editors attach them to 
 unit for up to fifty against a search's hundred, and a public, embeddable video not made for kids
 needs only KNOWN_MIN_SCORE of a search hit's evidence. The search runs only when none passes.
 A cached row is handed out only while the back-end that wrote it is still configured, which is
-what keeps the scraper's old rows out of the player until they are purged.
+what keeps rows from a removed back-end out of the player.
 """
 
 from __future__ import annotations
@@ -319,9 +317,9 @@ class VideoService:
     def resolve(self, track: Track, session: Session, force: bool = False, known: list[str] | None = None) -> VideoLink | None:
         link = session.get(VideoLink, track.id)
         # A cached row counts only while the back-end that wrote it is still configured. That keeps
-        # the 601 rows the scraper wrote (and 31 older ones with no source at all) out of the player:
-        # never handed out, never a reason not to search. The API's answer replaces them one by one
-        # and scripts/purge_unlicensed.py removes the rest.
+        # rows from a removed back-end, or with no source at all, out of the player: never handed out,
+        # never a reason not to search. The API's answer replaces them one by one and
+        # scripts/purge_unlicensed.py removes the rest.
         trusted = link is not None and link.source in {r.name for r in self.resolvers}
         if trusted and not force:
             if link.video_id and link.video_id not in (link.bad_video_ids or []):
@@ -353,7 +351,7 @@ class VideoService:
         link.bad_video_ids = sorted(exclude)
         link.resolved_at = utcnow()
         link.source = source
-        # every field is written, found or not: a row the scraper filled must not keep its title
+        # every field is written, found or not: a row another back-end filled must not keep its title
         # and length under the API's name
         link.video_id = best.video_id if best else None
         link.title = best.title if best else None

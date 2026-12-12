@@ -89,8 +89,7 @@ def preview(
     """30-second clip, artwork and Apple Music id for the track on the given storefront.
 
     The clip URL is Apple's own and the listener's browser streams it from there. It is never
-    relayed: Apple's terms let a preview be "streamed only, and not downloaded, saved, cached", and
-    the relay that used to sit here fetched the bytes for whoever asked, from either store.
+    relayed: Apple's terms let a preview be "streamed only, and not downloaded, saved, cached".
     """
     t = catalog.get(track_id)
     if t is None:

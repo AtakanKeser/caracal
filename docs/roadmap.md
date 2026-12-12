@@ -45,13 +45,12 @@ Done means:
   preferences (the audio proxies a mood word turns into) give way, in a fixed order; then recently
   played tracks are allowed back; the reply says what gave way. *Implemented the same day.*
 - **Phase order follows the review**: measure and fix → semantic recommendation on the existing
-  audio space → context and on-demand records → audio pilot → scale-up → learning. Bulk audio
-  processing is approved, and gated on the pilot's results.
+  audio space → context and on-demand records → audio pilot → scale-up → learning. The scale-up is
+  gated on the pilot's results.
 - **The card model was chosen in the pilot** (run 2026-09-09): gpt-5.4-nano. The two retrieve
   identically, and the model that is cheaper per token turned out to cost twice as much per song,
   because it reasons: 646 output tokens against 78. See `docs/evals.md`.
-- Store previews are processed and discarded, never stored or served; the founder accepted the grey
-  area of bulk processing.
+- Store previews are never stored or served. Since 2026-09-17 they are not analysed either (Phase 3).
 
 ## Principles adopted from the review
 
@@ -264,7 +263,7 @@ matches no language rule, so "türkçe rap" is answered as Turkish-language hip 
 known and by the turkish family where it is not. What remains in Phase 1 is enrichment coverage,
 which dominates every other number measured.
 
-**Phase 3 progress (2026-09-10).** The pilot answered its question and the bulk pass is running.
+**Phase 3 progress (2026-09-10).** The pilot answered its question.
 CLAP from the thirty-second clips puts 0.480 of a song's ten nearest neighbours in a family it
 shares, against 0.354 for the datasets' nine features, winning in all twenty families on a balanced
 sample. The space is wired into the recommender as a second similarity term: a listener's likes are
@@ -285,15 +284,12 @@ track's definitive features. Decision criteria: seed-similarity quality, fit to 
 success of relative changes ("calmer", "more upbeat"), the contribution of new songs, same-genre
 neighbourhood as a secondary metric, real total time per record, data and cost per successful
 analysis. Regression into the old 9-dim space only where it supports an existing filter accurately.
-Rough machine budget for the later bulk run: 285k × ~1 s / 8 cores ≈ 10 h of CPU (CLAP unmeasured),
-150–285 GB of downloads, about a day of Deezer-first preview resolution.
 
-**Void since 2026-09-17.** The bulk run happened — 173,028 songs between 10 and 12 September — and
-should not have. Store previews may not be downloaded or analysed: Apple's are "streamed only, and
-not downloaded, saved, cached", for promotion; Deezer's terms allow no commercial use and no data
-derived from the service. The job is parked (`scripts/extract_audio.py` refuses to run), what it
-measured is quarantined (`caracal.audio.LICENSED_AUDIO` is empty) and waits for
-`scripts/purge_unlicensed.py`. Audio analysis comes back only for audio licensed for analysis. The
+**Stopped on 2026-09-17, for licence reasons.** A store preview is not a source for analysis: Apple's
+are "streamed only, and not downloaded, saved, cached", for promotion; Deezer's terms allow no
+commercial use and no data derived from the service. The job is parked (`scripts/extract_audio.py`
+refuses to run) and its measurements are not loaded (`caracal.audio.LICENSED_AUDIO` is empty;
+`scripts/purge_unlicensed.py`). Audio analysis comes back only for audio licensed for analysis. The
 measured cost of doing without: held-out neighbours 0.219 → 0.177 (chance 0.091). Artist-level
 co-listening from ListenBrainz is the intended replacement (56.7 % of matched songs, family purity
 0.705 against CLAP's 0.480), once the catalog is keyed by MBID.

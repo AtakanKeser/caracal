@@ -14,9 +14,9 @@ database (SQLite's backup API, so a running app's write-ahead log comes along) a
                                      the old catalog, and the next request computes it again
 
   video_links, preview_links          copied to the new id where they may still be served: a YouTube
-                                     video the Data API found (not the removed scraper's rows, not
+                                     video the Data API found (not a removed back-end's rows, not
                                      "nothing found", which the new title should search again) and
-                                     an iTunes preview (not the quarantined Deezer ones); where several
+                                     an iTunes preview (no other store's); where several
                                      old songs became one record, the most recently resolved wins
 
 The other caches keyed by the old ids (cards, genre labels, audio, facts, intents) are left as they

@@ -1,7 +1,7 @@
 # Rebuilding the catalog from open sources
 
 The catalog in use (`data/catalog.parquet`) comes from Spotify-derived datasets and is being
-replaced (docs/roadmap.md; the launch review). The new one is built beside it, in `data/mb/`, from
+replaced (docs/roadmap.md). The new one is built beside it, in `data/mb/`, from
 three CC0 sources, and nothing in the app reads it until the switch-over. This is the order the
 scripts run in, what each needs and what each leaves behind. Everything they write lives under
 `data/`, which is never committed.
@@ -65,7 +65,7 @@ In the order they depend on each other:
 3. **The scorer's terms** (the 2026-09-12 note): `popularity` is already the within-language
    percentile of ListenBrainz listeners, masked by `pop_known`; a co-listening term reads
    `artist_neighbours.parquet` (`fetch_neighbours.py`); taste moves from audio features to a
-   64-dimensional projection of the card vectors. CLAP stays quarantined. Done on 2026-10-15: the
+   64-dimensional projection of the card vectors. CLAP stays off. Done on 2026-10-15: the
    co-listening term (`W_COLISTEN`, 0.5, reading `data/mb/artist_neighbours.parquet`), and a queue
    takes one record of a song by the catalog's song keys, where the near-duplicate rule compares
    audio vectors the new catalog does not have. The song-level term (`W_SONGSIM`, reading

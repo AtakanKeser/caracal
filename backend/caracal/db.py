@@ -269,7 +269,7 @@ class VideoLink(Base):
     track_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     video_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
     title: Mapped[str | None] = mapped_column(String(300), nullable=True)
-    # data_api. "ytdlp" and NULL are rows the removed scraper wrote: never served, see youtube.resolve
+    # data_api. Anything else is a row from a removed back-end: never served, see youtube.resolve
     source: Mapped[str | None] = mapped_column(String(16), nullable=True)
     duration_s: Mapped[int | None] = mapped_column(Integer, nullable=True)
     resolved_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -284,7 +284,7 @@ class PreviewLink(Base):
 
     track_id: Mapped[str] = mapped_column(String(32), primary_key=True)
     country: Mapped[str] = mapped_column(String(2), primary_key=True, default="us")
-    provider: Mapped[str | None] = mapped_column(String(16), nullable=True)  # itunes; "deezer" rows are quarantined
+    provider: Mapped[str | None] = mapped_column(String(16), nullable=True)  # itunes; "deezer" rows are never served
     apple_track_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # Apple Music catalog id (itunes only)
     preview_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     artwork_url: Mapped[str | None] = mapped_column(String(500), nullable=True)

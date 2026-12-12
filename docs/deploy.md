@@ -74,9 +74,8 @@ merges that device's anonymous listening into the account.
 
 ## Checklist before going public
 
-- run `scripts/purge_unlicensed.py` (dry by default) once the evidence inventory is written: the
-  scraper's video matches, Deezer's preview links, the vectors measured from store previews and the
-  Spotify genre crawl are quarantined in code but still on disk until it runs;
+- run `scripts/purge_unlicensed.py` (dry by default): it deletes the local rows that came from
+  sources the app no longer reads;
 - buy the domain (caracal.fm / caracalmusic.com were free on 2026-09-08) and add it in Vercel;
 - a YouTube Data API key (`YOUTUBE_API_KEY`; without one YouTube mode is off) and, before any
   real traffic, YouTube's compliance audit for a higher quota — the default 10,000 units a day

@@ -107,7 +107,7 @@ class _Api:
 
 
 def test_a_spent_quota_never_marks_a_song_unavailable(catalog, tmp_path):
-    """The scraper used to take over here. Nothing does now, and the song is not written down as
+    """Another search used to take over here. Nothing does now, and the song is not written down as
     having no video either: that would hide it for a week over a quota that comes back tomorrow."""
     from caracal.db import VideoLink
     from caracal.youtube import QuotaExceeded
@@ -145,9 +145,9 @@ def test_the_quota_comes_back_at_midnight_pacific():
     assert back.astimezone(UTC) == datetime(2026, 9, 18, 7, 0, tzinfo=UTC)
 
 
-def test_rows_the_scraper_wrote_are_never_served(catalog, tmp_path):
-    """601 rows in the real table came from yt-dlp and 31 older ones carry no source. They wait for
-    the purge, and until then they must not reach a player or stand in for a search."""
+def test_rows_from_a_removed_back_end_are_never_served(catalog, tmp_path):
+    """A row another back-end wrote, or one with no source, must not reach a player or stand in for
+    a search."""
     from caracal.db import VideoLink, utcnow
 
     api = _Api()
@@ -181,7 +181,7 @@ def test_rows_the_scraper_wrote_are_never_served(catalog, tmp_path):
         assert session.get(VideoLink, "t002").video_id == "scraped"
 
 
-def test_a_song_the_api_cannot_find_keeps_nothing_of_the_scrapers(catalog, tmp_path):
+def test_a_song_the_api_cannot_find_keeps_nothing_of_an_old_row(catalog, tmp_path):
     from caracal.db import VideoLink, utcnow
 
     class Nothing(_Api):

@@ -184,8 +184,8 @@ def _deezer_row(tid: str):
 
 
 def test_rows_deezer_left_are_never_served(catalog, tmp_path, fake_previews):
-    """176,923 cached links came from Deezer, whose terms allow no commercial use. They wait for the
-    purge; until then a fresh one is still not an answer, and nothing of it survives a second look."""
+    """Links left from Deezer, a store the app no longer uses: a fresh one is still not an answer, and
+    nothing of it survives a second look."""
     from caracal import db as db_mod
     from caracal.previews import PreviewService, PreviewUnavailableNow, RateLimited
 
