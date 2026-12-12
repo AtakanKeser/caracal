@@ -152,8 +152,15 @@ def _log(path, rows: list[tuple[str, str, int, str | None]]) -> None:
         s.flush()
         for n, (pid, tid, rank, kind) in enumerate(rows):
             rec = Recommendation(
-                profile_id=pid, queue_id=f"q{n}", position=0, track_id=tid, source="queue",
-                explore=True, explore_kind="wildcard", score_rank=rank, propensity=0.01,
+                profile_id=pid,
+                queue_id=f"q{n}",
+                position=0,
+                track_id=tid,
+                source="queue",
+                explore=True,
+                explore_kind="wildcard",
+                score_rank=rank,
+                propensity=0.01,
             )
             s.add(rec)
             s.flush()

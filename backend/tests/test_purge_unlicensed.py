@@ -20,7 +20,11 @@ def world(tmp_path, monkeypatch):
         for tid, source in (("v1", "ytdlp"), ("v2", None), ("v3", "data_api")):
             s.add(VideoLink(track_id=tid, video_id="x", source=source, resolved_at=utcnow(), bad_video_ids=[]))
         for tid, provider in (("p1", "deezer"), ("p2", "itunes"), ("p3", None)):
-            s.add(PreviewLink(track_id=tid, country="tr", provider=provider, preview_url="u", resolved_at=utcnow(), unavailable=False))
+            s.add(
+                PreviewLink(
+                    track_id=tid, country="tr", provider=provider, preview_url="u", resolved_at=utcnow(), unavailable=False
+                )
+            )
         for tid, provider in (("a1", "deezer"), ("a2", "itunes"), ("a3", None), ("a4", "a-licensed-source")):
             s.add(TrackAudio(track_id=tid, pipeline="p", provider=provider, embedding=b"\x00\x01", ok=True))
         s.commit()
