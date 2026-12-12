@@ -4,6 +4,8 @@ A conversational music DJ. Tell it what you feel like ("sad 90s hip hop", "play 
 "something energetic for the gym, nothing explicit"), it builds a queue from a 2.2-million-track catalog,
 learns from what you like, skip and finish, and plays it.
 
+![The Caracal app: the record playing now, and a request for late night jazz from the 60s with its reply](docs/images/studio.png)
+
 **Sound sources are tiered.** The free tier plays 30-second previews from Apple's public
 iTunes Search API (artwork, storefront-aware), streamed by the browser straight from Apple, and,
 where a YouTube Data API key is configured, can switch to the official YouTube embed for full
@@ -20,9 +22,10 @@ towards either.
 This is a ground-up rebuild of a 2025 prototype ("Fennec") that depended on Spotify's
 recommendation, audio-feature and playback APIs. Those were closed to new apps, so the new
 version needs no Spotify account and no Spotify playback, and keeps its own similarity model and
-taste profile. The catalog is not yet its own: it is built from public datasets of Spotify
-metadata and is being re-sourced from MusicBrainz, Discogs, Wikidata and ListenBrainz
-([`docs/roadmap.md`](docs/roadmap.md)). The old code is kept in [`legacy/`](legacy/) for reference.
+taste profile. The catalog the app reads by default is not yet its own: it is built from public
+datasets of Spotify metadata. Its replacement, from MusicBrainz, ListenBrainz and Wikidata, is built
+and measured ([below](#the-open-data-catalog)), but the app has not switched to it yet. The old code
+is kept in [`legacy/`](legacy/) for reference.
 
 ## How it works
 
@@ -101,12 +104,36 @@ frontend (React + Vite)                     backend (FastAPI, Python 3.12)
   so every track also has a card — its metadata written as a sentence, plus, where a model knew the
   song, what its lyrics are about, when it fits and how it feels
   ([`enrich_cards.py`](backend/scripts/enrich_cards.py), which keeps the model's own confidence and
-  drops what it admitted was a guess). The cards are embedded with `multilingual-e5-small`, so a
+  drops what it admitted was a guess). The cards are embedded with `multilingual-e5-base`, so a
   Turkish request reaches an English card with nothing translating in between, and the match rides
   with the request into the queue next to audio similarity. The index is optional: without it the
   app runs on filters and audio alone.
 
 The full HTTP contract is in [`docs/api.md`](docs/api.md).
+
+## The open-data catalog
+
+The catalog that replaces the Spotify-derived one is built beside it, in `data/mb/`, from three open
+(CC0) sources: MusicBrainz's exports, ListenBrainz's listening counts and Wikidata's genres.
+
+| | in use | rebuilt |
+|---|---:|---:|
+| tracks | 2,192,339 | 3,555,222 |
+| a known release year | 10.2 % | 98.4 % |
+| a known language | 4.9 % | 92.6 % |
+| ask suite, 128 chat scenarios | 88 % | 85–87 % |
+
+- **The build** reads 32.1 million recordings, one sixteenth at a time to keep memory down: 19.5
+  minutes, 4.1 GB at its peak ([`build_mb_catalog.py`](backend/scripts/build_mb_catalog.py)).
+- **Listening counts** for all 32.1 million came from ListenBrainz's API in 32,150 requests, under
+  its rate limit, in a run that resumes where it stopped
+  ([`fetch_listens.py`](backend/scripts/fetch_listens.py)).
+- **A source can be wrong.** One ListenBrainz endpoint mixed up its answers when asked for a list: a
+  hundred artists came back as 9,857 rows with only 1,507 distinct pairs. What had been measured on
+  those lists is marked void, and the fetchers now ask for one reference at a time.
+
+The steps, and what the switch still needs, are in [`docs/rebuild.md`](docs/rebuild.md). Every
+number, with how it was measured, is in [`docs/evals.md`](docs/evals.md).
 
 ## Running it
 
@@ -158,7 +185,7 @@ Google needs an OAuth client id. Step by step: [`docs/deploy.md`](docs/deploy.md
 
 ```bash
 cd backend
-uv run pytest                 # 104 tests over a synthetic catalog, no network
+uv run pytest                 # 432 tests over a synthetic catalog, no network
 uv run ruff check . && uv run ruff format --check .
 uv run python scripts/smoke.py          # end-to-end against a running backend (real catalog + YouTube)
 uv run python scripts/audit_youtube.py  # YouTube match quality on 45 sampled tracks (network)
@@ -175,10 +202,12 @@ uv run python scripts/metrics.py --days 14    # what became of the recommendatio
 
 ```
 backend/caracal/        FastAPI app: catalog, recommender, interpreter, youtube, routers
-backend/scripts/       build_catalog.py (data pipeline), fetch_new_releases.py, eval_recommender.py, smoke.py
+backend/scripts/       build_catalog.py and build_mb_catalog.py (data pipelines), fetchers, evals, smoke.py
 backend/tests/         pytest suite
 frontend/src/          React app: hooks (player, profile, queue), components, api client
 docs/api.md            HTTP contract
+docs/rebuild.md        how the open-data catalog is built
+docs/evals.md          what was measured, how, and what it showed
 docs/reference/        screenshots of the 2025 prototype
 legacy/                the original Spotify-based code (not runnable any more)
 data/                  raw dataset, built catalog, SQLite database (not committed)

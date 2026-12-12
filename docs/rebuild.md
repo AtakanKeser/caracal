@@ -12,7 +12,7 @@ scripts run in, what each needs and what each leaves behind. Everything they wri
 | 2 | `match_catalog.py` | the canonical dump, the facts | `data/probe/matching/matches.csv`: the old catalog's songs and their recordings | 5 min |
 | 3 | `fetch_listens.py` | network: ListenBrainz's popularity API | `data/raw/listenbrainz/popularity.parquet`: listens and listeners per canonical recording | ~3.5 h, resumable |
 | 4 | `fetch_wikidata.py` | network: the Wikidata Query Service | `data/raw/wikidata/artists.parquet`, `genres.parquet` | ~75 min, cached |
-| 5 | `build_mb_catalog.py` | 1–4 | `data/mb/catalog.parquet`, `catalog_meta.json`, `search.sqlite`, `id_remap.parquet` | 14 min, 5.6 GB at peak |
+| 5 | `build_mb_catalog.py` | 1–4 | `data/mb/catalog.parquet`, `catalog_meta.json`, `search.sqlite`, `id_remap.parquet` | 19.5 min, 4.1 GB at peak |
 | 6 | `fetch_neighbours.py` | 5; network: ListenBrainz labs | `data/raw/listenbrainz/artist_neighbours.parquet`: co-listened artists | ~10 min, resumable |
 | 6b | `fetch_similar_recordings.py` | 5; network: ListenBrainz labs | `data/raw/listenbrainz/similar_recordings.parquet` and `data/mb/recording_neighbours.parquet`: songs played in the same sessions, for records with 1,000 listeners or more | hours, resumable |
 | 6c | `extract_mb_links.py` | network: MusicBrainz's core export, streamed again | `data/raw/musicbrainz/recording_links.parquet`, `release_links.parquet`: YouTube videos and Apple Music pages | 11 min |
